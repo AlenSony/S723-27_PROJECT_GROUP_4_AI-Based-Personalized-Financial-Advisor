@@ -1,0 +1,16 @@
+# IDEs and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# Global ignores
+node_modules/
+.env
+
+# Root level python virtual env if someone creates it here
+.venv/
+venv/
+env/

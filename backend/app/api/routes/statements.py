@@ -1,0 +1,580 @@
+"""
+Statement Upload API
+====================
+Provides three endpoints that let the Flutter frontend upload a bank statement,
+poll for processing progress, and retrieve categorized results.
+
+  POST /statements/upload
+  GET  /statements/status/{job_id}
+  GET  /statements/result/{job_id}
+
+All heavy lifting (parsing + categorization) happens in a BackgroundTask so the
+upload response is immediate (HTTP 202).
+
+Job store
+---------
+An in-memory dict guarded by threading.Lock is used because FastAPI's
+BackgroundTasks run jobs in a thread pool (not as coroutines), so asyncio.Lock
+would not protect against concurrent access from those threads.
+
+NOTE: This store is process-local. If the application is ever run with multiple
+      Uvicorn workers (e.g. uvicorn --workers 4), jobs created by one worker
+      will be invisible to other workers. In that case, replace _jobs with a
+      DB-backed table (e.g. SQLAlchemy + jobs table) or a Redis-backed store.
+"""
+
+import logging
+import os
+import tempfile
+import threading
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Literal, Optional
+
+import pandas as pd
+from fastapi import APIRouter, BackgroundTasks, HTTPException, UploadFile, File, Form
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
+from app.ml.categorizer import ExpenseCategorizer
+from app.ml.llm_fallback import get_llm_fallback_provider
+from app.ml.payee_temporal_profile import (
+    build_payee_profile,
+    build_pattern_summary_string,
+    match_deterministic_pattern,
+)
+from app.ml.parser import parse_statement
+from app.ml.parser.exceptions import DecryptionError
+from app.ml.payee_cache import PayeeLLMCache
+from app.ml.rules import RULES
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/statements", tags=["statements"])
+
+# ── Constants ──────────────────────────────────────────────────────────────────
+
+MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024  # 15 MB
+ALLOWED_EXTENSIONS = {".pdf", ".csv"}
+JOB_TTL = timedelta(hours=1)
+
+# Required columns for CSV uploads — must match the financial_data.csv schema.
+REQUIRED_CSV_COLUMNS = [
+    "transaction_date",
+    "description",
+    "debit_amount",
+    "credit_amount",
+]
+# These columns are optional / may be absent in minimal CSVs, but are used
+# when present (payee_id for LLM cache keying, balance for context).
+OPTIONAL_CSV_COLUMNS = [
+    "value_date",
+    "balance",
+    "payee_id",
+    "source_bank",
+    "source_page",
+    "extraction_method",
+    "extraction_confidence",
+]
+
+# Known categories derived from rules + required extras — built once at import.
+_KNOWN_CATEGORIES = list({cat for _, cat in RULES} | {"Salary/Income", "Transfer", "Uncategorized"})
+
+# ── Job store ──────────────────────────────────────────────────────────────────
+
+_jobs: dict[str, dict] = {}
+_jobs_lock = threading.Lock()
+
+
+def _make_job(job_id: str) -> dict:
+    return {
+        "status": "processing",
+        "error": None,
+        "result": None,
+        "created_at": datetime.now(tz=timezone.utc),
+    }
+
+
+def _sweep_expired_jobs() -> None:
+    """Remove jobs older than JOB_TTL from the store.
+
+    Called on every status/result request so the dict never grows unbounded
+    during long-running dev/demo sessions without a separate scheduler.
+    """
+    cutoff = datetime.now(tz=timezone.utc) - JOB_TTL
+    with _jobs_lock:
+        expired = [jid for jid, job in _jobs.items() if job["created_at"] < cutoff]
+        for jid in expired:
+            del _jobs[jid]
+            logger.debug("Swept expired job %s from store", jid)
+
+
+# ── Pydantic models ───────────────────────────────────────────────────────────
+
+
+class UploadResponse(BaseModel):
+    job_id: str
+
+
+class StatusResponse(BaseModel):
+    status: Literal["processing", "done", "failed"]
+    error: Optional[str] = None
+
+
+class TransactionOut(BaseModel):
+    date: str
+    description: str
+    amount: float
+    category: str
+    is_expense: bool
+
+
+class CategoryTotalOut(BaseModel):
+    category: str
+    total: float
+    percentage: float
+
+
+class ResultResponse(BaseModel):
+    transactions: list[TransactionOut]
+    category_totals: list[CategoryTotalOut]
+    total_spend: float
+    total_income: float
+
+
+# ── Background processing ─────────────────────────────────────────────────────
+
+
+def _process_statement(
+    job_id: str,
+    tmp_path: str,
+    file_extension: str,
+    password: Optional[str],
+) -> None:
+    """Parse and categorize a statement file.
+
+    Runs inside FastAPI's BackgroundTasks thread pool. Guarantees:
+    - Temp file is always deleted (try/finally).
+    - Any exception sets the job to "failed" with a safe user-facing message.
+    - Real exception details are logged server-side with the job_id for debugging.
+    - Password is never written to any log.
+    """
+    try:
+        # ── Step A: Parse the uploaded file into a DataFrame ──────────────────
+        df = _parse_file(job_id, tmp_path, file_extension, password)
+        if df is None:
+            # _parse_file already set the job status to "failed"
+            return
+
+        # ── Step B: Categorize every row ──────────────────────────────────────
+        df = _categorize(df, job_id)
+        if df is None:
+            return
+
+        # ── Step C: Build API response payload ────────────────────────────────
+        result = _build_result(df)
+
+        # ── Step D: Store result ──────────────────────────────────────────────
+        with _jobs_lock:
+            _jobs[job_id]["status"] = "done"
+            _jobs[job_id]["result"] = result
+
+        logger.info("job_id=%s completed successfully (%d transactions)", job_id, len(result["transactions"]))
+
+    except Exception as exc:
+        # Catch-all: log real details server-side, never expose to client.
+        logger.exception("job_id=%s unhandled exception during processing: %s", job_id, exc)
+        _fail_job(job_id, "An unexpected error occurred while processing your statement. Please try again.")
+    finally:
+        # Always clean up the temp file, whether processing succeeded or failed.
+        try:
+            os.unlink(tmp_path)
+            logger.debug("job_id=%s deleted temp file %s", job_id, tmp_path)
+        except OSError:
+            pass  # File may already be gone; safe to ignore.
+
+
+def _parse_file(
+    job_id: str,
+    tmp_path: str,
+    file_extension: str,
+    password: Optional[str],
+) -> Optional[pd.DataFrame]:
+    """Return a DataFrame from the file, or None (and set job to failed) on error."""
+    if file_extension == ".pdf":
+        try:
+            df = parse_statement(tmp_path, password=password or None)
+        except DecryptionError:
+            logger.warning("job_id=%s DecryptionError (bad password or corrupt PDF)", job_id)
+            _fail_job(
+                job_id,
+                "We couldn't read this statement. Please check the file and password and try again.",
+            )
+            return None
+        except FileNotFoundError:
+            logger.error("job_id=%s temp file not found: %s", job_id, tmp_path)
+            _fail_job(job_id, "We couldn't read this statement. Please try again.")
+            return None
+        except Exception as exc:
+            logger.warning("job_id=%s PDF parsing failed: %s", job_id, exc)
+            _fail_job(
+                job_id,
+                "We couldn't read this statement. Please check the file and password and try again.",
+            )
+            return None
+
+        if df.empty:
+            _fail_job(job_id, "No transactions were found in this statement.")
+            return None
+
+    else:  # .csv
+        try:
+            df = pd.read_csv(tmp_path)
+        except Exception as exc:
+            logger.warning("job_id=%s CSV read failed: %s", job_id, exc)
+            _fail_job(job_id, "We couldn't parse this CSV file. Please check the file format and try again.")
+            return None
+
+        # Validate required columns
+        missing = [col for col in REQUIRED_CSV_COLUMNS if col not in df.columns]
+        if missing:
+            logger.warning("job_id=%s CSV missing required columns: %s", job_id, missing)
+            _fail_job(
+                job_id,
+                f"The CSV is missing required columns: {', '.join(missing)}. "
+                "Expected columns: transaction_date, description, debit_amount, credit_amount.",
+            )
+            return None
+
+    # Coerce numeric columns; fill missing optionals with sensible defaults.
+    df["debit_amount"] = pd.to_numeric(df["debit_amount"], errors="coerce").fillna(0.0)
+    df["credit_amount"] = pd.to_numeric(df["credit_amount"], errors="coerce").fillna(0.0)
+    df["description"] = df["description"].fillna("").astype(str)
+    df["transaction_date"] = df["transaction_date"].fillna("").astype(str)
+
+    if "payee_id" not in df.columns:
+        df["payee_id"] = ""
+    df["payee_id"] = df["payee_id"].fillna("").astype(str)
+
+    return df
+
+
+def _categorize(df: pd.DataFrame, job_id: str) -> Optional[pd.DataFrame]:
+    """Run the rules → ML → LLM-cache → Groq fallback pipeline on the DataFrame.
+
+    Mirrors the logic in scripts/run_categorization.py::categorize_dataframe()
+    but adapted for in-process use (no argparse, no sys.exit).
+    """
+    try:
+        categorizer = ExpenseCategorizer()
+    except Exception as exc:
+        logger.error("job_id=%s failed to load ExpenseCategorizer: %s", job_id, exc)
+        _fail_job(job_id, "Internal error loading the categorization model. Please try again.")
+        return None
+
+    llm_cache = PayeeLLMCache()
+
+    # Try to build the LLM provider once; if it fails (missing API key etc.)
+    # we degrade gracefully to "Uncategorized" for LLM-needed rows.
+    try:
+        llm_provider = get_llm_fallback_provider()
+    except Exception as exc:
+        logger.warning("job_id=%s LLM provider unavailable (%s); LLM rows will be Uncategorized", job_id, exc)
+        llm_provider = None
+
+    categories: list[str] = []
+    is_expenses: list[bool] = []
+    expense_patterns: list[str] = []
+
+    # Build a transaction lookup for temporal profile building.
+    all_transactions_for_profiles: list[dict] = []
+    for _, r in df.iterrows():
+        all_transactions_for_profiles.append({
+            "payee_id": str(r.get("payee_id", "") or ""),
+            "transaction_date": str(r.get("transaction_date", "")),
+            "debit_amount": float(r.get("debit_amount", 0)),
+            "credit_amount": float(r.get("credit_amount", 0)),
+        })
+
+    for idx, row in df.iterrows():
+        desc = str(row["description"])
+        debit = float(row["debit_amount"])
+        credit = float(row["credit_amount"])
+        payee_id = str(row.get("payee_id", "") or "")
+
+        is_expense = debit > 0
+        category = "Uncategorized"
+        expense_pattern = "one_off"
+
+        try:
+            result = categorizer.categorize(desc)
+            source = result.get("source", "error")
+
+            if source in ("rule", "ml"):
+                category = result.get("category", "Uncategorized") or "Uncategorized"
+
+            elif source == "needs_llm_fallback":
+                normalized = result.get("normalized_text", "")
+
+                # --- Stage 2: temporal pattern matching ---
+                pattern_summary = None
+                stage2_resolved = False
+
+                profile = build_payee_profile(
+                    all_transactions_for_profiles, payee_id,
+                )
+                if profile is not None:
+                    det_match = match_deterministic_pattern(profile)
+                    if det_match is not None:
+                        category = det_match["category"]
+                        expense_pattern = "monthly_recurring" if profile.interval_pattern == "monthly" else "daily_routine" if profile.interval_pattern == "daily" else "one_off"
+                        stage2_resolved = True
+                        logger.info(
+                            "job_id=%s row %s resolved by Stage 2 pattern: %s (%.2f)",
+                            job_id, idx, category, det_match["confidence"],
+                        )
+                    else:
+                        # Profile exists but ambiguous — pass summary to LLM
+                        pattern_summary = build_pattern_summary_string(profile)
+
+                if not stage2_resolved:
+                    cached = llm_cache.get(payee_id, normalized)
+                    if cached:
+                        category = cached.get("category", "Uncategorized") or "Uncategorized"
+                        expense_pattern = cached.get("expense_pattern", "one_off")
+                    elif llm_provider is not None:
+                        try:
+                            llm_res = llm_provider.categorize(
+                                description=desc,
+                                memo=None,
+                                few_shot_examples=[],
+                                known_categories=_KNOWN_CATEGORIES,
+                                pattern_summary=pattern_summary,
+                            )
+                            category = llm_res.get("category", "Uncategorized") or "Uncategorized"
+                            expense_pattern = llm_res.get("expense_pattern", "one_off")
+                            llm_cache.set(payee_id, normalized, llm_res)
+                        except Exception as llm_exc:
+                            logger.warning(
+                                "job_id=%s LLM call failed for row %s ('%s'): %s",
+                                job_id, idx, desc[:40], llm_exc,
+                            )
+                            category = "Uncategorized"
+                            expense_pattern = "one_off"
+            else:
+                expense_pattern = "one_off"
+
+        except Exception as row_exc:
+            logger.warning(
+                "job_id=%s categorization error for row %s ('%s'): %s",
+                job_id, idx, desc[:40], row_exc,
+            )
+            category = "Uncategorized"
+            expense_pattern = "one_off"
+
+        categories.append(category)
+        is_expenses.append(is_expense)
+        expense_patterns.append(expense_pattern)
+
+    result_df = df.copy()
+    result_df["category"] = categories
+    result_df["is_expense"] = is_expenses
+    result_df["expense_pattern"] = expense_patterns
+    return result_df
+
+
+def _build_result(df: pd.DataFrame) -> dict:
+    """Build the exact JSON payload the Flutter frontend expects."""
+    # Transactions list
+    transactions: list[dict] = []
+    for _, row in df.iterrows():
+        is_expense = bool(row["is_expense"])
+        amount = float(row["debit_amount"]) if is_expense else float(row["credit_amount"])
+        transactions.append(
+            {
+                "date": str(row["transaction_date"]),
+                "description": str(row["description"]),
+                "amount": amount,
+                "category": str(row["category"]),
+                "is_expense": is_expense,
+                "expense_pattern": str(row.get("expense_pattern", "one_off")),
+            }
+        )
+
+    # Totals
+    total_spend = float(df["debit_amount"].sum())
+    total_income = float(df["credit_amount"].sum())
+
+    # Category totals — sum debit_amount (spend) by category, sorted descending
+    expense_df = df[df["is_expense"]]
+    if not expense_df.empty:
+        spend_by_cat = (
+            expense_df.groupby("category")["debit_amount"].sum().sort_values(ascending=False)
+        )
+        category_totals: list[dict] = [
+            {
+                "category": cat,
+                "total": float(total),
+                "percentage": round((float(total) / total_spend * 100), 2) if total_spend > 0 else 0.0,
+            }
+            for cat, total in spend_by_cat.items()
+        ]
+        
+        pattern_totals_df = expense_df.groupby("expense_pattern")["debit_amount"].sum().sort_values(ascending=False)
+        pattern_totals: list[dict] = [
+            {
+                "pattern": pat,
+                "total": float(total),
+                "percentage": round((float(total) / total_spend * 100), 2) if total_spend > 0 else 0.0,
+            }
+            for pat, total in pattern_totals_df.items()
+        ]
+    else:
+        category_totals = []
+        pattern_totals = []
+
+    return {
+        "total_spend": total_spend,
+        "total_income": total_income,
+        "category_totals": category_totals,
+        "pattern_totals": pattern_totals,
+        "transactions": transactions,
+    }
+
+
+def _fail_job(job_id: str, message: str) -> None:
+    """Set a job to 'failed' with a sanitised user-facing message."""
+    with _jobs_lock:
+        if job_id in _jobs:
+            _jobs[job_id]["status"] = "failed"
+            _jobs[job_id]["error"] = message
+
+
+# ── Endpoints ─────────────────────────────────────────────────────────────────
+
+
+@router.post(
+    "/upload",
+    response_model=UploadResponse,
+    status_code=202,
+    summary="Upload a bank statement for async processing",
+)
+async def upload_statement(
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(..., description="Bank statement (.pdf or .csv)"),
+    password: Optional[str] = Form(
+        default=None,
+        description="PDF decryption password (PAN / DOB), if the file is password-protected. Never logged.",
+    ),
+):
+    """Upload a bank statement (.pdf or .csv) for background parsing and categorization.
+
+    Returns a job_id immediately (HTTP 202). Poll ``GET /statements/status/{job_id}``
+    to check progress, then call ``GET /statements/result/{job_id}`` when done.
+    """
+    # ── 1. Validate file extension ────────────────────────────────────────────
+    filename = file.filename or ""
+    _, ext = os.path.splitext(filename.lower())
+    if ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file type '{ext}'. Only .pdf and .csv files are accepted.",
+        )
+
+    # ── 2. Validate file size (read into memory to check, then write to disk) ─
+    contents = await file.read()
+    if len(contents) > MAX_FILE_SIZE_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File too large ({len(contents) / 1_048_576:.1f} MB). Maximum allowed size is 15 MB.",
+        )
+
+    # ── 3. Write to a secure temp file (never a statically-served path) ───────
+    # delete=False: we pass the path to the background thread; cleanup is done
+    # there via try/finally, even on failure.
+    suffix = ext  # preserves .pdf / .csv so parsers can rely on extension
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+    try:
+        tmp.write(contents)
+        tmp.flush()
+        tmp_path = tmp.name
+    finally:
+        tmp.close()
+
+    # ── 4. Create the job ─────────────────────────────────────────────────────
+    job_id = str(uuid.uuid4())
+    with _jobs_lock:
+        _jobs[job_id] = _make_job(job_id)
+
+    # ── 5. Enqueue background processing ─────────────────────────────────────
+    # Password is passed as a value (not logged); if absent, None is forwarded.
+    background_tasks.add_task(
+        _process_statement,
+        job_id=job_id,
+        tmp_path=tmp_path,
+        file_extension=ext,
+        password=password,  # Never logged inside _process_statement
+    )
+
+    logger.info("job_id=%s created for file='%s' size=%d bytes", job_id, filename, len(contents))
+    return UploadResponse(job_id=job_id)
+
+
+@router.get(
+    "/status/{job_id}",
+    response_model=StatusResponse,
+    summary="Poll the processing status of an uploaded statement",
+)
+def get_status(job_id: str):
+    """Returns the current status of a statement processing job.
+
+    - ``processing`` — still running.
+    - ``done`` — completed; call ``GET /statements/result/{job_id}`` to fetch results.
+    - ``failed`` — processing failed; ``error`` contains a user-safe explanation.
+    """
+    _sweep_expired_jobs()
+
+    with _jobs_lock:
+        job = _jobs.get(job_id)
+
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"Job '{job_id}' not found.")
+
+    return StatusResponse(status=job["status"], error=job["error"])
+
+
+@router.get(
+    "/result/{job_id}",
+    response_model=ResultResponse,
+    summary="Retrieve the categorized results for a completed job",
+)
+def get_result(job_id: str):
+    """Returns categorized transaction results once processing is complete.
+
+    - Returns ``200`` with results when ``status == "done"``.
+    - Returns ``409 Conflict`` if the job is still processing.
+    - Returns ``404`` if the job_id is unknown or has expired.
+    """
+    _sweep_expired_jobs()
+
+    with _jobs_lock:
+        job = _jobs.get(job_id)
+
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"Job '{job_id}' not found.")
+
+    status = job["status"]
+
+    if status == "processing":
+        raise HTTPException(
+            status_code=409,
+            detail="Results are not ready yet. The statement is still being processed.",
+        )
+
+    if status == "failed":
+        raise HTTPException(
+            status_code=409,
+            detail=f"Processing failed: {job['error']}",
+        )
+
+    return ResultResponse(**job["result"])

@@ -1,0 +1,22 @@
+fastapi
+uvicorn
+scikit-learn
+pandas
+joblib
+pydantic
+groq==0.11.0
+python-dotenv==1.0.1
+python-multipart          # Required by FastAPI for UploadFile / multipart form-data
+httpx                     # Required by FastAPI TestClient
+
+# Bank statement parser
+pikepdf
+pdfplumber
+camelot-py[cv]
+pytesseract
+pdf2image
+Pillow
+opencv-python-headless
+
+# Testing
+pytest

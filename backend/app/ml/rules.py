@@ -1,0 +1,110 @@
+"""
+Rule-based merchant -> category matcher.
+This is the fast, deterministic, auditable first pass. It runs BEFORE the ML
+classifier so common, well-known merchants never need a model call at all.
+
+Design notes (informed by real Indian bank narration formats and open UPI
+transaction datasets):
+
+1. ORDER IS LOAD-BEARING. RULES is checked top-to-bottom, first match wins.
+   More SPECIFIC / compound patterns must come before more GENERIC ones that
+   could also appear inside the same narration. Two concrete real-world
+   collisions this file guards against:
+     - "AMAZON PRIME VIDEO" contains both "amazon" (Shopping) and
+       "prime video" (Subscriptions) - Subscriptions/Entertainment/Travel
+       are therefore checked before the generic Shopping block.
+     - "SWIGGY INSTAMART" contains both "swiggy" (Food & Delivery) and is
+       actually a grocery order - Groceries is checked before Food & Delivery.
+
+2. PAYMENT GATEWAYS ARE DELIBERATELY EXCLUDED. Narrations often route
+   through an aggregator (Razorpay, Cashfree, PayU, Billdesk, CCAvenue,
+   Paytm, PhonePe) rather than showing the underlying merchant. A rule like
+   "razorpay -> Category X" would be wrong for most transactions since the
+   same gateway processes payments across every category. These are left
+   unmatched here on purpose and fall through to the ML/LLM layer, which can
+   use the rest of the narration for context.
+
+3. UPI/IMPS TRANSFER-TYPE MARKERS. Real narrations often include P2M
+   (person-to-merchant), P2A (person-to-account) or P2P (person-to-person).
+   P2A/P2P mean this is a peer transfer, not a spend category - see
+   `detect_transfer_type()` below. The categorizer/orchestrator should use
+   this to prefer the recurring-payee detector's "Recurring transfer" /
+   generic "Transfer" label over forcing a merchant category.
+
+4. SHORT/AMBIGUOUS TOKENS ARE AVOIDED. e.g. bare "vi" (Vodafone Idea's
+   rebrand) or bare "google" were deliberately left out or narrowed to
+   specific product names (e.g. "google play" not "google") because they
+   produce false positives against unrelated narration text.
+"""
+import re
+
+# (regex pattern, category) - order matters, first match wins.
+RULES = [
+    # --- Structural / non-merchant transaction types (checked first: these
+    # are unambiguous statement codes, not merchant names, so there's no
+    # risk of them being "stolen" by a later, more generic merchant rule) ---
+    (r"\b(sms\s*chg|annual\s*fee|amc\s*chg|min\s*bal\s*chg|penal\s*charge|chq\s*bounce|gst\s*on\s*chg)\b", "Bank Charges & Fees"),
+    (r"\b(int\.?\s*cr|interest\s*credited|cashback)\b", "Interest & Cashback"),
+
+    # --- Income (checked early so "salary" narration text doesn't get
+    # swallowed by an unrelated merchant-name coincidence) ---
+    (r"\b(salary|payroll|stipend)\b", "Salary/Income"),
+
+    # --- Loans, EMIs, insurance, investments, education (fairly distinctive
+    # vocab, low collision risk, but ahead of generic Shopping/Subscriptions) ---
+    (r"\b(emi|bajaj\s*fin(ance)?|home\s*credit|muthoot|moneyview|\bnach\b|loan\s*repayment)\b", "Loan/EMI"),
+    (r"\b(\blic\b|hdfc\s*life|icici\s*prudential|policybazaar|max\s*life|star\s*health|bajaj\s*allianz|sbi\s*life)\b", "Insurance"),
+    (r"\b(zerodha|groww|upstox|coin\s*by\s*zerodha|kuvera|paytm\s*money|indmoney|smallcase|mutual\s*fund|\bsip\b|\bnps\b|\bppf\b)\b", "Investments"),
+    (r"\b(byju'?s?|unacademy|vedantu|udemy|coursera|upgrad|tuition\s*fee|college\s*fee)\b", "Education"),
+
+    # --- Groceries BEFORE Food & Delivery (e.g. "swiggy instamart") ---
+    (r"\b(bigbasket|blinkit|zepto|swiggy\s*instamart|dunzo|jiomart|\bdmart\b|reliance\s*fresh|reliance\s*smart|spencer'?s|nature'?s\s*basket|grofers)\b", "Groceries"),
+    (r"\b(swiggy|zomato|ubereats|dominos|mcdonald'?s?|kfc|pizza\s*hut|faasos|box8|freshmenu|eatsure|le\s*kitchen)\b", "Food & Delivery"),
+
+    # --- Travel BEFORE local Transport (e.g. "indigo" flight vs local fuel) ---
+    (r"\b(makemytrip|goibibo|ixigo|irctc|indigo|spicejet|vistara|air\s*india|\boyo\b|airbnb|redbus)\b", "Travel"),
+    (r"\b(uber|ola|rapido|petrol|\bfuel\b|fuels|indianoil|hpcl|bpcl|star\s*fuels|hp\s*petro|fastag|metro\s*card)\b", "Transport"),
+
+    # --- Entertainment / Subscriptions BEFORE Shopping (e.g. "amazon prime video") ---
+    (r"\b(bookmyshow|\bpvr\b|\binox\b|cinepolis)\b", "Entertainment"),
+    (r"\b(netflix|spotify|hotstar|prime\s*video|youtube\s*premium|google\s*play|playstore|google\s*one|audible|sonyliv|zee5|jiocinema|gaana|wynk|apple\.com)\b", "Subscriptions"),
+    (r"\b(amazon|flipkart|myntra|ajio|nykaa|meesho|snapdeal|tata\s*cliq|\bcroma\b|reliance\s*digital|decathlon)\b", "Shopping"),
+
+    (r"\brent\b|\blandlord\b", "Rent"),
+    (r"\b(electricity|water\s*bill|broadband|airtel|\bjio\b|bsnl|act\s*fibernet|tata\s*power|adani\s*electricity|gas\s*cylinder|indane|hp\s*gas|bharat\s*gas)\b", "Utilities"),
+    (r"\b(hospital|pharmacy|apollo|clinic|medplus|practo|\b1mg\b|pharmeasy|netmeds|cult\.?fit|curefit|healthians|diagnostics)\b", "Healthcare"),
+
+    # --- Generic bank transaction-type / peer-transfer markers ---
+    # These MUST be checked LAST among category rules. They are broad, structural 
+    # catch-alls (e.g., a bank prefixing all UPI debits with "WDL TFR").
+    # If placed earlier, they swallow valid merchant names (e.g. "WDL TFR SWIGGY" 
+    # would incorrectly become Transfer instead of Food & Delivery).
+    (r"\bwdl\s*tfr\b", "Transfer"),
+    (r"\b(atm[\s\-]?wdl|atm[\s\-]?cash|cash\s*withdrawal|\batm\b)\b", "ATM & Cash Withdrawal"),
+    (r"\b(upi|imps)\b.*\b(p2p|p2a)\b|\b(p2p|p2a)\b.*\b(upi|imps)\b", "Transfer"),
+]
+
+_COMPILED_RULES = [(re.compile(pattern), category) for pattern, category in RULES]
+
+_TRANSFER_TYPE_PATTERN = re.compile(r"\b(p2m|p2a|p2p)\b")
+
+
+def match_rule(normalized_text: str):
+    """Return the matched category, or None if nothing matched."""
+    for pattern, category in _COMPILED_RULES:
+        if pattern.search(normalized_text):
+            return category
+    return None
+
+
+def detect_transfer_type(normalized_text: str):
+    """
+    Returns 'p2m' (person-to-merchant), 'p2a' (person-to-account), 'p2p'
+    (person-to-person), or None if no marker is present in the narration.
+    Useful metadata for the orchestrator/recurring-payee logic: a p2a/p2p
+    transaction is a peer transfer regardless of which category rule (if
+    any) also matched, and should generally defer to recurring-payee
+    detection rather than a merchant category.
+    """
+    match = _TRANSFER_TYPE_PATTERN.search(normalized_text)
+    return match.group(1) if match else None

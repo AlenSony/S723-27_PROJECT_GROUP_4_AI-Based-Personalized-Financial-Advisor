@@ -1,0 +1,68 @@
+"""
+Main expense categorization pipeline.
+
+Order of operations:
+  1. Normalize the raw transaction text
+  2. Try rule-based matching (fast, deterministic, high precision)
+  3. If no rule matches, fall back to the ML classifier
+  4. If the ML classifier's confidence is below threshold, flag for LLM fallback
+     (the LLM call itself is wired in at the LangGraph agent level, not here -
+     this module stays a pure, fast, deterministic building block)
+"""
+import os
+
+import joblib
+
+from .normalize import normalize_merchant
+from .rules import match_rule
+
+_ML_DIR = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_MODEL_PATH = os.path.join(_ML_DIR, "artifacts", "categorizer_model.joblib")
+CONFIDENCE_THRESHOLD = 0.55
+
+
+class ExpenseCategorizer:
+    def __init__(self, model_path: str = DEFAULT_MODEL_PATH):
+        self._pipeline = joblib.load(model_path)
+
+    def categorize(self, raw_description: str) -> dict:
+        """
+        Returns a dict describing the categorization result and which layer
+        produced it - useful for logging, debugging, and deciding whether to
+        escalate to the LLM fallback agent.
+        """
+        normalized = normalize_merchant(raw_description)
+
+        rule_category = match_rule(normalized)
+        if rule_category:
+            return {
+                "category": rule_category,
+                "source": "rule",
+                "confidence": 1.0,
+                "normalized_text": normalized,
+            }
+
+        probs = self._pipeline.predict_proba([normalized])[0]
+        classes = self._pipeline.classes_
+        best_idx = probs.argmax()
+        confidence = float(probs[best_idx])
+        predicted_category = classes[best_idx]
+
+        if confidence < CONFIDENCE_THRESHOLD:
+            return {
+                "category": None,
+                "source": "needs_llm_fallback",
+                "confidence": confidence,
+                "normalized_text": normalized,
+                "ml_best_guess": predicted_category,
+            }
+
+        return {
+            "category": predicted_category,
+            "source": "ml",
+            "confidence": confidence,
+            "normalized_text": normalized,
+        }
+
+    def categorize_batch(self, raw_descriptions: list[str]) -> list[dict]:
+        return [self.categorize(desc) for desc in raw_descriptions]
