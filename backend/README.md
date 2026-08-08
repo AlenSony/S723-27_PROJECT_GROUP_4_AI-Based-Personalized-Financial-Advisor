@@ -380,3 +380,142 @@ cd backend
 pip install -r requirements.txt
 pytest tests/test_statement_parser.py -v
 ```
+
+---
+
+## Layout-Aware Document Parsing
+
+### Overview
+
+The layout-aware parser (`app/parsing/layout_parser.py`) is a general-purpose PDF
+parsing layer that produces a structured, ordered representation of a document's
+content.  It sits **below** the bank-statement-specific transaction extractor —
+the statement parser consumes `TableBlock`s from this layer rather than calling
+pdfplumber/camelot directly.
+
+This architecture makes the document-structure logic reusable for other financial
+document types (investment statements, insurance schedules, salary slips), while
+bank-statement-specific column-mapping and reconciliation logic stays in
+`app/ml/parser/`.
+
+### Block types produced
+
+Each page is represented as an ordered list of content blocks:
+
+| Block Type       | Fields                                                        | Description |
+|-----------------|---------------------------------------------------------------|-------------|
+| `HeadingBlock`   | `text`, `level`, `bbox`, `extraction_confidence`              | A heading detected via relative font size or bold+short heuristic |
+| `ParagraphBlock` | `text`, `bbox`, `extraction_confidence`                       | Body text merged from consecutive lines with similar font size |
+| `TableBlock`     | `rows`, `has_header`, `markdown`, `csv`, `bbox`, `row_source_pages`, `extraction_confidence` | Structured table — `rows` is the single source of truth |
+| `ImageBlock`     | `bbox`, `width`, `height`, `is_likely_decorative`, `extraction_confidence` | An embedded image with decorative classification |
+
+Blocks preserve **reading order** (top-to-bottom, left-to-right within a page).
+
+### Heading detection heuristic
+
+**Library choice**: PyMuPDF (`fitz`) is used for text/font-metadata extraction
+because it exposes per-span font size, font weight, and character bounding boxes
+more reliably than pdfplumber's `chars` list.
+
+**Threshold constants** (defined in `layout_parser.py`):
+
+| Constant                   | Default | Description |
+|---------------------------|---------|-------------|
+| `HEADING_FONT_SIZE_RATIO` | `1.15`  | A text span with font size ≥ 1.15× the page's modal body-text font size is classified as a heading |
+| `HEADING_MAX_WORDS`       | `12`    | Maximum word count for a bold-but-body-sized line to qualify as a heading |
+| `HEADING_MIN_VERTICAL_GAP`| `4.0`   | Minimum vertical whitespace (PDF points) above/below for bold heading detection |
+
+**Heading level assignment**: The largest heading font size on a page = level 1,
+next tier = level 2, etc.  Bold headings at body font size get the next level
+after all font-size-based levels.
+
+### Table extraction pipeline
+
+1. **pdfplumber** (primary) — uses `find_tables()` with optional bank-tuned `table_settings`
+2. **pdfplumber fallback** — looser text-based settings if primary finds nothing
+3. **camelot lattice** — if pdfplumber returns nothing or malformed data
+4. **camelot stream** — last resort for borderless tables
+
+Malformed table detection: tables with < 3 columns, < 2 rows, or < 60% column-count consistency across rows are rejected.
+
+### Merged-cell forward-fill
+
+When pdfplumber/camelot reports a merged cell as `None` or empty:
+- **Horizontal merges**: empty cells take the value of the nearest non-empty cell to the left (only if that cell was also empty — indicating a true span)
+- **Vertical merges**: empty first-column cells take the value from the row above (common in grouped financial tables)
+
+A blank cell after forward-fill genuinely means "empty in the source document."
+
+### Multi-page table continuation
+
+If a table on page N+1 has a header row matching (by column count + ≥ 70% text
+similarity) a table on page N, the data rows are appended to the page N table
+(single logical `TableBlock`).  Per-row page attribution is preserved in
+`row_source_pages` for downstream consumers that need source-page tracking.
+
+### OCR confidence scoring
+
+| Constant                        | Default | Description |
+|--------------------------------|---------|-------------|
+| `MIN_TEXT_DENSITY`             | `50`    | Pages with fewer characters are routed to OCR |
+| `OCR_DEFAULT_DPI`              | `200`   | Rasterization DPI for OCR (range: 150–300) |
+| `OCR_COLUMN_ALIGNMENT_TOLERANCE` | `15`  | Pixel tolerance for clustering OCR words into columns |
+| `OCR_MIN_TABLE_COLUMNS`        | `3`     | Minimum consistent columns for OCR table reconstruction |
+| `OCR_MIN_TABLE_ROWS`           | `3`     | Minimum rows to emit a table from OCR |
+
+OCR uses `pytesseract.image_to_data()` for per-word bounding boxes and confidence
+scores.  `extraction_confidence` on OCR blocks is the average of word-level
+confidence scores (0–1 scale).
+
+If OCR-based table reconstruction fails (no consistent column alignment), the
+text is emitted as `ParagraphBlock`s instead of forcing a bad table structure.
+
+### Decorative image classification
+
+| Constant                       | Default | Description |
+|-------------------------------|---------|-------------|
+| `DECORATIVE_IMAGE_MAX_SIZE`    | `100`   | Width or height in pixels — smaller images MAY be decorative |
+| `DECORATIVE_IMAGE_MARGIN_RATIO`| `0.10`  | Top/bottom 10% of page height = header/footer region |
+
+An image is classified as `is_likely_decorative=True` when **both**:
+- Width OR height < 100 pixels (at the page's native resolution)
+- Positioned in the top or bottom 10% of the page (typical letterhead/logo/footer)
+
+Larger or content-area images are extracted and optionally saved, but this module
+does NOT interpret image content (no chart-reading, no OCR-on-image-content).
+
+### Page number extraction
+
+Searches header/footer regions (top/bottom 8% of page height) for:
+- `"Page X of Y"` patterns
+- `"X/Y"` patterns
+- Bare integers (validated against running sequence across pages)
+
+Returns `None` rather than guessing if no confident match is found.
+
+### Programmatic usage (layout parser)
+```python
+from app.parsing import parse_document
+
+doc = parse_document("document.pdf", password="optional")
+
+for page in doc.pages:
+    print(f"Page {page.page_index} ({page.extraction_method}):")
+    for block in page.blocks:
+        if block.block_type == "heading":
+            print(f"  H{block.level}: {block.text}")
+        elif block.block_type == "paragraph":
+            print(f"  P: {block.text[:80]}...")
+        elif block.block_type == "table":
+            print(f"  TABLE: {len(block.rows)} rows, header={block.has_header}")
+        elif block.block_type == "image":
+            print(f"  IMG: {block.width}x{block.height}, decorative={block.is_likely_decorative}")
+
+print(doc.summary())
+```
+
+### Running layout parser tests
+```bash
+cd backend
+pytest tests/test_layout_parser.py -v
+```

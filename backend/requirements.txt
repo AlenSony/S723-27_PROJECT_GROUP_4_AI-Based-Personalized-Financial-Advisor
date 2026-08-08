@@ -18,5 +18,9 @@ pdf2image
 Pillow
 opencv-python-headless
 
+# Layout-aware document parser
+PyMuPDF                   # fitz — font-metadata, image extraction, rasterization
+
 # Testing
 pytest
+reportlab                 # Synthetic PDF generation for parser tests
