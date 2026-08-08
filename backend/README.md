@@ -350,6 +350,13 @@ On Windows, install via:
 1. **Column mapping is heuristic**: The parser uses keyword matching to detect
    headers. If a bank uses very unusual column names not in the synonym
    dictionary, detection may fail. Add new synonyms to `column_mapper.py`.
+   *Note*: Some banks (like certain SBI/HDFC variants) render header text as
+   non-extractable vector paths due to font-substitution fallbacks (often
+   triggered by the "₹" symbol). For these, the parser includes a
+   **content-shape-inference fallback** that identifies columns by analyzing
+   the data types (dates, amounts) in the table body. If a new bank fails
+   with "Could not identify required columns", check if it needs a new date
+   or amount format added to the normalizers to help the fallback succeed.
 
 2. **OCR accuracy**: Scanned statements produce lower-quality extractions.
    Check `extraction_confidence` values and review OCR rows manually.

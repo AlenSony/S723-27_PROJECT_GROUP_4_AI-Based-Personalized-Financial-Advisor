@@ -545,3 +545,52 @@ class TestEndToEndParsing:
             assert required_keys.issubset(txn.keys()), (
                 f"Missing keys: {required_keys - txn.keys()}"
             )
+
+
+class TestContentShapeFallback:
+    @pytest.fixture
+    def fallback_table_rows(self):
+        return [
+            ["", "", "", "", "", "", "Balance"],  # header missing other keywords
+            ["01/01/2026", "01/01/2026", "Opening Balance", "-", "-", "-", "50,000.00"],
+            ["02/01/2026", "02/01/2026", "UPI/PAYEE", "REF123", "500.00", "-", "49,500.00"],
+            ["03/01/2026", "03/01/2026", "NEFT/SALARY", "-", "-", "10,000.00", "59,500.00"],
+            ["04/01/2026", "04/01/2026", "Closing Balance", "-", "-", "-", "59,500.00"],
+        ]
+        
+    def test_header_keyword_matching_fails(self, fallback_table_rows):
+        from app.ml.parser.column_mapper import _score_header_row
+        
+        best_score = max(_score_header_row(row) for row in fallback_table_rows)
+        assert best_score < 3, "Header keyword matching should fail on this fixture"
+        
+    def test_fallback_detects_columns(self, fallback_table_rows):
+        col_map = detect_header(fallback_table_rows)
+        assert col_map.header_row_index == -1
+        assert col_map.get("value_date") == 0
+        assert col_map.get("transaction_date") == 1
+        assert col_map.get("description") == 2
+        assert col_map.get("reference") == 3
+        assert col_map.get("debit") == 4
+        assert col_map.get("credit") == 5
+        assert col_map.get("balance") == 6
+        
+    def test_fallback_full_parse(self, fallback_table_rows):
+        col_map = detect_header(fallback_table_rows)
+        # Without header row, data_rows is all rows
+        data_rows = fallback_table_rows
+        transactions, balance_info = parse_rows(data_rows, col_map, bank_name="UNKNOWN", page_num=1)
+        
+        # 2 real transactions
+        assert len(transactions) == 2
+        
+        assert transactions[0]["debit_amount"] == 500.00
+        assert transactions[0]["credit_amount"] == 0.0
+        assert transactions[0]["balance"] == 49500.00
+        
+        assert transactions[1]["debit_amount"] == 0.0
+        assert transactions[1]["credit_amount"] == 10000.00
+        assert transactions[1]["balance"] == 59500.00
+        
+        from app.ml.parser.reconciler import reconcile
+        assert reconcile(transactions, 50000.00, 59500.00)

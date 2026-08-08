@@ -11,6 +11,9 @@ import re
 import logging
 from dataclasses import dataclass, field
 
+from .amount_normalizer import normalize_amount, parse_date
+from .exceptions import ExtractionError
+
 logger = logging.getLogger(__name__)
 
 # ── Column synonym dictionary ────────────────────────────────────────────────
@@ -187,14 +190,23 @@ def detect_header(rows: list[list[str | None]]) -> ColumnMap:
             best_score = score
             best_index = i
 
-    # Require at least 3 keyword matches for a confident header detection
+    # Require at least 2 keyword matches for a confident header detection
+    # A single exact match gives a score of 2. So a score of < 3 means < 2 keywords found.
     if best_score < 3 or best_index == -1:
-        logger.warning(
+        logger.info(
             "No confident header detected (best score: %d). "
-            "Table may need manual column specification.",
+            "Falling back to content-shape inference.",
             best_score,
         )
-        return ColumnMap()
+        col_map = _infer_columns_from_content(rows)
+        if not col_map.mapping or not {"transaction_date", "debit", "credit", "balance", "description"}.issubset(col_map.mapping):
+            raise ExtractionError("Could not identify required columns via header text or content shape")
+            
+        logger.info(
+            "Column mapping established via content_shape_inference: %s",
+            col_map.mapping,
+        )
+        return col_map
 
     header_row = rows[best_index]
     col_map = ColumnMap(header_row_index=best_index)
@@ -237,10 +249,184 @@ def detect_header(rows: list[list[str | None]]) -> ColumnMap:
         col_map.has_dr_cr_indicator = True
 
     logger.info(
-        "Header detected at row %d: %s (mode: %s)",
+        "Column mapping established via header_keyword_match at row %d: %s (mode: %s)",
         best_index,
         col_map.mapping,
         "separate_dr_cr" if col_map.has_separate_dr_cr else "single_amount",
     )
 
+    return col_map
+
+
+def _infer_columns_from_content(rows: list[list[str | None]]) -> ColumnMap:
+    """Fallback logic to infer columns based on content shape when headers are missing."""
+    if not rows:
+        return ColumnMap()
+        
+    num_cols = max((len(r) for r in rows if r), default=0)
+    if num_cols < 5:
+        return ColumnMap()
+        
+    # Sample up to 50 rows for inference
+    sample_rows = rows[:50]
+    
+    date_like_cols = []
+    amount_like_cols = []
+    
+    for col_idx in range(num_cols):
+        total_non_empty = 0
+        date_matches = 0
+        amount_matches = 0
+        
+        for row in sample_rows:
+            if col_idx >= len(row): continue
+            cell = row[col_idx]
+            if cell is None: continue
+            
+            cell_str = str(cell).strip()
+            if not cell_str: continue
+            
+            total_non_empty += 1
+            
+            # Check date-like
+            if parse_date(cell_str):
+                date_matches += 1
+            else:
+                # Check amount-like: "-" or matches currency amount
+                if cell_str == "-":
+                    amount_matches += 1
+                else:
+                    # Clean standard amount characters
+                    clean = cell_str.lower().replace("dr", "").replace("cr", "").replace("rs", "").replace("inr", "")
+                    clean = clean.replace("₹", "").replace(",", "").replace(".", "").replace(" ", "").replace("-", "").replace("(", "").replace(")", "").replace("+", "")
+                    if clean.isdigit():
+                        amount_matches += 1
+                        
+        if total_non_empty > 0:
+            if date_matches / total_non_empty >= 0.8:
+                date_like_cols.append(col_idx)
+            elif amount_matches / total_non_empty >= 0.8:
+                amount_like_cols.append(col_idx)
+                
+    if len(amount_like_cols) < 3:
+        return ColumnMap()
+        
+    balance_col = amount_like_cols[-1]
+    
+    amount_like_cols_before_balance = [c for c in amount_like_cols if c < balance_col]
+    if len(amount_like_cols_before_balance) < 2:
+        return ColumnMap()
+        
+    col1 = amount_like_cols_before_balance[-2]
+    col2 = amount_like_cols_before_balance[-1]
+    
+    debit_col = -1
+    credit_col = -1
+    
+    # Try to distinguish debit/credit using balance reconciliation
+    for i in range(len(sample_rows) - 1):
+        curr_row = sample_rows[i]
+        next_row = sample_rows[i+1]
+        
+        curr_bal_str = curr_row[balance_col] if balance_col < len(curr_row) else ""
+        next_bal_str = next_row[balance_col] if balance_col < len(next_row) else ""
+        
+        if not curr_bal_str or not next_bal_str: continue
+        if curr_bal_str == "-" or next_bal_str == "-": continue
+        
+        curr_bal = normalize_amount(curr_bal_str)
+        next_bal = normalize_amount(next_bal_str)
+        
+        diff = next_bal - curr_bal
+        
+        val1_str = next_row[col1] if col1 < len(next_row) else ""
+        val2_str = next_row[col2] if col2 < len(next_row) else ""
+        
+        val1 = normalize_amount(val1_str) if val1_str and val1_str != "-" else 0.0
+        val2 = normalize_amount(val2_str) if val2_str and val2_str != "-" else 0.0
+        
+        if val1 > 0 and abs(diff + val1) < 1.0: # next_bal = curr_bal - val1 (val1 is debit)
+            debit_col = col1
+            credit_col = col2
+            break
+        elif val1 > 0 and abs(diff - val1) < 1.0: # next_bal = curr_bal + val1 (val1 is credit)
+            credit_col = col1
+            debit_col = col2
+            break
+        elif val2 > 0 and abs(diff + val2) < 1.0: # next_bal = curr_bal - val2 (val2 is debit)
+            debit_col = col2
+            credit_col = col1
+            break
+        elif val2 > 0 and abs(diff - val2) < 1.0: # next_bal = curr_bal + val2 (val2 is credit)
+            credit_col = col2
+            debit_col = col1
+            break
+            
+    if debit_col == -1 or credit_col == -1:
+        debit_col = col1
+        credit_col = col2
+        
+    details_col = -1
+    max_avg_len = -1
+    
+    for col_idx in range(num_cols):
+        if col_idx in date_like_cols or col_idx in amount_like_cols:
+            continue
+            
+        total_len = 0
+        total_non_empty = 0
+        
+        for row in sample_rows:
+            if col_idx >= len(row): continue
+            cell = row[col_idx]
+            if cell is not None and str(cell).strip():
+                total_len += len(str(cell).strip())
+                total_non_empty += 1
+                
+        if total_non_empty > 0:
+            avg_len = total_len / total_non_empty
+            if avg_len > max_avg_len:
+                max_avg_len = avg_len
+                details_col = col_idx
+                
+    ref_col = -1
+    for col_idx in range(num_cols):
+        if col_idx not in date_like_cols and col_idx not in amount_like_cols and col_idx != details_col:
+            ref_col = col_idx
+            break
+            
+    if not date_like_cols or details_col == -1:
+        return ColumnMap()
+        
+    col_map = ColumnMap(header_row_index=-1) # -1 means no header row
+    col_map.has_separate_dr_cr = True
+    
+    if len(date_like_cols) >= 2:
+        # Check if they are nearly identical
+        matches = 0
+        total = 0
+        c1, c2 = date_like_cols[0], date_like_cols[1]
+        for row in sample_rows:
+            if c1 < len(row) and c2 < len(row):
+                v1, v2 = str(row[c1]).strip(), str(row[c2]).strip()
+                if v1 and v2:
+                    total += 1
+                    if v1 == v2:
+                        matches += 1
+        
+        if total > 0 and (matches / total) >= 0.95:
+            col_map.mapping["value_date"] = c1
+            col_map.mapping["transaction_date"] = c2
+        else:
+            col_map.mapping["transaction_date"] = c1
+    else:
+        col_map.mapping["transaction_date"] = date_like_cols[0]
+        
+    col_map.mapping["description"] = details_col
+    if ref_col != -1:
+        col_map.mapping["reference"] = ref_col
+    col_map.mapping["debit"] = debit_col
+    col_map.mapping["credit"] = credit_col
+    col_map.mapping["balance"] = balance_col
+    
     return col_map
