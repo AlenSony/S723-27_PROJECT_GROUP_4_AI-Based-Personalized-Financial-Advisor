@@ -43,10 +43,13 @@ from app.ml.payee_temporal_profile import (
     build_pattern_summary_string,
     match_deterministic_pattern,
 )
+from app.ml.transfer_resolution import resolve_unmatched_transactions
 from app.ml.parser import parse_statement
 from app.ml.parser.exceptions import DecryptionError
 from app.ml.payee_cache import PayeeLLMCache
 from app.ml.rules import RULES
+from app.ml.financial_planning import build_financial_summary
+from app.ml.income_detection import build_monthly_report
 
 logger = logging.getLogger(__name__)
 
@@ -135,11 +138,49 @@ class CategoryTotalOut(BaseModel):
     percentage: float
 
 
+class MonthlySummary(BaseModel):
+    month: str
+    is_partial_month: bool
+    total_income: float
+    total_savings: float
+    total_essential: float
+    total_discretionary: float
+    total_recurring_obligation: float
+    total_social_transfer: float
+    total_unclassified_cash: float
+    total_unclassified: float
+    net_expense: float
+    savings_rate: Optional[float] = None
+
+
+class MonthlyIncomeExpense(BaseModel):
+    month: str
+    is_partial_month: bool
+    total_income: float
+    salary_income: float
+    other_income: float
+    total_expenditure: float
+    expenditure_by_category: dict[str, float]
+    net: float
+
+
+class MonthlyReportResponse(BaseModel):
+    monthly: list[MonthlyIncomeExpense]
+    recurring_income_sources: dict[str, dict]
+
+
+class FinancialSummaryResponse(BaseModel):
+    monthly: list[MonthlySummary]
+    transfer_payee_labels: dict[str, str]
+
+
 class ResultResponse(BaseModel):
     transactions: list[TransactionOut]
     category_totals: list[CategoryTotalOut]
     total_spend: float
     total_income: float
+    financial_summary: Optional[FinancialSummaryResponse] = None
+    monthly_report: Optional[MonthlyReportResponse] = None
 
 
 # ── Background processing ─────────────────────────────────────────────────────
@@ -296,90 +337,125 @@ def _categorize(df: pd.DataFrame, job_id: str) -> Optional[pd.DataFrame]:
             "credit_amount": float(r.get("credit_amount", 0)),
         })
 
+    row_states = []
+
+    # Pass 1: Run deterministic Rules + ML
     for idx, row in df.iterrows():
         desc = str(row["description"])
         debit = float(row["debit_amount"])
         credit = float(row["credit_amount"])
         payee_id = str(row.get("payee_id", "") or "")
-
         is_expense = debit > 0
-        category = "Uncategorized"
-        expense_pattern = "one_off"
+
+        state = {
+            "index": idx,
+            "description": desc,
+            "payee_id": payee_id,
+            "amount": debit if is_expense else credit,
+            "is_expense": is_expense,
+            "category": "Uncategorized",
+            "source": "error",
+            "confidence": 0.0,
+            "expense_pattern": "one_off",
+            "normalized_text": "",
+        }
 
         try:
             result = categorizer.categorize(desc)
-            source = result.get("source", "error")
+            state["source"] = result.get("source", "error")
+            state["confidence"] = result.get("confidence", 0.0)
+            state["normalized_text"] = result.get("normalized_text", "")
 
-            if source in ("rule", "ml"):
-                category = result.get("category", "Uncategorized") or "Uncategorized"
-
-            elif source == "needs_llm_fallback":
-                normalized = result.get("normalized_text", "")
-
-                # --- Stage 2: temporal pattern matching ---
-                pattern_summary = None
-                stage2_resolved = False
-
-                profile = build_payee_profile(
-                    all_transactions_for_profiles, payee_id,
-                )
-                if profile is not None:
-                    det_match = match_deterministic_pattern(profile)
-                    if det_match is not None:
-                        category = det_match["category"]
-                        expense_pattern = "monthly_recurring" if profile.interval_pattern == "monthly" else "daily_routine" if profile.interval_pattern == "daily" else "one_off"
-                        stage2_resolved = True
-                        logger.info(
-                            "job_id=%s row %s resolved by Stage 2 pattern: %s (%.2f)",
-                            job_id, idx, category, det_match["confidence"],
-                        )
-                    else:
-                        # Profile exists but ambiguous — pass summary to LLM
-                        pattern_summary = build_pattern_summary_string(profile)
-
-                if not stage2_resolved:
-                    cached = llm_cache.get(payee_id, normalized)
-                    if cached:
-                        category = cached.get("category", "Uncategorized") or "Uncategorized"
-                        expense_pattern = cached.get("expense_pattern", "one_off")
-                    elif llm_provider is not None:
-                        try:
-                            llm_res = llm_provider.categorize(
-                                description=desc,
-                                memo=None,
-                                few_shot_examples=[],
-                                known_categories=_KNOWN_CATEGORIES,
-                                pattern_summary=pattern_summary,
-                            )
-                            category = llm_res.get("category", "Uncategorized") or "Uncategorized"
-                            expense_pattern = llm_res.get("expense_pattern", "one_off")
-                            llm_cache.set(payee_id, normalized, llm_res)
-                        except Exception as llm_exc:
-                            logger.warning(
-                                "job_id=%s LLM call failed for row %s ('%s'): %s",
-                                job_id, idx, desc[:40], llm_exc,
-                            )
-                            category = "Uncategorized"
-                            expense_pattern = "one_off"
-            else:
-                expense_pattern = "one_off"
+            if state["source"] in ("rule", "ml"):
+                state["category"] = result.get("category", "Uncategorized") or "Uncategorized"
+            elif state["source"] == "needs_llm_fallback":
+                state["category"] = None
 
         except Exception as row_exc:
             logger.warning(
                 "job_id=%s categorization error for row %s ('%s'): %s",
                 job_id, idx, desc[:40], row_exc,
             )
-            category = "Uncategorized"
-            expense_pattern = "one_off"
+            state["category"] = "Uncategorized"
+            state["source"] = "error"
 
-        categories.append(category)
-        is_expenses.append(is_expense)
-        expense_patterns.append(expense_pattern)
+        row_states.append(state)
+
+    # Pass 2: Transfer Resolution
+    unmatched_rows = [s for s in row_states if s["source"] == "needs_llm_fallback"]
+    if unmatched_rows:
+        unmatched_rows = resolve_unmatched_transactions(unmatched_rows)
+        for resolved in unmatched_rows:
+            idx = resolved["index"]
+            row_states[idx]["category"] = resolved["category"]
+            row_states[idx]["source"] = resolved["source"]
+            row_states[idx]["confidence"] = resolved["confidence"]
+            # If resolved by recurring pattern, let's map it roughly to a known pattern
+            if resolved["source"] == "recurring_pattern":
+                row_states[idx]["expense_pattern"] = "monthly_recurring" # Assumption for now, or just leave one_off
+
+    # Pass 3: LLM Fallback
+    for state in row_states:
+        if state["source"] != "needs_llm_fallback":
+            continue
+            
+        desc = state["description"]
+        payee_id = state["payee_id"]
+        normalized = state["normalized_text"]
+        idx = state["index"]
+
+        # --- Stage 2: temporal pattern matching ---
+        pattern_summary = None
+        stage2_resolved = False
+
+        profile = build_payee_profile(all_transactions_for_profiles, payee_id)
+        if profile is not None:
+            det_match = match_deterministic_pattern(profile)
+            if det_match is not None:
+                state["category"] = det_match["category"]
+                state["confidence"] = det_match["confidence"]
+                state["source"] = "temporal_pattern"
+                state["expense_pattern"] = "monthly_recurring" if profile.interval_pattern == "monthly" else "daily_routine" if profile.interval_pattern == "daily" else "one_off"
+                stage2_resolved = True
+                logger.info(
+                    "job_id=%s row %s resolved by Stage 2 pattern: %s (%.2f)",
+                    job_id, idx, state["category"], state["confidence"],
+                )
+            else:
+                pattern_summary = build_pattern_summary_string(profile)
+
+        if not stage2_resolved:
+            cached = llm_cache.get(payee_id, normalized)
+            if cached:
+                state["category"] = cached.get("category", "Uncategorized") or "Uncategorized"
+                state["expense_pattern"] = cached.get("expense_pattern", "one_off")
+                state["source"] = "llm_cache"
+            elif llm_provider is not None:
+                try:
+                    llm_res = llm_provider.categorize(
+                        description=desc,
+                        memo=None,
+                        few_shot_examples=[],
+                        known_categories=_KNOWN_CATEGORIES,
+                        pattern_summary=pattern_summary,
+                    )
+                    state["category"] = llm_res.get("category", "Uncategorized") or "Uncategorized"
+                    state["expense_pattern"] = llm_res.get("expense_pattern", "one_off")
+                    state["source"] = "llm_fallback"
+                    llm_cache.set(payee_id, normalized, llm_res)
+                except Exception as llm_exc:
+                    logger.warning(
+                        "job_id=%s LLM call failed for row %s ('%s'): %s",
+                        job_id, idx, desc[:40], llm_exc,
+                    )
+                    state["category"] = "Uncategorized"
+            else:
+                state["category"] = "Uncategorized"
 
     result_df = df.copy()
-    result_df["category"] = categories
-    result_df["is_expense"] = is_expenses
-    result_df["expense_pattern"] = expense_patterns
+    result_df["category"] = [s["category"] for s in row_states]
+    result_df["is_expense"] = [s["is_expense"] for s in row_states]
+    result_df["expense_pattern"] = [s["expense_pattern"] for s in row_states]
     return result_df
 
 
@@ -398,6 +474,7 @@ def _build_result(df: pd.DataFrame) -> dict:
                 "category": str(row["category"]),
                 "is_expense": is_expense,
                 "expense_pattern": str(row.get("expense_pattern", "one_off")),
+                "payee_id": str(row.get("payee_id", "") or ""),
             }
         )
 
@@ -433,12 +510,27 @@ def _build_result(df: pd.DataFrame) -> dict:
         category_totals = []
         pattern_totals = []
 
+    # Financial planning summary — runs after categorization completes.
+    try:
+        financial_summary = build_financial_summary(transactions)
+    except Exception as exc:
+        logger.warning("Financial summary computation failed: %s", exc)
+        financial_summary = None
+
+    try:
+        monthly_report = build_monthly_report(transactions)
+    except Exception as exc:
+        logger.warning("Monthly report computation failed: %s", exc)
+        monthly_report = None
+
     return {
         "total_spend": total_spend,
         "total_income": total_income,
         "category_totals": category_totals,
         "pattern_totals": pattern_totals,
         "transactions": transactions,
+        "financial_summary": financial_summary,
+        "monthly_report": monthly_report,
     }
 
 

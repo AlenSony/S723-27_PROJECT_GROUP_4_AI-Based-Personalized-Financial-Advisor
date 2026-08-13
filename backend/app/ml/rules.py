@@ -44,7 +44,8 @@ RULES = [
     # are unambiguous statement codes, not merchant names, so there's no
     # risk of them being "stolen" by a later, more generic merchant rule) ---
     (r"\b(sms\s*chg|annual\s*fee|amc\s*chg|min\s*bal\s*chg|penal\s*charge|chq\s*bounce|gst\s*on\s*chg)\b", "Bank Charges & Fees"),
-    (r"\b(int\.?\s*cr|interest\s*credited|cashback)\b", "Interest & Cashback"),
+    (r"\b(int\.?\s*cr|interest\s*credit(ed)?|cashback|goog\s*payme)\b", "Interest & Cashback"),
+    (r"\b(atm[\s\-]?wdl|atm[\s\-]?cash|cash\s*withdrawal)\b", "ATM & Cash Withdrawal"),
 
     # --- Income (checked early so "salary" narration text doesn't get
     # swallowed by an unrelated merchant-name coincidence) ---
@@ -53,25 +54,26 @@ RULES = [
     # --- Loans, EMIs, insurance, investments, education (fairly distinctive
     # vocab, low collision risk, but ahead of generic Shopping/Subscriptions) ---
     (r"\b(emi|bajaj\s*fin(ance)?|home\s*credit|muthoot|moneyview|\bnach\b|loan\s*repayment)\b", "Loan/EMI"),
-    (r"\b(\blic\b|hdfc\s*life|icici\s*prudential|policybazaar|max\s*life|star\s*health|bajaj\s*allianz|sbi\s*life)\b", "Insurance"),
-    (r"\b(zerodha|groww|upstox|coin\s*by\s*zerodha|kuvera|paytm\s*money|indmoney|smallcase|mutual\s*fund|\bsip\b|\bnps\b|\bppf\b)\b", "Investments"),
-    (r"\b(byju'?s?|unacademy|vedantu|udemy|coursera|upgrad|tuition\s*fee|college\s*fee)\b", "Education"),
+    (r"\b(\blic\b|hdfc\s*life|icici\s*prudential|policybazaar|max\s*life|star\s*health|bajaj\s*allianz|sbi\s*life|pmsby|pmjjby|new\s*india\s*assura)\b", "Insurance"),
+    (r"\b(zerodha|groww|upstox|coin\s*by\s*zerodha|kuvera|paytm\s*money|indmoney|smallcase|mutual\s*fund|\bsip\b|\bnps\b|\bppf\b|\bapy\b)\b", "Investments"),
+    (r"\b(byju'?s?|unacademy|vedantu|udemy|coursera|upgrad|tuition\s*fee|college\s*fee|school\s*fee|schoolfee)\b", "Education"),
 
     # --- Groceries BEFORE Food & Delivery (e.g. "swiggy instamart") ---
-    (r"\b(bigbasket|blinkit|zepto|swiggy\s*instamart|dunzo|jiomart|\bdmart\b|reliance\s*fresh|reliance\s*smart|spencer'?s|nature'?s\s*basket|grofers)\b", "Groceries"),
-    (r"\b(swiggy|zomato|ubereats|dominos|mcdonald'?s?|kfc|pizza\s*hut|faasos|box8|freshmenu|eatsure|le\s*kitchen)\b", "Food & Delivery"),
+    (r"\b(bigbasket|blinkit|zepto|swiggy\s*instamart|dunzo|jiomart|\bdmart\b|reliance\s*fresh|reliance\s*smart|spencer'?s|nature'?s\s*basket|grofers|m\s*m\s*mart|\blulu\b)\b", "Groceries"),
+    (r"\b(swiggy|zomato|ubereats|dominos|mcdonald'?s?|kfc|pizza\s*hut|faasos|box8|freshmenu|eatsure|le\s*kitchen|juice\s*hub|jo\s*bakery|burger\s*k)\b", "Food & Delivery"),
 
     # --- Travel BEFORE local Transport (e.g. "indigo" flight vs local fuel) ---
-    (r"\b(makemytrip|goibibo|ixigo|irctc|indigo|spicejet|vistara|air\s*india|\boyo\b|airbnb|redbus)\b", "Travel"),
+    (r"\b(makemytrip|goibibo|ixigo|irctc|indigo|spicejet|vistara|air\s*india|\boyo\b|airbnb|redbus|bdpg2\s*ir)\b", "Travel"),
+    (r"railway", "Travel"),
     (r"\b(uber|ola|rapido|petrol|\bfuel\b|fuels|indianoil|hpcl|bpcl|star\s*fuels|hp\s*petro|fastag|metro\s*card)\b", "Transport"),
 
     # --- Entertainment / Subscriptions BEFORE Shopping (e.g. "amazon prime video") ---
     (r"\b(bookmyshow|\bpvr\b|\binox\b|cinepolis)\b", "Entertainment"),
-    (r"\b(netflix|spotify|hotstar|prime\s*video|youtube\s*premium|google\s*play|playstore|google\s*one|audible|sonyliv|zee5|jiocinema|gaana|wynk|apple\.com)\b", "Subscriptions"),
+    (r"\b(netflix|spotify|hotstar|prime\s*video|youtube\s*premium|google\s*play|google\s*one|audible|sonyliv|zee5|jiocinema|gaana|wynk|apple\.com|scribd|jiosaavn)\b|\bplaystore", "Subscriptions"),
     (r"\b(amazon|flipkart|myntra|ajio|nykaa|meesho|snapdeal|tata\s*cliq|\bcroma\b|reliance\s*digital|decathlon)\b", "Shopping"),
 
     (r"\brent\b|\blandlord\b", "Rent"),
-    (r"\b(electricity|water\s*bill|broadband|airtel|\bjio\b|bsnl|act\s*fibernet|tata\s*power|adani\s*electricity|gas\s*cylinder|indane|hp\s*gas|bharat\s*gas)\b", "Utilities"),
+    (r"\b(electricity|water\s*bill|broadband|airtel|\bjio\b|bsnl|act\s*fibernet|tata\s*power|adani\s*electricity|gas\s*cylinder|indane|hp\s*gas|bharat\s*gas|\bvodafon|gpay\s*bp\s*re|gpayrechar|bhimrechar)", "Utilities"),
     (r"\b(hospital|pharmacy|apollo|clinic|medplus|practo|\b1mg\b|pharmeasy|netmeds|cult\.?fit|curefit|healthians|diagnostics)\b", "Healthcare"),
 
     # --- Generic bank transaction-type / peer-transfer markers ---
@@ -80,8 +82,12 @@ RULES = [
     # If placed earlier, they swallow valid merchant names (e.g. "WDL TFR SWIGGY" 
     # would incorrectly become Transfer instead of Food & Delivery).
     (r"\bwdl\s*tfr\b", "Transfer"),
-    (r"\b(atm[\s\-]?wdl|atm[\s\-]?cash|cash\s*withdrawal|\batm\b)\b", "ATM & Cash Withdrawal"),
     (r"\b(upi|imps)\b.*\b(p2p|p2a)\b|\b(p2p|p2a)\b.*\b(upi|imps)\b", "Transfer"),
+
+    # --- Bare ATM catch-all (checked LAST so merchant-specific rules like
+    # Travel/railway get first shot at POS-ATM-routed purchase narrations
+    # that happen to contain "ATM" as a network prefix) ---
+    (r"\batm\b", "ATM & Cash Withdrawal"),
 ]
 
 _COMPILED_RULES = [(re.compile(pattern), category) for pattern, category in RULES]

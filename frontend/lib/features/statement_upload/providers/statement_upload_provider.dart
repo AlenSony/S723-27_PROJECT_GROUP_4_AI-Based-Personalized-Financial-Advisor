@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/constants/api_endpoints.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_exceptions.dart';
+import '../../monthly_report/models/monthly_report_model.dart';
 
 // ── Models ────────────────────────────────────────────────────────────────────
 
@@ -62,18 +63,97 @@ class CategoryTotal {
   }
 }
 
+class MonthlySummary {
+  const MonthlySummary({
+    required this.month,
+    required this.isPartialMonth,
+    required this.totalIncome,
+    required this.totalSavings,
+    required this.totalEssential,
+    required this.totalDiscretionary,
+    required this.totalRecurringObligation,
+    required this.totalSocialTransfer,
+    required this.totalUnclassifiedCash,
+    required this.totalUnclassified,
+    required this.netExpense,
+    this.savingsRate,
+  });
+
+  final String month;
+  final bool isPartialMonth;
+  final double totalIncome;
+  final double totalSavings;
+  final double totalEssential;
+  final double totalDiscretionary;
+  final double totalRecurringObligation;
+  final double totalSocialTransfer;
+  final double totalUnclassifiedCash;
+  final double totalUnclassified;
+  final double netExpense;
+  final double? savingsRate;
+
+  factory MonthlySummary.fromJson(Map<String, dynamic> json) {
+    return MonthlySummary(
+      month: json['month'] as String? ?? '',
+      isPartialMonth: json['is_partial_month'] as bool? ?? false,
+      totalIncome: (json['total_income'] as num? ?? 0).toDouble(),
+      totalSavings: (json['total_savings'] as num? ?? 0).toDouble(),
+      totalEssential: (json['total_essential'] as num? ?? 0).toDouble(),
+      totalDiscretionary: (json['total_discretionary'] as num? ?? 0).toDouble(),
+      totalRecurringObligation:
+          (json['total_recurring_obligation'] as num? ?? 0).toDouble(),
+      totalSocialTransfer:
+          (json['total_social_transfer'] as num? ?? 0).toDouble(),
+      totalUnclassifiedCash:
+          (json['total_unclassified_cash'] as num? ?? 0).toDouble(),
+      totalUnclassified: (json['total_unclassified'] as num? ?? 0).toDouble(),
+      netExpense: (json['net_expense'] as num? ?? 0).toDouble(),
+      savingsRate: (json['savings_rate'] as num?)?.toDouble(),
+    );
+  }
+}
+
+class FinancialSummary {
+  const FinancialSummary({
+    required this.monthly,
+    required this.transferPayeeLabels,
+  });
+
+  final List<MonthlySummary> monthly;
+  final Map<String, String> transferPayeeLabels;
+
+  factory FinancialSummary.fromJson(Map<String, dynamic> json) {
+    final monthlyList = (json['monthly'] as List<dynamic>? ?? [])
+        .whereType<Map<String, dynamic>>()
+        .map(MonthlySummary.fromJson)
+        .toList();
+
+    final labels = (json['transfer_payee_labels'] as Map<String, dynamic>? ?? {})
+        .map((k, v) => MapEntry(k, v.toString()));
+
+    return FinancialSummary(
+      monthly: monthlyList,
+      transferPayeeLabels: labels,
+    );
+  }
+}
+
 class StatementResult {
   const StatementResult({
     required this.transactions,
     required this.categoryTotals,
     required this.totalSpend,
     required this.totalIncome,
+    this.financialSummary,
+    this.monthlyReport,
   });
 
   final List<StatementTransaction> transactions;
   final List<CategoryTotal> categoryTotals;
   final double totalSpend;
   final double totalIncome;
+  final FinancialSummary? financialSummary;
+  final MonthlyReport? monthlyReport;
 
   factory StatementResult.fromJson(Map<String, dynamic> json) {
     final txList = (json['transactions'] as List<dynamic>? ?? [])
@@ -87,11 +167,18 @@ class StatementResult {
         .toList()
       ..sort((a, b) => b.total.compareTo(a.total)); // ensure descending
 
+    final financialJson = json['financial_summary'] as Map<String, dynamic>?;
+
     return StatementResult(
       transactions: txList,
       categoryTotals: catList,
       totalSpend: (json['total_spend'] as num? ?? 0).toDouble(),
       totalIncome: (json['total_income'] as num? ?? 0).toDouble(),
+      financialSummary:
+          financialJson != null ? FinancialSummary.fromJson(financialJson) : null,
+      monthlyReport: json['monthly_report'] != null 
+          ? MonthlyReport.fromJson(json['monthly_report'] as Map<String, dynamic>) 
+          : null,
     );
   }
 }

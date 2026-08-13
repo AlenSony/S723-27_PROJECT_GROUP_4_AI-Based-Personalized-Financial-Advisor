@@ -30,6 +30,7 @@ from app.ml.payee_temporal_profile import (
     build_pattern_summary_string,
     match_deterministic_pattern,
 )
+from app.ml.transfer_resolution import resolve_unmatched_transactions
 from app.ml.rules import RULES
 
 logger = logging.getLogger(__name__)
@@ -82,8 +83,6 @@ def categorize_dataframe(df: pd.DataFrame, use_llm: bool = False) -> pd.DataFram
     categorizer = ExpenseCategorizer()
     llm_cache = PayeeLLMCache()
 
-    # Build a transaction lookup for temporal profile building.
-    # Each entry mirrors the dict shape build_payee_profile() expects.
     all_transactions_for_profiles: list[dict] = []
     for _, r in df.iterrows():
         all_transactions_for_profiles.append({
@@ -93,117 +92,126 @@ def categorize_dataframe(df: pd.DataFrame, use_llm: bool = False) -> pd.DataFram
             "credit_amount": float(r.get("credit_amount", 0)),
         })
 
-    # Use the single-source-of-truth category list
     known_categories = get_known_categories()
 
-    # Create lists to hold new column values
-    categories = []
-    sources = []
-    confidences = []
-    ml_best_guesses = []
-    is_expenses = []
-
+    # Pass 1: Run deterministic Rules + ML
+    # We store the state of each row as a dict so we can batch-process unresolved ones
+    row_states = []
+    
     for index, row in df.iterrows():
         desc = str(row["description"])
         debit = float(row["debit_amount"])
         credit = float(row["credit_amount"])
-
-        # 1. Calculate is_expense
         is_expense = debit > 0
-
-        # 2. Categorize
-        category = "Uncategorized"
-        source = "error"
-        confidence = 0.0
-        ml_best_guess = ""
+        payee_id = str(row.get("payee_id", "")) if pd.notna(row.get("payee_id")) else ""
+        
+        state = {
+            "index": index,
+            "description": desc,
+            "payee_id": payee_id,
+            "amount": debit if is_expense else credit,
+            "is_expense": is_expense,
+            "category": "Uncategorized",
+            "source": "error",
+            "confidence": 0.0,
+            "ml_best_guess": "",
+            "normalized_text": "",
+        }
 
         try:
             result = categorizer.categorize(desc)
-            source = result.get("source", "error")
-            confidence = result.get("confidence", 0.0)
-            ml_best_guess = result.get("ml_best_guess", "")
+            state["source"] = result.get("source", "error")
+            state["confidence"] = result.get("confidence", 0.0)
+            state["ml_best_guess"] = result.get("ml_best_guess", "")
+            state["normalized_text"] = result.get("normalized_text", "")
 
-            if source in ("rule", "ml"):
-                category = result.get("category", "Uncategorized")
-            elif source == "needs_llm_fallback":
-                if use_llm:
-                    payee_id = str(row.get("payee_id", "")) if pd.notna(row.get("payee_id")) else ""
-                    normalized = result.get("normalized_text", "")
+            if state["source"] in ("rule", "ml"):
+                state["category"] = result.get("category", "Uncategorized")
+            elif state["source"] == "needs_llm_fallback":
+                state["category"] = None
 
-                    # --- Stage 2: temporal pattern matching ---
-                    pattern_summary = None
-                    stage2_resolved = False
-
-                    profile = build_payee_profile(
-                        all_transactions_for_profiles, payee_id,
-                    )
-                    if profile is not None:
-                        det_match = match_deterministic_pattern(profile)
-                        if det_match is not None:
-                            category = det_match["category"]
-                            confidence = det_match["confidence"]
-                            source = "temporal_pattern"
-                            stage2_resolved = True
-                            logger.info(
-                                "Row %s ('%s') resolved by Stage 2 pattern: %s (%.2f)",
-                                index, desc[:40], category, confidence,
-                            )
-                        else:
-                            # Profile exists but ambiguous — pass summary to LLM
-                            pattern_summary = build_pattern_summary_string(profile)
-
-                    if not stage2_resolved:
-                        # Fall through to cache / LLM
-                        cached_res = llm_cache.get(payee_id, normalized)
-                        if cached_res:
-                            category = cached_res["category"]
-                            source = "llm_cache"
-                            confidence = cached_res["confidence"]
-                        else:
-                            try:
-                                provider = get_llm_fallback_provider()
-
-                                memo = None  # Future extraction of memo could happen here
-
-                                llm_res = provider.categorize(
-                                    description=desc,
-                                    memo=memo,
-                                    few_shot_examples=[],  # Future few-shot examples could go here
-                                    known_categories=known_categories,
-                                    pattern_summary=pattern_summary,
-                                )
-                                category = llm_res["category"]
-                                source = "llm_fallback"
-                                confidence = llm_res["confidence"]
-
-                                # Cache the result for future rows
-                                llm_cache.set(payee_id, normalized, llm_res)
-                            except Exception as e:
-                                logger.warning(f"LLM Provider error for row {index}: {e}")
-                                category = "Uncategorized"
-                else:
-                    category = "Uncategorized"
-            
         except Exception as e:
             logger.warning(f"Error categorizing row {index} ('{desc[:30]}...'): {e}")
-            category = "Uncategorized"
-            source = "error"
+            state["category"] = "Uncategorized"
+            state["source"] = "error"
 
-        categories.append(category)
-        sources.append(source)
-        confidences.append(confidence)
-        ml_best_guesses.append(ml_best_guess)
-        is_expenses.append(is_expense)
+        row_states.append(state)
 
-    # Create a copy to avoid SettingWithCopyWarning if it was a view
+    # Pass 2: Transfer Resolution (batch process unresolved rows)
+    unmatched_rows = [s for s in row_states if s["source"] == "needs_llm_fallback"]
+    if unmatched_rows:
+        unmatched_rows = resolve_unmatched_transactions(unmatched_rows)
+        # Update row_states with the resolved values
+        for resolved in unmatched_rows:
+            idx = resolved["index"]
+            row_states[idx]["category"] = resolved["category"]
+            row_states[idx]["source"] = resolved["source"]
+            row_states[idx]["confidence"] = resolved["confidence"]
+
+    # Pass 3: LLM Fallback (for rows still needing LLM)
+    for state in row_states:
+        if state["source"] != "needs_llm_fallback":
+            continue
+            
+        if not use_llm:
+            state["category"] = "Uncategorized"
+            continue
+
+        desc = state["description"]
+        payee_id = state["payee_id"]
+        normalized = state["normalized_text"]
+        index = state["index"]
+
+        # --- Stage 2: temporal pattern matching ---
+        pattern_summary = None
+        stage2_resolved = False
+
+        profile = build_payee_profile(all_transactions_for_profiles, payee_id)
+        if profile is not None:
+            det_match = match_deterministic_pattern(profile)
+            if det_match is not None:
+                state["category"] = det_match["category"]
+                state["confidence"] = det_match["confidence"]
+                state["source"] = "temporal_pattern"
+                stage2_resolved = True
+                logger.info(
+                    "Row %s ('%s') resolved by Stage 2 pattern: %s (%.2f)",
+                    index, desc[:40], state["category"], state["confidence"],
+                )
+            else:
+                pattern_summary = build_pattern_summary_string(profile)
+
+        if not stage2_resolved:
+            cached_res = llm_cache.get(payee_id, normalized)
+            if cached_res:
+                state["category"] = cached_res["category"]
+                state["source"] = "llm_cache"
+                state["confidence"] = cached_res["confidence"]
+            else:
+                try:
+                    provider = get_llm_fallback_provider()
+                    llm_res = provider.categorize(
+                        description=desc,
+                        memo=None,
+                        few_shot_examples=[],
+                        known_categories=known_categories,
+                        pattern_summary=pattern_summary,
+                    )
+                    state["category"] = llm_res["category"]
+                    state["source"] = "llm_fallback"
+                    state["confidence"] = llm_res["confidence"]
+                    llm_cache.set(payee_id, normalized, llm_res)
+                except Exception as e:
+                    logger.warning(f"LLM Provider error for row {index}: {e}")
+                    state["category"] = "Uncategorized"
+
+    # Compile results back to DataFrame
     result_df = df.copy()
-
-    # Append new columns
-    result_df["category"] = categories
-    result_df["categorization_source"] = sources
-    result_df["categorization_confidence"] = confidences
-    result_df["ml_best_guess"] = ml_best_guesses
-    result_df["is_expense"] = is_expenses
+    result_df["category"] = [s["category"] for s in row_states]
+    result_df["categorization_source"] = [s["source"] for s in row_states]
+    result_df["categorization_confidence"] = [s["confidence"] for s in row_states]
+    result_df["ml_best_guess"] = [s["ml_best_guess"] for s in row_states]
+    result_df["is_expense"] = [s["is_expense"] for s in row_states]
 
     return result_df
 
@@ -233,13 +241,19 @@ def print_summary(df: pd.DataFrame):
     rule_hits = source_counts.get("rule", 0)
     ml_hits = source_counts.get("ml", 0)
     pattern_hits = source_counts.get("temporal_pattern", 0)
+    recurring_hits = source_counts.get("recurring_pattern", 0)
+    transfer_default_hits = source_counts.get("transfer_code_default", 0)
     llm_misses = source_counts.get("llm_fallback", 0) # Missed cache, hit Groq
     cache_hits = source_counts.get("llm_cache", 0) # Hit cache, avoided Groq
 
-    if pattern_hits > 0:
-        pattern_pct = (pattern_hits / total_txns) * 100
-        print(f"--- Stage 2 Pattern Matching ---")
-        print(f"Rows resolved by temporal pattern: {pattern_hits} ({pattern_pct:.1f}%)")
+    if recurring_hits > 0 or transfer_default_hits > 0 or pattern_hits > 0:
+        print(f"--- Transfer & Pattern Resolution ---")
+        if recurring_hits > 0:
+            print(f"Rows resolved by recurring peer pattern: {recurring_hits} ({(recurring_hits/total_txns)*100:.1f}%)")
+        if transfer_default_hits > 0:
+            print(f"Rows resolved by generic transfer code:  {transfer_default_hits} ({(transfer_default_hits/total_txns)*100:.1f}%)")
+        if pattern_hits > 0:
+            print(f"Rows resolved by temporal pattern:       {pattern_hits} ({(pattern_hits/total_txns)*100:.1f}%)")
         print()
     
     needs_llm_total = llm_misses + cache_hits

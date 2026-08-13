@@ -46,4 +46,27 @@ class CategoryColors {
 
   /// All categories in palette order — useful for building a legend.
   static List<String> get allCategories => _palette.keys.toList();
+
+  // ── Financial planning bucket colors ──────────────────────────────────────
+  // Reuses existing category color families where a bucket maps cleanly;
+  // defines new colors only for buckets with no existing analog.
+  static const Map<String, Color> _bucketPalette = {
+    'Income': Color(0xFF27AE60),                          // Green (from Salary/Income)
+    'Savings': Color(0xFF00B8A9),                          // Teal-cyan (new — distinct from Income green)
+    'Essential': Color(0xFF4ECDC4),                        // Teal (from Groceries/Transport family)
+    'Discretionary': Color(0xFFFF6B6B),                    // Coral red (from Food & Delivery family)
+    'Recurring Income (Transfer)': Color(0xFF2ECC71),      // Bright green (income-adjacent)
+    'Recurring Obligation (Transfer)': Color(0xFFE17055),  // Warm amber-orange (new — obligation/fixed costs)
+    'Social/Discretionary (Transfer)': Color(0xFF74B9FF),  // Soft blue (new — casual P2P)
+    'Unclassified Cash': Color(0xFF636E72),                // Dark grey (from ATM)
+    'Unclassified': Color(0xFFDFE6E9),                     // Light grey (from Uncategorized)
+  };
+
+  /// Returns the color for a financial planning [bucket].
+  static Color forBucket(String bucket) {
+    return _bucketPalette[bucket] ?? const Color(0xFFB2BEC3);
+  }
+
+  /// All bucket names in palette order — useful for building a legend.
+  static List<String> get allBuckets => _bucketPalette.keys.toList();
 }

@@ -1,0 +1,316 @@
+"""
+Monthly financial bucket classification layer.
+
+Sits on top of the existing categorization pipeline (rules → ML → LLM).
+Consumes already-categorized transactions and maps them into a smaller set
+of financial-planning buckets (Income, Savings, Essential, Discretionary,
+and Transfer sub-buckets), then computes per-calendar-month summaries with
+savings rates.
+
+Design constraints:
+  - Does NOT modify rules.py, categorizer.py, transfer_resolution.py, or
+    any other upstream module.
+  - The "Transfer" category is handled separately from BUCKET_MAP because
+    it requires payee-level analysis (occurrence count, average amount,
+    credit ratio) rather than a simple per-category static mapping.
+  - Partial months (first and last in a statement) are flagged, not
+    excluded, so the caller can decide how to present them.
+"""
+
+import logging
+from collections import defaultdict
+
+logger = logging.getLogger(__name__)
+
+# ── Static bucket mapping ────────────────────────────────────────────────────
+# Maps each existing category name to a financial-planning bucket.
+# "Transfer" is intentionally absent — see classify_transfer_payees().
+
+BUCKET_MAP: dict[str, str] = {
+    # Income
+    "Salary/Income": "Income",
+    "Interest & Cashback": "Income",
+    # Savings
+    "Investments": "Savings",
+    # Essential
+    "Groceries": "Essential",
+    "Utilities": "Essential",
+    "Rent": "Essential",
+    "Insurance": "Essential",
+    "Loan/EMI": "Essential",
+    "Healthcare": "Essential",
+    "Transport": "Essential",
+    "Education": "Essential",
+    # Discretionary
+    "Food & Delivery": "Discretionary",
+    "Shopping": "Discretionary",
+    "Entertainment": "Discretionary",
+    "Subscriptions": "Discretionary",
+    "Travel": "Discretionary",
+    # Unclassified Cash
+    "ATM & Cash Withdrawal": "Unclassified Cash",
+    # Unclassified
+    "Uncategorized": "Unclassified",
+}
+
+
+# ── Transfer payee classification ────────────────────────────────────────────
+
+def classify_transfer_payees(
+    transactions: list[dict],
+    min_occurrences: int = 3,
+    min_avg_amount: float = 1000.0,
+    credit_ratio_income: float = 0.7,
+    credit_ratio_obligation: float = 0.3,
+) -> dict[str, str]:
+    """Classify Transfer-category payees into sub-buckets.
+
+    Parameters
+    ----------
+    transactions : list[dict]
+        Only rows with ``category == "Transfer"``.  Each dict must have at
+        least ``payee_id`` (str), ``amount`` (float), and ``is_expense``
+        (bool — True for debit, False for credit).
+    min_occurrences : int
+        Minimum transactions with this payee before pattern analysis kicks in.
+    min_avg_amount : float
+        Minimum average transaction amount (absolute) for Recurring Income /
+        Recurring Obligation classification.
+    credit_ratio_income : float
+        Minimum credit ratio (credits / total) for Recurring Income.
+    credit_ratio_obligation : float
+        Maximum credit ratio for Recurring Obligation (i.e. mostly debits).
+
+    Returns
+    -------
+    dict[str, str]
+        ``{payee_id: label}`` where label is one of
+        ``"Recurring Income (Transfer)"``,
+        ``"Recurring Obligation (Transfer)"``, or
+        ``"Social/Discretionary (Transfer)"``.
+        Rows with no payee_id are excluded from grouping — they get the
+        Social/Discretionary default at application time, not here.
+    """
+    # Group by payee_id, skipping rows with no payee_id.
+    payee_groups: dict[str, list[dict]] = defaultdict(list)
+    for txn in transactions:
+        pid = txn.get("payee_id", "")
+        if pid:  # skip empty / missing payee_id
+            payee_groups[pid].append(txn)
+
+    labels: dict[str, str] = {}
+
+    for pid, txns in payee_groups.items():
+        count = len(txns)
+
+        if count < min_occurrences:
+            labels[pid] = "Social/Discretionary (Transfer)"
+            continue
+
+        total_amount = sum(abs(t.get("amount", 0)) for t in txns)
+        avg_amount = total_amount / count if count > 0 else 0.0
+
+        credit_count = sum(1 for t in txns if not t.get("is_expense", True))
+        credit_ratio = credit_count / count if count > 0 else 0.0
+
+        if avg_amount >= min_avg_amount and credit_ratio >= credit_ratio_income:
+            labels[pid] = "Recurring Income (Transfer)"
+        elif avg_amount >= min_avg_amount and credit_ratio <= credit_ratio_obligation:
+            labels[pid] = "Recurring Obligation (Transfer)"
+        else:
+            labels[pid] = "Social/Discretionary (Transfer)"
+
+    return labels
+
+
+# ── Per-transaction bucket resolution ────────────────────────────────────────
+
+def bucket_for_transaction(
+    transaction: dict,
+    transfer_payee_labels: dict[str, str],
+) -> str:
+    """Return the final financial-planning bucket for one transaction.
+
+    If ``category == "Transfer"``: looks up ``payee_id`` in
+    *transfer_payee_labels*; if the payee_id is missing or not found,
+    defaults to ``"Social/Discretionary (Transfer)"``.
+
+    Otherwise: uses ``BUCKET_MAP``, falling back to ``"Unclassified"`` for
+    any category not in the map (with a logged warning so unmapped
+    categories are never silently lost).
+    """
+    category = transaction.get("category", "")
+
+    if category == "Transfer":
+        pid = transaction.get("payee_id", "")
+        if pid and pid in transfer_payee_labels:
+            return transfer_payee_labels[pid]
+        return "Social/Discretionary (Transfer)"
+
+    bucket = BUCKET_MAP.get(category)
+    if bucket is None:
+        logger.warning(
+            "Unmapped category %r encountered — bucketing as Unclassified. "
+            "Consider adding it to BUCKET_MAP.",
+            category,
+        )
+        return "Unclassified"
+    return bucket
+
+
+# ── Monthly summary computation ─────────────────────────────────────────────
+
+def compute_monthly_summary(
+    transactions: list[dict],
+) -> list[dict]:
+    """Compute per-calendar-month financial summaries.
+
+    Parameters
+    ----------
+    transactions : list[dict]
+        Full categorized transaction list for a statement.  Each dict must
+        have at least: ``date`` (ISO str, e.g. ``"2026-05-15"``),
+        ``category`` (str), ``amount`` (float, always positive),
+        ``is_expense`` (bool — True for debit, False for credit),
+        ``payee_id`` (str).
+
+    Returns
+    -------
+    list[dict]
+        Per-month summaries sorted chronologically, each containing:
+        ``month`` (YYYY-MM), ``is_partial_month`` (bool), and bucket
+        totals / savings rate.
+    """
+    # First, classify transfer payees across the full transaction set.
+    transfer_txns = [t for t in transactions if t.get("category") == "Transfer"]
+    transfer_labels = classify_transfer_payees(transfer_txns)
+
+    # Group transactions by calendar month.
+    months: dict[str, list[dict]] = defaultdict(list)
+    for txn in transactions:
+        date_str = txn.get("date", "")
+        if len(date_str) >= 7:
+            month_key = date_str[:7]  # YYYY-MM
+        else:
+            month_key = "unknown"
+        months[month_key].append(txn)
+
+    sorted_months = sorted(months.keys())
+
+    # First and last months are partial (statement may start/end mid-month).
+    partial_months = set()
+    if len(sorted_months) >= 1:
+        partial_months.add(sorted_months[0])
+    if len(sorted_months) >= 2:
+        partial_months.add(sorted_months[-1])
+
+    result = []
+    for month_key in sorted_months:
+        month_txns = months[month_key]
+
+        # Initialize bucket totals.
+        total_income = 0.0
+        total_savings = 0.0
+        total_essential = 0.0
+        total_discretionary = 0.0
+        total_recurring_obligation = 0.0
+        total_social_transfer = 0.0
+        total_unclassified_cash = 0.0
+        total_unclassified = 0.0
+
+        for txn in month_txns:
+            bucket = bucket_for_transaction(txn, transfer_labels)
+            amount = abs(txn.get("amount", 0))
+            is_expense = txn.get("is_expense", True)
+
+            if bucket == "Income":
+                # Only count credit-side for income.
+                if not is_expense:
+                    total_income += amount
+            elif bucket == "Recurring Income (Transfer)":
+                # Transfer-based income: credit-side only.
+                if not is_expense:
+                    total_income += amount
+                else:
+                    # Debit to a "recurring income" payee is unusual;
+                    # treat as social transfer.
+                    total_social_transfer += amount
+            elif bucket == "Savings":
+                total_savings += amount
+            elif bucket == "Essential":
+                total_essential += amount
+            elif bucket == "Discretionary":
+                total_discretionary += amount
+            elif bucket == "Recurring Obligation (Transfer)":
+                total_recurring_obligation += amount
+            elif bucket == "Social/Discretionary (Transfer)":
+                total_social_transfer += amount
+            elif bucket == "Unclassified Cash":
+                total_unclassified_cash += amount
+            elif bucket == "Unclassified":
+                total_unclassified += amount
+
+        # Net expense = everything that isn't Income or Savings.
+        net_expense = (
+            total_essential
+            + total_discretionary
+            + total_recurring_obligation
+            + total_social_transfer
+            + total_unclassified_cash
+            + total_unclassified
+        )
+
+        # Savings rate — None if no income, to avoid division-by-zero
+        # or nonsensical percentages.
+        if total_income > 0:
+            savings_rate = round((total_savings / total_income) * 100, 1)
+        else:
+            savings_rate = None
+
+        result.append({
+            "month": month_key,
+            "is_partial_month": month_key in partial_months,
+            "total_income": round(total_income, 2),
+            "total_savings": round(total_savings, 2),
+            "total_essential": round(total_essential, 2),
+            "total_discretionary": round(total_discretionary, 2),
+            "total_recurring_obligation": round(total_recurring_obligation, 2),
+            "total_social_transfer": round(total_social_transfer, 2),
+            "total_unclassified_cash": round(total_unclassified_cash, 2),
+            "total_unclassified": round(total_unclassified, 2),
+            "net_expense": round(net_expense, 2),
+            "savings_rate": savings_rate,
+        })
+
+    return result
+
+
+# ── Top-level orchestration ──────────────────────────────────────────────────
+
+def build_financial_summary(transactions: list[dict]) -> dict:
+    """Run the full financial planning pipeline.
+
+    1. Classify Transfer-category payees into sub-buckets.
+    2. Compute per-month summaries using those labels.
+
+    Parameters
+    ----------
+    transactions : list[dict]
+        Full categorized transaction list (all categories, not just
+        Transfer).
+
+    Returns
+    -------
+    dict
+        ``{"monthly": [...], "transfer_payee_labels": {...}}`` so callers
+        can surface which payees were classified which way, for
+        transparency and debugging.
+    """
+    transfer_txns = [t for t in transactions if t.get("category") == "Transfer"]
+    transfer_labels = classify_transfer_payees(transfer_txns)
+    monthly = compute_monthly_summary(transactions)
+
+    return {
+        "monthly": monthly,
+        "transfer_payee_labels": transfer_labels,
+    }

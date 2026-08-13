@@ -5,6 +5,7 @@
 ///   2. Category breakdown list (sorted descending, top 2 visually prominent)
 ///   3. Collapsible "View all transactions" ExpansionTile (collapsed by default)
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/constants/app_colors.dart';
@@ -138,14 +139,35 @@ class CategoryBreakdownView extends StatelessWidget {
           ),
         ),
 
-        // ── Upload another ────────────────────────────────────────────────
+        // ── Upload another & Trends ───────────────────────────────────────
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 24, 20, 40),
-            child: OutlinedButton.icon(
-              onPressed: onUploadAnother,
-              icon: const Icon(Icons.upload_file_rounded),
-              label: const Text('Upload another statement'),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (result.financialSummary != null) ...[
+                  ElevatedButton.icon(
+                    onPressed: () => context.push('/financial-summary'),
+                    icon: const Icon(Icons.analytics_outlined),
+                    label: const Text('View monthly trends'),
+                  ),
+                  const SizedBox(height: 16),
+                ],
+                if (result.monthlyReport != null) ...[
+                  ElevatedButton.icon(
+                    onPressed: () => context.push('/monthly-report'),
+                    icon: const Icon(Icons.calendar_month_outlined),
+                    label: const Text('See monthly pattern'),
+                  ),
+                  const SizedBox(height: 16),
+                ],
+                OutlinedButton.icon(
+                  onPressed: onUploadAnother,
+                  icon: const Icon(Icons.upload_file_rounded),
+                  label: const Text('Upload another statement'),
+                ),
+              ],
             ),
           ),
         ),

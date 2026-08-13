@@ -159,6 +159,15 @@ Once you have extracted bank statements using the Parser (see below), you can ru
 python scripts/run_categorization.py --input app/ml/data/financial_data.csv --output app/ml/data/output.csv
 ```
 
+#### Transfer Resolution
+
+After the deterministic Rules and ML classification run, any transaction that couldn't be categorized falls into a 3-tier transfer resolution pipeline to prevent unnecessary LLM fallback calls:
+
+1. **Recurring Pattern**: Transactions are grouped by payee (e.g. `payee@upi`) and checked for a recurring payment pattern using `app/ml/recurring.py`. If a payee has 3+ transactions with similar amounts (within a configurable `amount_tolerance`, defaulting to 15%), it is safely resolved as a `Recurring transfer`.
+   *Tuning Note*: `amount_tolerance` is a tuning parameter designed to be revisited against real data. If friends send frequent but varying small amounts (rather than strictly fixed recurring amounts), this tolerance may need loosening to effectively group peer-to-peer transfers.
+2. **Generic Transfer Code Default**: Unresolved transactions are then checked for generic bank transfer codes (e.g. "WDL TFR", "DEP TFR") using `is_generic_transfer_code()`. Since these narrations contain no merchant name, they are safely defaulted to category "Transfer" without further reasoning.
+3. **LLM Fallback**: Only rows matching NEITHER of the above signals proceed to the LLM Fallback layer.
+
 #### LLM Fallback (Groq)
 For P2P transactions and unrecognized merchants, the script securely falls back to the Groq API (using the `llama-3.3-70b-versatile` model by default). 
 
@@ -269,8 +278,135 @@ app.include_router(transactions.router)
 
 ---
 
+## Financial Planning Summary
+
+After categorization completes, the pipeline runs a **financial planning layer**
+(`app/ml/financial_planning.py`) that maps per-transaction categories into a
+smaller set of financial-planning buckets and computes per-calendar-month
+summaries with savings rates.
+
+### Bucket Mapping
+
+| Bucket              | Source Categories                                                              |
+|---------------------|--------------------------------------------------------------------------------|
+| Income              | Salary/Income, Interest & Cashback                                             |
+| Savings             | Investments                                                                    |
+| Essential           | Groceries, Utilities, Rent, Insurance, Loan/EMI, Healthcare, Transport, Education |
+| Discretionary       | Food & Delivery, Shopping, Entertainment, Subscriptions, Travel                |
+| Unclassified Cash   | ATM & Cash Withdrawal                                                          |
+| Unclassified        | Uncategorized (and any unmapped category — logged as a warning)                |
+
+The **Transfer** category is handled separately via payee-level analysis
+(see below), not a static mapping.
+
+### Transfer Payee Classification
+
+Transactions with `category == "Transfer"` are grouped by `payee_id` and
+classified into sub-buckets based on four configurable thresholds:
+
+| Parameter                | Default  | Description                                              |
+|--------------------------|----------|----------------------------------------------------------|
+| `min_occurrences`        | `3`      | Minimum transactions per payee before pattern analysis    |
+| `min_avg_amount`         | `1000.0` | Minimum average amount (₹) for income/obligation labels   |
+| `credit_ratio_income`    | `0.7`    | Minimum credit ratio for Recurring Income classification  |
+| `credit_ratio_obligation`| `0.3`    | Maximum credit ratio for Recurring Obligation              |
+
+**Sub-bucket labels:**
+- **Recurring Income (Transfer)** — high avg amount + high credit ratio (e.g. a payee
+  appearing 16 times, 94% credits, ~₹3,550 avg in validated testing)
+- **Recurring Obligation (Transfer)** — high avg amount + low credit ratio (e.g. 6
+  occurrences, 100% debits, ~₹7,133 avg with exact-amount repeats)
+- **Social/Discretionary (Transfer)** — default for everything else (low occurrence,
+  low amount, or mixed credit/debit patterns); also the fallback for rows with
+  no extractable `payee_id` (~15–20% of Transfer rows in testing)
+
+These thresholds were derived from limited real-data testing and are exposed as
+function parameters for per-user or per-bank tuning.
+
+### Partial Month Caveat
+
+Statements often start or end mid-month. The first and last calendar months in
+any statement are flagged as `is_partial_month = true` in the monthly summary.
+This prevents misleading aggregate statistics — for example, one real test case
+produced a nonsensical 430% "savings rate" for a partial month with almost no
+income data because the statement cut off early.
+
+**Partial months are:**
+- Flagged, not excluded — the frontend can visually de-emphasize or annotate them
+- Excluded from averaged/aggregate headline figures (e.g. "average monthly savings rate")
+
+### API Response
+
+The financial summary is returned under a new `financial_summary` key in the
+`GET /statements/result/{job_id}` response, alongside the existing
+`transactions`, `category_totals`, `total_spend`, and `total_income` fields.
+
+```json
+{
+  "financial_summary": {
+    "monthly": [
+      {
+        "month": "2026-05",
+        "is_partial_month": false,
+        "total_income": 33500.0,
+        "total_savings": 2046.0,
+        "total_essential": 757.0,
+        "total_discretionary": 22215.0,
+        "total_recurring_obligation": 6500.0,
+        "total_social_transfer": 36905.0,
+        "total_unclassified_cash": 11000.0,
+        "total_unclassified": 0.0,
+        "net_expense": 77377.0,
+        "savings_rate": 6.1
+      }
+    ],
+    "transfer_payee_labels": {
+      "thundiyilj": "Recurring Income (Transfer)"
+    }
+  }
+}
+```
+
+### Running tests
+```bash
+cd backend
+pytest tests/test_financial_planning.py -v
+```
+
+---
+
 ## Known Narration Patterns
 * **`WDL TFR`**: This bank-specific transaction-type code explicitly denotes a transfer (functionally identical to `P2P` or `P2A`). It is structurally parsed in `app/ml/rules.py` rather than relying on the LLM to prevent unnecessary fallback calls.
+
+* **`playstore` / Google Play truncation**: Some banks truncate the UPI identifier
+  field to a fixed width, producing `playstoreg` (the trailing `g` is from a
+  continuation token) and merchant names like `Google A` / `Google I` instead of
+  `Google Play`. The Subscriptions pattern therefore matches `\bplaystore` (leading
+  word boundary only, no trailing `\b`) so that `playstoreg` and any future
+  single-character truncation artifacts still match.
+
+* **Google Pay as a payment rail (three sub-patterns, NOT one blanket rule)**:
+  Google Pay (`gpay` / `goog`) appears as a payment *intermediary* across many
+  unrelated transaction types — food, transfers, recharges, cashback.  A blanket
+  `"google"` rule was explicitly tested against 352 real transactions and rejected
+  because it would misclassify peer-to-peer transfers routed through Google Pay.
+  Instead, three purpose-specific sub-patterns are handled individually:
+  - `gpay.bp.re` / `gpay\s*bp\s*re` → **Utilities** (bill-pay / mobile recharge;
+    appeared 5× at the exact same amount — a clear recurring recharge signal)
+  - `gpayrechar` → **Utilities** (same recharge intent, different literal identifier)
+  - `goog-payme` / `goog\s*payme` → **Interest & Cashback** (Google Pay reward
+    micro-credits of ₹1–2 on CREDIT rows only)
+
+* **Normalization-vs-pattern mismatches — test against `normalize_merchant()` output,
+  not assumed output**:
+  - `normalize_merchant()` replaces **all** non-alphanumeric characters (including
+    hyphens and dots) with spaces. So `goog-payme` becomes `goog payme` and
+    `gpay.bp.re` becomes `gpay bp re`. A regex using a literal hyphen or dot will
+    NOT match the normalized text. Use `\s*-?\s*` or simply `\s*` to bridge tokens
+    that may have had punctuation between them.
+  - The suffix `"-ed"` is optional in real narrations: bank statements contain both
+    `INTEREST CREDIT` and `INTEREST CREDITED`. The pattern
+    `interest\s*credit(ed)?` handles both forms.
 
 ---
 
@@ -526,3 +662,6 @@ print(doc.summary())
 cd backend
 pytest tests/test_layout_parser.py -v
 ```
+#   M o n t h l y   I n c o m e   &   E x p e n d i t u r e  
+ R e c u r r i n g   i n c o m e   i s   d e t e c t e d   b y   g r o u p i n g   t r a n s a c t i o n s   b y   p a y e e   a n d   c h e c k i n g   f o r   a   m i n i m u m   o f   3   o c c u r r e n c e s .   W e   l o o k   f o r   a   d a y - o f - m o n t h   s p r e a d   o f   a t   m o s t   5   d a y s   a n d   a n   a m o u n t   c o n s i s t e n c y   t o l e r a n c e   ( c o e f f i c i e n t   o f   v a r i a t i o n   < =   0 . 1 5 ) .   P a r t i a l   m o n t h s   ( c h r o n o l o g i c a l l y   f i r s t   a n d   l a s t   m o n t h s )   a r e   f l a g g e d   s i n c e   t h e i r   t o t a l s   m a y   b e   i n c o m p l e t e .  
+ 
