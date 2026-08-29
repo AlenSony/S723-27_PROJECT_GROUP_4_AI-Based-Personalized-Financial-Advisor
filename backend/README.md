@@ -1,7 +1,14 @@
 # Expense Categorizer — Starter Module
 
 ## What's here
-- `app/main.py` — FastAPI application entry point (CORS + router mounts)
+- `app/main.py` — FastAPI application entry point (CORS + router mounts + MongoDB lifecycle)
+- `app/db/mongo.py` — Async MongoDB connection management (Motor)
+- `app/core/security.py` — Password hashing (bcrypt), JWT creation/verification, `get_current_user` dependency
+- `app/core/exceptions.py` — Custom exceptions for JWT validation (expired, invalid)
+- `app/models/user.py` — Pydantic models for user accounts (UserCreate, UserOut, UserInDB)
+- `app/api/routes/auth.py` — Authentication endpoints (register, login, me)
+- `app/api/routes/statements.py` — Statement Upload API (upload → poll → result → history), MongoDB-backed, user-scoped
+- `app/api/routes/transactions.py` — FastAPI endpoints wrapping the categorizer
 - `app/ml/normalize.py` — cleans raw transaction text
 - `app/ml/rules.py` — fast deterministic merchant->category rules
 - `app/ml/recurring.py` — detects recurring peer-to-peer payees by account ID
@@ -9,10 +16,90 @@
 - `app/ml/data/generate_sample_data.py` — synthetic bootstrap dataset generator
 - `app/ml/train/train_categorizer.py` — trains TF-IDF + LogisticRegression, saves to app/ml/artifacts/
 - `app/ml/categorizer.py` — the pipeline: rules -> ML -> LLM-fallback flag
-- `app/api/routes/transactions.py` — FastAPI endpoints wrapping the categorizer
-- `app/api/routes/statements.py` — Statement Upload API (upload → poll → result)
 
 ---
+
+## Authentication & Data Storage
+
+### Overview
+
+The backend uses **JWT-based authentication** (access tokens) with **MongoDB** for persistent storage. Users must register and log in to upload statements; all statement data is scoped to the authenticated user.
+
+### Registration & Login Flow
+
+```
+POST /auth/register  →  201 { id, email, name, created_at }
+                         (No token returned — requires separate login)
+
+POST /auth/login     →  200 { access_token, token_type, user }
+                         Body: { "email": "...", "password": "..." }
+
+GET  /auth/me        →  200 { id, email, name, created_at }
+                         Header: Authorization: Bearer <token>
+```
+
+1. **Register** (`POST /auth/register`): Creates a new user account. Passwords must be ≥8 characters. Returns 409 if the email is already registered. Does **not** return a token — a separate login is required.
+2. **Login** (`POST /auth/login`): Accepts email + password as JSON, returns a JWT access token. Returns a generic "Invalid email or password" on failure (does not reveal whether the email exists).
+3. **Profile** (`GET /auth/me`): Returns the authenticated user's profile. Requires a valid Bearer token.
+
+### Token Expiry
+
+- Access tokens expire after `ACCESS_TOKEN_EXPIRE_MINUTES` (default: **60 minutes**).
+- Expired tokens return `401` with the message: *"Access token has expired. Please log in again."*
+- Invalid or malformed tokens return `401` with: *"Invalid authentication token."*
+
+### MongoDB Collections
+
+#### `users`
+
+| Field             | Type     | Notes                                           |
+|-------------------|----------|-------------------------------------------------|
+| `_id`             | ObjectId | Primary key, exposed as `id: str` in API        |
+| `email`           | string   | Unique index — case-normalized to lowercase      |
+| `name`            | string   |                                                  |
+| `hashed_password` | string   | bcrypt hash — **never** returned in any response |
+| `created_at`      | datetime | UTC                                              |
+
+#### `statements`
+
+| Field        | Type          | Notes                                                   |
+|--------------|---------------|---------------------------------------------------------|
+| `_id`        | ObjectId      | Primary key, exposed as `job_id: str` in API            |
+| `user_id`    | string        | Indexed — links to `users._id` as string                |
+| `status`     | string        | `"processing"` / `"done"` / `"failed"`                  |
+| `filename`   | string        | Original upload filename                                |
+| `error`      | string / null | User-facing error message                               |
+| `result`     | object / null | Full categorization result (transactions, totals, etc.) |
+| `created_at` | datetime      | UTC, compound-indexed with `user_id`                    |
+
+### Environment Variables
+
+| Variable                       | Required | Default                  | Description                                       |
+|--------------------------------|----------|--------------------------|---------------------------------------------------|
+| `MONGODB_URI`                  | Yes      | `mongodb://localhost:27017` | MongoDB connection string                        |
+| `MONGODB_DB_NAME`              | No       | `financial_advisor`      | Database name                                     |
+| `JWT_SECRET`                   | Yes      | —                        | HS256 signing key (generate with `openssl rand -hex 32`) |
+| `ACCESS_TOKEN_EXPIRE_MINUTES`  | No       | `60`                     | Token expiry duration in minutes                  |
+
+### Protected Endpoints
+
+All `/statements/*` endpoints now require authentication. The `Authorization: Bearer <token>` header must be included in every request. Users can only access their own statement data — requests for another user's data return `404` (not `403`, to avoid confirming a job_id exists).
+
+### Upload History
+
+`GET /statements/history?skip=0&limit=20` returns a paginated list of the current user's past statement uploads, including job_id, filename, status, created_at, and total_transactions (if processing is complete).
+
+### Future Extension: Refresh Tokens
+
+The current implementation uses access-token-only auth. A future iteration could add:
+- A `POST /auth/refresh` endpoint that accepts a refresh token and returns a new access token.
+- Stored token families with rotation and revocation support.
+- Shorter access token expiry (e.g. 15 minutes) paired with longer-lived refresh tokens (e.g. 7 days).
+
+This is deferred to keep the initial auth layer simple and auditable.
+
+---
+
 
 ## Statement Upload API
 

@@ -1,1 +1,106 @@
-// State management for authentication.
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/network/api_client.dart';
+import '../../../core/network/api_exceptions.dart';
+import '../../../core/storage/secure_storage.dart';
+
+// ── Auth State ───────────────────────────────────────────────────────────────
+
+sealed class AuthState {
+  const AuthState();
+}
+
+class AuthUnauthenticated extends AuthState {
+  const AuthUnauthenticated();
+}
+
+class AuthAuthenticating extends AuthState {
+  const AuthAuthenticating();
+}
+
+class AuthAuthenticated extends AuthState {
+  final Map<String, dynamic> user;
+  final String token;
+
+  const AuthAuthenticated({required this.user, required this.token});
+}
+
+class AuthError extends AuthState {
+  final String message;
+
+  const AuthError(this.message);
+}
+
+// ── Provider ─────────────────────────────────────────────────────────────────
+
+final authProvider = StateNotifierProvider<AuthNotifier, AuthState>((ref) {
+  return AuthNotifier(ApiClient.instance);
+});
+
+class AuthNotifier extends StateNotifier<AuthState> {
+  final ApiClient _apiClient;
+
+  AuthNotifier(this._apiClient) : super(const AuthUnauthenticated()) {
+    _initialize();
+  }
+
+  Future<void> _initialize() async {
+    final token = await SecureStorage.getToken();
+    if (token != null && token.isNotEmpty) {
+      try {
+        state = const AuthAuthenticating();
+        final user = await _apiClient.get('/auth/me');
+        state = AuthAuthenticated(user: user, token: token);
+      } catch (e) {
+        // If validation fails (e.g. 401 expired), clear the token
+        await SecureStorage.deleteToken();
+        state = const AuthUnauthenticated();
+      }
+    }
+  }
+
+  Future<void> login(String email, String password) async {
+    try {
+      state = const AuthAuthenticating();
+      final response = await _apiClient.post(
+        '/auth/login',
+        data: {'email': email, 'password': password},
+      );
+      
+      final token = response['access_token'] as String;
+      final user = response['user'] as Map<String, dynamic>;
+      
+      await SecureStorage.saveToken(token);
+      state = AuthAuthenticated(user: user, token: token);
+    } catch (e) {
+      if (e is ApiException) {
+        state = AuthError(e.message);
+      } else {
+        state = const AuthError('An unexpected error occurred.');
+      }
+    }
+  }
+
+  Future<void> register(String email, String password, String name) async {
+    try {
+      state = const AuthAuthenticating();
+      await _apiClient.post(
+        '/auth/register',
+        data: {'email': email, 'password': password, 'name': name},
+      );
+      // Registration successful, but it doesn't log in. Reset to unauthenticated
+      // so the UI can navigate to the login screen.
+      state = const AuthUnauthenticated();
+    } catch (e) {
+      if (e is ApiException) {
+        state = AuthError(e.message);
+      } else {
+        state = const AuthError('An unexpected error occurred.');
+      }
+    }
+  }
+
+  Future<void> logout() async {
+    await SecureStorage.deleteToken();
+    state = const AuthUnauthenticated();
+  }
+}

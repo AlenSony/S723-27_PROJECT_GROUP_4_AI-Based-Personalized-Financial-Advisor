@@ -1,0 +1,90 @@
+"""
+Async MongoDB connection management for FastAPI.
+
+Uses Motor (``motor.motor_asyncio``) so every database call is non-blocking,
+matching FastAPI's async route handlers.
+
+Lifecycle
+---------
+``connect_to_mongo()`` / ``close_mongo_connection()`` are wired into
+FastAPI's lifespan context manager in ``app/main.py``.  The client is
+created **once** at startup and reused for the lifetime of the process.
+
+Environment
+-----------
+- ``MONGODB_URI``       – connection string (default ``mongodb://localhost:27017``)
+- ``MONGODB_DB_NAME``   – database name     (default ``financial_advisor``)
+"""
+
+import logging
+import os
+
+from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
+
+logger = logging.getLogger(__name__)
+
+# ── Module-level singletons ────────────────────────────────────────────────────
+
+_client: AsyncIOMotorClient | None = None
+_database: AsyncIOMotorDatabase | None = None
+
+
+# ── Public accessors ──────────────────────────────────────────────────────────
+
+
+def get_database() -> AsyncIOMotorDatabase:
+    """Return the Motor database handle.
+
+    Must be called **after** ``connect_to_mongo()`` has run (i.e. after
+    the FastAPI ``lifespan`` startup phase).  Raises ``RuntimeError`` if
+    the connection has not been established yet.
+    """
+    if _database is None:
+        raise RuntimeError(
+            "MongoDB connection not initialised. "
+            "Ensure connect_to_mongo() is called during application startup."
+        )
+    return _database
+
+
+# ── Lifecycle functions ───────────────────────────────────────────────────────
+
+
+async def connect_to_mongo() -> None:
+    """Create the Motor client, select the database, and build indexes.
+
+    Intended to be called once from FastAPI's startup/lifespan hook.
+    """
+    global _client, _database  # noqa: PLW0603
+
+    uri = os.getenv("MONGODB_URI", "mongodb://localhost:27017")
+    db_name = os.getenv("MONGODB_DB_NAME", "financial_advisor")
+
+    logger.info("Connecting to MongoDB at %s (db=%s)…", uri, db_name)
+    _client = AsyncIOMotorClient(uri)
+    _database = _client[db_name]
+
+    # ── Indexes ────────────────────────────────────────────────────────────
+    # Unique index on users.email — prevents duplicate registrations and
+    # speeds up login lookups.
+    await _database.users.create_index("email", unique=True)
+
+    # Compound index on statements for efficient per-user, reverse-chrono
+    # queries (used by the /statements/history endpoint).
+    await _database.statements.create_index(
+        [("user_id", 1), ("created_at", -1)],
+    )
+
+    logger.info("MongoDB connected; indexes ensured on 'users' and 'statements'.")
+
+
+async def close_mongo_connection() -> None:
+    """Close the Motor client.  Called from FastAPI's shutdown/lifespan hook."""
+    global _client, _database  # noqa: PLW0603
+
+    if _client is not None:
+        _client.close()
+        logger.info("MongoDB connection closed.")
+
+    _client = None
+    _database = None

@@ -10,6 +10,7 @@
 ///   Failure             → Inline error card with "Try again" CTA
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../providers/statement_upload_provider.dart';
 import '../widgets/category_breakdown_view.dart';
@@ -54,7 +55,14 @@ class StatementUploadScreen extends ConsumerWidget {
             Success(:final result) => CategoryBreakdownView(
                 key: const ValueKey('success'),
                 result: result,
-                onUploadAnother: notifier.reset,
+                onUploadAnother: () {
+                  // Pop back to the profile screen instead of resetting to idle locally
+                  if (context.canPop()) {
+                    context.pop();
+                  } else {
+                    notifier.reset();
+                  }
+                },
               ),
 
             // ── Error ─────────────────────────────────────────────────────

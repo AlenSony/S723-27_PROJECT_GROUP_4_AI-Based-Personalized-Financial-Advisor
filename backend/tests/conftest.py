@@ -1,14 +1,88 @@
 """
-Pytest fixtures: synthetic bank statement PDFs and raw table data.
+Pytest fixtures: synthetic bank statement PDFs, raw table data, and
+MongoDB/auth fixtures for integration tests.
 
-Generates small in-memory PDFs and raw table data mimicking three Indian bank
-layouts for unit testing the parser's column mapping, amount normalization,
-multi-line merge, and reconciliation logic.
+Shared infrastructure
+---------------------
+- ``mongo_db``: Patches ``app.db.mongo`` to use an in-memory mongomock-motor
+  database.  Every test that imports ``client`` (the TestClient) gets an
+  isolated MongoDB automatically — no real MongoDB server required.
+
+- ``registered_user`` / ``auth_headers``: Convenience fixtures that
+  register a user and return JWT auth headers so statement/auth tests
+  can focus on business logic rather than setup boilerplate.
 """
 import io
 import os
 import sys
+
 import pytest
+
+# ── Fixture: mongomock-motor database ────────────────────────────────────────
+
+@pytest.fixture(autouse=True)
+def mongo_db(monkeypatch):
+    """Patch app.db.mongo to use an in-memory mongomock-motor database.
+
+    This fixture is ``autouse=True`` so every test automatically gets a
+    clean database — no real MongoDB server is needed.
+    """
+    from mongomock_motor import AsyncMongoMockClient
+
+    mock_client = AsyncMongoMockClient()
+    mock_db = mock_client["test_financial_advisor"]
+
+    import app.db.mongo as mongo_mod
+    monkeypatch.setattr(mongo_mod, "_client", mock_client)
+    monkeypatch.setattr(mongo_mod, "_database", mock_db)
+
+    yield mock_db
+
+    # Cleanup is implicit — the in-memory client is discarded.
+
+
+@pytest.fixture(autouse=True)
+def set_jwt_secret(monkeypatch):
+    """Ensure JWT_SECRET is set for all tests."""
+    monkeypatch.setenv("JWT_SECRET", "test-secret-key-for-unit-tests-only")
+    monkeypatch.setenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60")
+
+
+# ── Auth convenience fixtures ────────────────────────────────────────────────
+
+@pytest.fixture
+def client():
+    """Return a TestClient for the FastAPI app."""
+    from fastapi.testclient import TestClient
+    from app.main import app
+    return TestClient(app, raise_server_exceptions=False)
+
+
+@pytest.fixture
+def registered_user(client):
+    """Register a test user and return (user_data_dict, raw_password)."""
+    payload = {
+        "email": "test@example.com",
+        "password": "securepassword123",
+        "name": "Test User",
+    }
+    resp = client.post("/auth/register", json=payload)
+    assert resp.status_code == 201, f"Registration failed: {resp.text}"
+    return resp.json(), payload["password"]
+
+
+@pytest.fixture
+def auth_headers(client, registered_user):
+    """Log in the registered test user and return Authorization headers."""
+    user_data, password = registered_user
+    resp = client.post("/auth/login", json={
+        "email": user_data["email"],
+        "password": password,
+    })
+    assert resp.status_code == 200, f"Login failed: {resp.text}"
+    token = resp.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
 
 # ── Fixture: HDFC-style raw table data ───────────────────────────────────────
 # Columns: Date | Narration | Chq/Ref No | Value Date | Withdrawal Amt | Deposit Amt | Closing Balance

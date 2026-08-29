@@ -1,41 +1,49 @@
 """
-Statement Upload API
-====================
-Provides three endpoints that let the Flutter frontend upload a bank statement,
-poll for processing progress, and retrieve categorized results.
+Statement Upload API — MongoDB-backed, user-scoped
+===================================================
+Provides endpoints for authenticated users to upload a bank statement,
+poll for processing progress, retrieve categorized results, and view
+their upload history.
 
-  POST /statements/upload
-  GET  /statements/status/{job_id}
-  GET  /statements/result/{job_id}
+  POST /statements/upload          (protected)
+  GET  /statements/status/{job_id} (protected)
+  GET  /statements/result/{job_id} (protected)
+  GET  /statements/history         (protected)
 
-All heavy lifting (parsing + categorization) happens in a BackgroundTask so the
-upload response is immediate (HTTP 202).
+All heavy lifting (parsing + categorization) happens in a BackgroundTask so
+the upload response is immediate (HTTP 202).
 
-Job store
----------
-An in-memory dict guarded by threading.Lock is used because FastAPI's
-BackgroundTasks run jobs in a thread pool (not as coroutines), so asyncio.Lock
-would not protect against concurrent access from those threads.
+Persistence
+-----------
+Statement job documents are stored in a MongoDB ``statements`` collection,
+each linked to the authenticated user via a ``user_id`` field.  This
+replaces the earlier in-memory dict and works correctly across multiple
+Uvicorn workers.
 
-NOTE: This store is process-local. If the application is ever run with multiple
-      Uvicorn workers (e.g. uvicorn --workers 4), jobs created by one worker
-      will be invisible to other workers. In that case, replace _jobs with a
-      DB-backed table (e.g. SQLAlchemy + jobs table) or a Redis-backed store.
+Authorization
+-------------
+Every endpoint requires a valid JWT (``get_current_user``).  The
+status/result endpoints verify that ``user_id`` on the document matches
+the requesting user — if not (or the document doesn't exist), a 404 is
+returned (never 403, to avoid confirming a job_id exists for another user).
 """
 
+import asyncio
 import logging
 import os
 import tempfile
-import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Literal, Optional
 
 import pandas as pd
-from fastapi import APIRouter, BackgroundTasks, HTTPException, UploadFile, File, Form
+from bson import ObjectId
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, File, Form, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from app.core.security import get_current_user
+from app.db.mongo import get_database
 from app.ml.categorizer import ExpenseCategorizer
 from app.ml.llm_fallback import get_llm_fallback_provider
 from app.ml.payee_temporal_profile import (
@@ -50,6 +58,7 @@ from app.ml.payee_cache import PayeeLLMCache
 from app.ml.rules import RULES
 from app.ml.financial_planning import build_financial_summary
 from app.ml.income_detection import build_monthly_report
+from app.models.user import UserOut
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +68,6 @@ router = APIRouter(prefix="/statements", tags=["statements"])
 
 MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024  # 15 MB
 ALLOWED_EXTENSIONS = {".pdf", ".csv"}
-JOB_TTL = timedelta(hours=1)
 
 # Required columns for CSV uploads — must match the financial_data.csv schema.
 REQUIRED_CSV_COLUMNS = [
@@ -83,33 +91,67 @@ OPTIONAL_CSV_COLUMNS = [
 # Known categories derived from rules + required extras — built once at import.
 _KNOWN_CATEGORIES = list({cat for _, cat in RULES} | {"Salary/Income", "Transfer", "Uncategorized"})
 
-# ── Job store ──────────────────────────────────────────────────────────────────
 
-_jobs: dict[str, dict] = {}
-_jobs_lock = threading.Lock()
+# ── Sync → Async bridge for BackgroundTasks ────────────────────────────────────
+
+def _run_async(coro):
+    """Run an async coroutine from within a sync BackgroundTask thread.
+
+    FastAPI's BackgroundTasks execute in a thread pool, so we need to
+    schedule the coroutine on the running event loop (if available) or
+    fall back to ``asyncio.run()`` for edge cases.
+    """
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+
+    if loop is not None and loop.is_running():
+        # We're in a thread but there's a running loop on the main thread.
+        future = asyncio.run_coroutine_threadsafe(coro, loop)
+        return future.result(timeout=30)
+    else:
+        return asyncio.run(coro)
 
 
-def _make_job(job_id: str) -> dict:
-    return {
+# ── MongoDB helpers ────────────────────────────────────────────────────────────
+
+async def _create_job(user_id: str, filename: str) -> str:
+    """Insert a new job document into MongoDB and return its ``_id`` as a string."""
+    db = get_database()
+    doc = {
+        "user_id": user_id,
         "status": "processing",
+        "filename": filename,
         "error": None,
         "result": None,
         "created_at": datetime.now(tz=timezone.utc),
     }
+    result = await db.statements.insert_one(doc)
+    return str(result.inserted_id)
 
 
-def _sweep_expired_jobs() -> None:
-    """Remove jobs older than JOB_TTL from the store.
+async def _update_job(job_id: str, update: dict) -> None:
+    """Update a job document in MongoDB."""
+    db = get_database()
+    await db.statements.update_one(
+        {"_id": ObjectId(job_id)},
+        {"$set": update},
+    )
 
-    Called on every status/result request so the dict never grows unbounded
-    during long-running dev/demo sessions without a separate scheduler.
+
+async def _get_job(job_id: str, user_id: str) -> dict | None:
+    """Fetch a job document, scoped to the given user.
+
+    Returns ``None`` if the job doesn't exist **or** belongs to a different
+    user (to avoid confirming the job_id exists for another user).
     """
-    cutoff = datetime.now(tz=timezone.utc) - JOB_TTL
-    with _jobs_lock:
-        expired = [jid for jid, job in _jobs.items() if job["created_at"] < cutoff]
-        for jid in expired:
-            del _jobs[jid]
-            logger.debug("Swept expired job %s from store", jid)
+    db = get_database()
+    try:
+        oid = ObjectId(job_id)
+    except Exception:
+        return None
+    return await db.statements.find_one({"_id": oid, "user_id": user_id})
 
 
 # ── Pydantic models ───────────────────────────────────────────────────────────
@@ -183,6 +225,22 @@ class ResultResponse(BaseModel):
     monthly_report: Optional[MonthlyReportResponse] = None
 
 
+class HistoryItem(BaseModel):
+    """Lightweight summary of a past statement upload."""
+    job_id: str
+    filename: str
+    status: Literal["processing", "done", "failed"]
+    created_at: datetime
+    total_transactions: Optional[int] = None
+
+
+class HistoryResponse(BaseModel):
+    items: list[HistoryItem]
+    total: int
+    skip: int
+    limit: int
+
+
 # ── Background processing ─────────────────────────────────────────────────────
 
 
@@ -215,10 +273,8 @@ def _process_statement(
         # ── Step C: Build API response payload ────────────────────────────────
         result = _build_result(df)
 
-        # ── Step D: Store result ──────────────────────────────────────────────
-        with _jobs_lock:
-            _jobs[job_id]["status"] = "done"
-            _jobs[job_id]["result"] = result
+        # ── Step D: Store result in MongoDB ───────────────────────────────────
+        _run_async(_update_job(job_id, {"status": "done", "result": result}))
 
         logger.info("job_id=%s completed successfully (%d transactions)", job_id, len(result["transactions"]))
 
@@ -536,10 +592,10 @@ def _build_result(df: pd.DataFrame) -> dict:
 
 def _fail_job(job_id: str, message: str) -> None:
     """Set a job to 'failed' with a sanitised user-facing message."""
-    with _jobs_lock:
-        if job_id in _jobs:
-            _jobs[job_id]["status"] = "failed"
-            _jobs[job_id]["error"] = message
+    try:
+        _run_async(_update_job(job_id, {"status": "failed", "error": message}))
+    except Exception as exc:
+        logger.error("job_id=%s failed to update job status in MongoDB: %s", job_id, exc)
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
@@ -553,6 +609,7 @@ def _fail_job(job_id: str, message: str) -> None:
 )
 async def upload_statement(
     background_tasks: BackgroundTasks,
+    current_user: UserOut = Depends(get_current_user),
     file: UploadFile = File(..., description="Bank statement (.pdf or .csv)"),
     password: Optional[str] = Form(
         default=None,
@@ -561,8 +618,9 @@ async def upload_statement(
 ):
     """Upload a bank statement (.pdf or .csv) for background parsing and categorization.
 
-    Returns a job_id immediately (HTTP 202). Poll ``GET /statements/status/{job_id}``
-    to check progress, then call ``GET /statements/result/{job_id}`` when done.
+    **Requires authentication.** Returns a job_id immediately (HTTP 202).
+    Poll ``GET /statements/status/{job_id}`` to check progress, then call
+    ``GET /statements/result/{job_id}`` when done.
     """
     # ── 1. Validate file extension ────────────────────────────────────────────
     filename = file.filename or ""
@@ -593,10 +651,8 @@ async def upload_statement(
     finally:
         tmp.close()
 
-    # ── 4. Create the job ─────────────────────────────────────────────────────
-    job_id = str(uuid.uuid4())
-    with _jobs_lock:
-        _jobs[job_id] = _make_job(job_id)
+    # ── 4. Create the job in MongoDB ──────────────────────────────────────────
+    job_id = await _create_job(user_id=current_user.id, filename=filename)
 
     # ── 5. Enqueue background processing ─────────────────────────────────────
     # Password is passed as a value (not logged); if absent, None is forwarded.
@@ -608,7 +664,7 @@ async def upload_statement(
         password=password,  # Never logged inside _process_statement
     )
 
-    logger.info("job_id=%s created for file='%s' size=%d bytes", job_id, filename, len(contents))
+    logger.info("job_id=%s created for user=%s file='%s' size=%d bytes", job_id, current_user.id, filename, len(contents))
     return UploadResponse(job_id=job_id)
 
 
@@ -617,18 +673,19 @@ async def upload_statement(
     response_model=StatusResponse,
     summary="Poll the processing status of an uploaded statement",
 )
-def get_status(job_id: str):
+async def get_status(
+    job_id: str,
+    current_user: UserOut = Depends(get_current_user),
+):
     """Returns the current status of a statement processing job.
 
     - ``processing`` — still running.
     - ``done`` — completed; call ``GET /statements/result/{job_id}`` to fetch results.
     - ``failed`` — processing failed; ``error`` contains a user-safe explanation.
+
+    Returns 404 if the job doesn't exist or belongs to another user.
     """
-    _sweep_expired_jobs()
-
-    with _jobs_lock:
-        job = _jobs.get(job_id)
-
+    job = await _get_job(job_id, user_id=current_user.id)
     if job is None:
         raise HTTPException(status_code=404, detail=f"Job '{job_id}' not found.")
 
@@ -640,18 +697,17 @@ def get_status(job_id: str):
     response_model=ResultResponse,
     summary="Retrieve the categorized results for a completed job",
 )
-def get_result(job_id: str):
+async def get_result(
+    job_id: str,
+    current_user: UserOut = Depends(get_current_user),
+):
     """Returns categorized transaction results once processing is complete.
 
     - Returns ``200`` with results when ``status == "done"``.
     - Returns ``409 Conflict`` if the job is still processing.
-    - Returns ``404`` if the job_id is unknown or has expired.
+    - Returns ``404`` if the job_id is unknown, expired, or belongs to another user.
     """
-    _sweep_expired_jobs()
-
-    with _jobs_lock:
-        job = _jobs.get(job_id)
-
+    job = await _get_job(job_id, user_id=current_user.id)
     if job is None:
         raise HTTPException(status_code=404, detail=f"Job '{job_id}' not found.")
 
@@ -670,3 +726,63 @@ def get_result(job_id: str):
         )
 
     return ResultResponse(**job["result"])
+
+
+@router.get(
+    "/history",
+    response_model=HistoryResponse,
+    summary="List the current user's past statement uploads",
+)
+async def get_history(
+    current_user: UserOut = Depends(get_current_user),
+    skip: int = Query(default=0, ge=0, description="Number of records to skip"),
+    limit: int = Query(default=20, ge=1, le=100, description="Maximum records to return"),
+):
+    """Return a paginated list of the current user's statement uploads.
+
+    Each item includes the job_id, filename, status, created_at, and
+    total_transactions (if processing is complete).  The full transaction
+    list is not included — use ``GET /statements/result/{job_id}`` for that.
+    """
+    db = get_database()
+
+    # Total count for the user
+    total = await db.statements.count_documents({"user_id": current_user.id})
+
+    # Fetch page, newest first
+    cursor = (
+        db.statements.find(
+            {"user_id": current_user.id},
+            {
+                "user_id": 0,            # Don't return internal field
+                "result.transactions": 0, # Don't return full transaction list in history
+            },
+        )
+        .sort("created_at", -1)
+        .skip(skip)
+        .limit(limit)
+    )
+
+    items: list[HistoryItem] = []
+    async for doc in cursor:
+        # Calculate total_transactions from result if available
+        total_txns = None
+        if doc.get("result") and doc["result"].get("total_spend") is not None:
+            # Result exists and has been populated — count from category_totals
+            # or use transactions count if available
+            result = doc.get("result", {})
+            txn_list = result.get("transactions")
+            if isinstance(txn_list, list):
+                total_txns = len(txn_list)
+
+        items.append(
+            HistoryItem(
+                job_id=str(doc["_id"]),
+                filename=doc.get("filename", ""),
+                status=doc["status"],
+                created_at=doc["created_at"],
+                total_transactions=total_txns,
+            )
+        )
+
+    return HistoryResponse(items=items, total=total, skip=skip, limit=limit)

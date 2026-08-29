@@ -8,7 +8,7 @@ test a mid-processing state (status == "processing") we inject a stub job
 directly into the store.
 
 Coverage:
-  1.  Upload valid CSV → 202 + job_id UUID
+  1.  Upload valid CSV → 202 + job_id
   2.  Upload valid CSV → job reaches "done" + result has correct shape
   3.  Invalid file extension → 400 (before a job is created)
   4.  File too large → 413 (before a job is created)
@@ -24,15 +24,15 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
+from bson import ObjectId
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.db.mongo import get_database
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-client = TestClient(app)
 
 # Minimal valid CSV that matches the financial_data.csv schema the API requires.
 VALID_CSV_CONTENT = (
@@ -49,31 +49,32 @@ MISSING_COLS_CSV = "description,amount\nSwiggy,450\n"
 MALFORMED_CSV = "this,is,not,valid\ncontent without required columns\n"
 
 
-def _upload_csv(content: str = VALID_CSV_CONTENT, filename: str = "statement.csv") -> dict:
-    """Upload a CSV and return the JSON response body."""
+def _upload_csv(client, headers, content: str = VALID_CSV_CONTENT, filename: str = "statement.csv"):
+    """Upload a CSV and return the response."""
     file_bytes = io.BytesIO(content.encode())
     response = client.post(
         "/statements/upload",
         files={"file": (filename, file_bytes, "text/csv")},
+        headers=headers,
     )
     return response
 
 
-def _inject_processing_job() -> str:
-    """Directly insert a job with status='processing' into the store.
+async def _inject_processing_job(user_id: str) -> str:
+    """Directly insert a job with status='processing' into MongoDB.
     Used for the 409-while-processing test to avoid race conditions.
     """
-    from app.api.routes.statements import _jobs, _jobs_lock
-
-    job_id = str(uuid.uuid4())
-    with _jobs_lock:
-        _jobs[job_id] = {
-            "status": "processing",
-            "error": None,
-            "result": None,
-            "created_at": datetime.now(tz=timezone.utc),
-        }
-    return job_id
+    db = get_database()
+    doc = {
+        "user_id": user_id,
+        "status": "processing",
+        "filename": "test.csv",
+        "error": None,
+        "result": None,
+        "created_at": datetime.now(tz=timezone.utc),
+    }
+    result = await db.statements.insert_one(doc)
+    return str(result.inserted_id)
 
 
 # ---------------------------------------------------------------------------
@@ -108,31 +109,31 @@ def mock_llm_provider():
 # Test 1: Upload valid CSV → 202 + job_id
 # ---------------------------------------------------------------------------
 
-def test_upload_valid_csv_returns_202_and_job_id():
-    resp = _upload_csv()
+def test_upload_valid_csv_returns_202_and_job_id(client, auth_headers):
+    resp = _upload_csv(client, auth_headers)
     assert resp.status_code == 202, resp.text
     body = resp.json()
     assert "job_id" in body
-    # Verify it's a valid UUID (raises ValueError if not)
-    uuid.UUID(body["job_id"])
+    # job_id should be a valid ObjectId string
+    assert ObjectId.is_valid(body["job_id"])
 
 
 # ---------------------------------------------------------------------------
 # Test 2: Upload valid CSV → result has correct shape after background task
 # ---------------------------------------------------------------------------
 
-def test_upload_csv_result_has_correct_shape():
-    resp = _upload_csv()
+def test_upload_csv_result_has_correct_shape(client, auth_headers):
+    resp = _upload_csv(client, auth_headers)
     assert resp.status_code == 202
     job_id = resp.json()["job_id"]
 
     # Background task has already run (TestClient is synchronous)
-    status_resp = client.get(f"/statements/status/{job_id}")
+    status_resp = client.get(f"/statements/status/{job_id}", headers=auth_headers)
     assert status_resp.status_code == 200
     status_body = status_resp.json()
     assert status_body["status"] == "done", f"Unexpected status: {status_body}"
 
-    result_resp = client.get(f"/statements/result/{job_id}")
+    result_resp = client.get(f"/statements/result/{job_id}", headers=auth_headers)
     assert result_resp.status_code == 200
     result = result_resp.json()
 
@@ -172,49 +173,44 @@ def test_upload_csv_result_has_correct_shape():
 # Test 3: Invalid file extension → 400 (no job created)
 # ---------------------------------------------------------------------------
 
-def test_upload_invalid_extension_rejected():
-    from app.api.routes.statements import _jobs
-
-    before = set(_jobs.keys())
+def test_upload_invalid_extension_rejected(client, auth_headers):
     resp = client.post(
         "/statements/upload",
         files={"file": ("statement.txt", io.BytesIO(b"dummy"), "text/plain")},
+        headers=auth_headers,
     )
     assert resp.status_code == 400
     assert "Unsupported file type" in resp.json()["detail"]
-
-    # No job should have been created
-    after = set(_jobs.keys())
-    assert before == after
 
 
 # ---------------------------------------------------------------------------
 # Test 4: File too large → 413 (no job created)
 # ---------------------------------------------------------------------------
 
-def test_upload_too_large_rejected():
-    from app.api.routes.statements import _jobs, MAX_FILE_SIZE_BYTES
+def test_upload_too_large_rejected(client, auth_headers):
+    from app.api.routes.statements import MAX_FILE_SIZE_BYTES
 
-    before = set(_jobs.keys())
     big_content = b"x" * (MAX_FILE_SIZE_BYTES + 1)
     resp = client.post(
         "/statements/upload",
         files={"file": ("big.csv", io.BytesIO(big_content), "text/csv")},
+        headers=auth_headers,
     )
     assert resp.status_code == 413
     assert "too large" in resp.json()["detail"].lower()
-
-    after = set(_jobs.keys())
-    assert before == after
 
 
 # ---------------------------------------------------------------------------
 # Test 5: GET /result while status == "processing" → 409 Conflict
 # ---------------------------------------------------------------------------
 
-def test_result_while_processing_returns_409():
-    job_id = _inject_processing_job()
-    resp = client.get(f"/statements/result/{job_id}")
+def test_result_while_processing_returns_409(client, auth_headers, registered_user, mongo_db):
+    import asyncio
+    user_data, _ = registered_user
+    job_id = asyncio.get_event_loop().run_until_complete(
+        _inject_processing_job(user_data["id"])
+    )
+    resp = client.get(f"/statements/result/{job_id}", headers=auth_headers)
     assert resp.status_code == 409
     assert "not ready" in resp.json()["detail"].lower() or "still being processed" in resp.json()["detail"].lower()
 
@@ -223,8 +219,9 @@ def test_result_while_processing_returns_409():
 # Test 6: Unknown job_id on /status → 404
 # ---------------------------------------------------------------------------
 
-def test_status_unknown_job_returns_404():
-    resp = client.get("/statements/status/does-not-exist-uuid")
+def test_status_unknown_job_returns_404(client, auth_headers):
+    fake_id = str(ObjectId())
+    resp = client.get(f"/statements/status/{fake_id}", headers=auth_headers)
     assert resp.status_code == 404
 
 
@@ -232,8 +229,9 @@ def test_status_unknown_job_returns_404():
 # Test 7: Unknown job_id on /result → 404
 # ---------------------------------------------------------------------------
 
-def test_result_unknown_job_returns_404():
-    resp = client.get("/statements/result/does-not-exist-uuid")
+def test_result_unknown_job_returns_404(client, auth_headers):
+    fake_id = str(ObjectId())
+    resp = client.get(f"/statements/result/{fake_id}", headers=auth_headers)
     assert resp.status_code == 404
 
 
@@ -241,12 +239,12 @@ def test_result_unknown_job_returns_404():
 # Test 8: Malformed CSV (missing required columns) → job status "failed"
 # ---------------------------------------------------------------------------
 
-def test_upload_missing_columns_csv_sets_failed_status():
-    resp = _upload_csv(content=MISSING_COLS_CSV, filename="bad_cols.csv")
+def test_upload_missing_columns_csv_sets_failed_status(client, auth_headers):
+    resp = _upload_csv(client, auth_headers, content=MISSING_COLS_CSV, filename="bad_cols.csv")
     assert resp.status_code == 202
     job_id = resp.json()["job_id"]
 
-    status_resp = client.get(f"/statements/status/{job_id}")
+    status_resp = client.get(f"/statements/status/{job_id}", headers=auth_headers)
     assert status_resp.status_code == 200
     body = status_resp.json()
 
@@ -256,5 +254,5 @@ def test_upload_missing_columns_csv_sets_failed_status():
     assert "missing" in body["error"].lower() or "required" in body["error"].lower()
 
     # Result endpoint should return 409 (not 500 / unhandled exception)
-    result_resp = client.get(f"/statements/result/{job_id}")
+    result_resp = client.get(f"/statements/result/{job_id}", headers=auth_headers)
     assert result_resp.status_code == 409

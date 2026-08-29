@@ -2,6 +2,7 @@
 import 'package:dio/dio.dart';
 
 import '../constants/api_endpoints.dart';
+import '../storage/secure_storage.dart';
 import 'api_exceptions.dart';
 
 class ApiClient {
@@ -14,6 +15,7 @@ class ApiClient {
             headers: {'Accept': 'application/json'},
           ),
         ) {
+    _dio.interceptors.add(_AuthInterceptor());
     _dio.interceptors.add(_LoggingInterceptor());
   }
 
@@ -27,6 +29,20 @@ class ApiClient {
   Future<Map<String, dynamic>> get(String path) async {
     try {
       final response = await _dio.get<Map<String, dynamic>>(path);
+      return response.data ?? {};
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  /// POST request with JSON body. Returns the decoded response body.
+  Future<Map<String, dynamic>> post(String path, {Map<String, dynamic>? data}) async {
+    try {
+      final response = await _dio.post<Map<String, dynamic>>(
+        path,
+        data: data,
+        options: Options(headers: {'Content-Type': 'application/json'}),
+      );
       return response.data ?? {};
     } on DioException catch (e) {
       throw _mapError(e);
@@ -110,5 +126,18 @@ class _LoggingInterceptor extends Interceptor {
     // ignore: avoid_print
     print('[ApiClient] ${err.requestOptions.method} ${err.requestOptions.uri} → ${err.type}: ${err.message}');
     handler.next(err);
+  }
+}
+
+// ── Auth interceptor ─────────────────────────────────────────────────────────
+
+class _AuthInterceptor extends Interceptor {
+  @override
+  Future<void> onRequest(RequestOptions options, RequestInterceptorHandler handler) async {
+    final token = await SecureStorage.getToken();
+    if (token != null && token.isNotEmpty) {
+      options.headers['Authorization'] = 'Bearer $token';
+    }
+    handler.next(options);
   }
 }

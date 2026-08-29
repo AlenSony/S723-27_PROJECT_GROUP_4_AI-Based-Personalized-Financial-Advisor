@@ -1,21 +1,59 @@
 // Configures the application's routing and navigation.
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../features/auth/providers/auth_provider.dart';
+import '../features/auth/screens/login_screen.dart';
+import '../features/auth/screens/signup_screen.dart';
 import '../features/dashboard/screens/dashboard_screen.dart';
 import '../features/financial_summary/screens/financial_summary_screen.dart';
-import '../features/statement_upload/screens/statement_upload_screen.dart';
 import '../features/monthly_report/screens/monthly_report_screen.dart';
+import '../features/profile/screens/profile_screen.dart';
+import '../features/statement_upload/screens/statement_upload_screen.dart';
 
-class AppRouter {
-  AppRouter._();
+// Provider to expose the router, allowing it to react to auth state changes
+final routerProvider = Provider<GoRouter>((ref) {
+  final authState = ref.watch(authProvider);
 
-  static final GoRouter router = GoRouter(
-    initialLocation: '/',
+  return GoRouter(
+    initialLocation: '/profile',
     debugLogDiagnostics: false,
+    redirect: (context, state) {
+      // If we are still initializing/authenticating from secure storage, wait
+      if (authState is AuthAuthenticating) return null;
+
+      final isAuth = authState is AuthAuthenticated;
+      final isGoingToAuth = state.matchedLocation == '/login' || state.matchedLocation == '/signup';
+
+      if (!isAuth && !isGoingToAuth) {
+        return '/login'; // Redirect to login if unauthenticated and trying to access a protected route
+      }
+      
+      if (isAuth && isGoingToAuth) {
+        return '/profile'; // Redirect to profile if authenticated and trying to access login/signup
+      }
+
+      return null;
+    },
     routes: [
       GoRoute(
-        path: '/',
+        path: '/login',
+        name: 'login',
+        builder: (context, state) => const LoginScreen(),
+      ),
+      GoRoute(
+        path: '/signup',
+        name: 'signup',
+        builder: (context, state) => const SignupScreen(),
+      ),
+      GoRoute(
+        path: '/profile',
+        name: 'profile',
+        builder: (context, state) => const ProfileScreen(),
+      ),
+      GoRoute(
+        path: '/dashboard', // Kept for backwards compatibility if needed
         name: 'dashboard',
         builder: (context, state) => const DashboardScreen(),
       ),
@@ -32,7 +70,7 @@ class AppRouter {
       GoRoute(
         path: '/monthly-report',
         name: 'monthlyReport',
-        builder: (context, state) => const MonthlyReportScreen(),
+        builder: (context, state) => const MonthlyReportScreen(), // Could extract job_id from state.extra if passed
       ),
     ],
     errorBuilder: (context, state) => Scaffold(
@@ -42,4 +80,4 @@ class AppRouter {
       ),
     ),
   );
-}
+});
