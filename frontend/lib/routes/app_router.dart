@@ -70,7 +70,11 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/monthly-report',
         name: 'monthlyReport',
-        builder: (context, state) => const MonthlyReportScreen(), // Could extract job_id from state.extra if passed
+        builder: (context, state) {
+          final extra = state.extra as Map<String, dynamic>?;
+          final jobId = extra?['job_id'] as String?;
+          return MonthlyReportScreen(jobId: jobId);
+        },
       ),
     ],
     errorBuilder: (context, state) => Scaffold(

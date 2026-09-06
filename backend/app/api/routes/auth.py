@@ -147,3 +147,36 @@ async def login(payload: LoginRequest):
 async def me(current_user: UserOut = Depends(get_current_user)):
     """Return the authenticated user's profile."""
     return current_user
+
+
+# ── GET /auth/me/financial-overview ──────────────────────────────────────────
+
+
+@router.get(
+    "/me/financial-overview",
+    summary="Get the user's cached monthly summaries and payee profiles",
+)
+async def financial_overview(current_user: UserOut = Depends(get_current_user)):
+    """Return directly from the normalized cache collections."""
+    from app.db.monthly_summaries_repository import get_monthly_summaries
+    from app.db.payee_profiles_repository import get_payee_profiles
+
+    summaries = await get_monthly_summaries(current_user.id)
+    profiles = await get_payee_profiles(current_user.id)
+    
+    # We must sanitize ObjectIds for JSON serialization
+    for s in summaries:
+        s.pop("_id", None)
+        s["user_id"] = str(s.get("user_id", ""))
+        
+    for p in profiles:
+        p.pop("_id", None)
+        p["user_id"] = str(p.get("user_id", ""))
+        
+    # We want profiles keyed by payee_id
+    profiles_dict = {p["payee_id"]: p for p in profiles}
+
+    return {
+        "monthly": summaries,
+        "transfer_payee_labels": profiles_dict
+    }

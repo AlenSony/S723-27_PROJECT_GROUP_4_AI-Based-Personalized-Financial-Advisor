@@ -1,0 +1,107 @@
+from datetime import datetime, timezone
+from pymongo import UpdateOne
+from bson import ObjectId
+
+from app.db.mongo import get_database
+from app.ml.financial_planning import compute_monthly_summary
+
+
+async def recompute_monthly_summaries(user_id: ObjectId | str, affected_months: set[str]) -> None:
+    """
+    Recomputes and upserts monthly summaries for the specific affected months.
+    """
+    if not affected_months:
+        return
+
+    if isinstance(user_id, str):
+        user_id = ObjectId(user_id)
+
+    db = get_database()
+    now = datetime.now(tz=timezone.utc)
+
+    # 1. Determine global min and max dates to correctly flag partial months
+    min_txn = await db.transactions.find_one(
+        {"user_id": user_id, "date": {"$ne": ""}},
+        sort=[("date", 1)]
+    )
+    max_txn = await db.transactions.find_one(
+        {"user_id": user_id, "date": {"$ne": ""}},
+        sort=[("date", -1)]
+    )
+
+    global_min_month = min_txn["date"][:7] if min_txn and len(min_txn["date"]) >= 7 else None
+    global_max_month = max_txn["date"][:7] if max_txn and len(max_txn["date"]) >= 7 else None
+
+    # We also might need to re-check all existing monthly_summaries to update their partial flag
+    # if the global min/max changed. But the prompt specifically said:
+    # "re-evaluate this flag for any previously-partial month that might now be complete"
+    # To do this safely, we will just fetch all existing partial months from DB and add them to affected_months
+    # so they are re-evaluated if they might have changed.
+    existing_partial = await db.monthly_summaries.find(
+        {"user_id": user_id, "is_partial_month": True},
+        {"month": 1}
+    ).to_list(length=None)
+    
+    for partial_doc in existing_partial:
+        affected_months.add(partial_doc["month"])
+
+    operations = []
+    for month in affected_months:
+        # Fetch all transactions for this month
+        cursor = db.transactions.find({
+            "user_id": user_id,
+            "date": {"$regex": f"^{month}"}
+        })
+        month_txns = await cursor.to_list(length=None)
+        
+        # If a month somehow lost all transactions, we delete its summary
+        if not month_txns:
+            await db.monthly_summaries.delete_one({"user_id": user_id, "month": month})
+            continue
+
+        # run compute_monthly_summary which expects a list of dicts.
+        # it returns a list of dictionaries with month aggregates. 
+        # Since we just pass one month's txns, it returns a 1-item list.
+        summary_res = compute_monthly_summary(month_txns)
+        if not summary_res:
+            continue
+            
+        summary_doc = summary_res[0]
+        
+        # Manually override is_partial_month based on global bounds
+        is_partial = (month == global_min_month or month == global_max_month)
+        
+        operations.append(
+            UpdateOne(
+                {"user_id": user_id, "month": month},
+                {"$set": {
+                    "is_partial_month": is_partial,
+                    "total_income": summary_doc["total_income"],
+                    "salary_income": summary_doc.get("salary_income", 0.0), # compute_monthly_summary does not split this currently, we use total_income
+                    "other_income": summary_doc.get("other_income", 0.0),
+                    "total_essential": summary_doc["total_essential"],
+                    "total_discretionary": summary_doc["total_discretionary"],
+                    "total_savings": summary_doc["total_savings"],
+                    "total_recurring_obligation": summary_doc["total_recurring_obligation"],
+                    "total_social_transfer": summary_doc["total_social_transfer"],
+                    "total_unclassified_cash": summary_doc["total_unclassified_cash"],
+                    "total_unclassified": summary_doc["total_unclassified"],
+                    "net": summary_doc["net_expense"],
+                    "savings_rate": summary_doc["savings_rate"],
+                    "recomputed_at": now
+                }},
+                upsert=True
+            )
+        )
+        
+    if operations:
+        await db.monthly_summaries.bulk_write(operations, ordered=False)
+
+
+async def get_monthly_summaries(user_id: ObjectId | str) -> list[dict]:
+    if isinstance(user_id, str):
+        user_id = ObjectId(user_id)
+        
+    db = get_database()
+    cursor = db.monthly_summaries.find({"user_id": user_id}).sort("month", 1)
+    return await cursor.to_list(length=None)

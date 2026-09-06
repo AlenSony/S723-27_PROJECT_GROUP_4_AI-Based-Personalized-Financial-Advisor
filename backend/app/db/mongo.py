@@ -75,7 +75,21 @@ async def connect_to_mongo() -> None:
         [("user_id", 1), ("created_at", -1)],
     )
 
-    logger.info("MongoDB connected; indexes ensured on 'users' and 'statements'.")
+    # ── Transactions Indexes ──
+    # _id is automatically unique and indexed (transaction_id).
+    await _database.transactions.create_index([("user_id", 1), ("date", 1)])
+    await _database.transactions.create_index([("user_id", 1), ("category", 1)])
+    await _database.transactions.create_index([("user_id", 1), ("payee_id", 1)])
+
+    # ── Profiles & Summaries Indexes ──
+    await _database.user_payee_profiles.create_index(
+        [("user_id", 1), ("payee_id", 1)], unique=True
+    )
+    await _database.monthly_summaries.create_index(
+        [("user_id", 1), ("month", 1)], unique=True
+    )
+
+    logger.info("MongoDB connected; indexes ensured on collections.")
 
 
 async def close_mongo_connection() -> None:

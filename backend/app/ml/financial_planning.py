@@ -20,38 +20,11 @@ Design constraints:
 import logging
 from collections import defaultdict
 
+from .rules import get_financial_role
+
 logger = logging.getLogger(__name__)
 
-# ── Static bucket mapping ────────────────────────────────────────────────────
-# Maps each existing category name to a financial-planning bucket.
-# "Transfer" is intentionally absent — see classify_transfer_payees().
-
-BUCKET_MAP: dict[str, str] = {
-    # Income
-    "Salary/Income": "Income",
-    "Interest & Cashback": "Income",
-    # Savings
-    "Investments": "Savings",
-    # Essential
-    "Groceries": "Essential",
-    "Utilities": "Essential",
-    "Rent": "Essential",
-    "Insurance": "Essential",
-    "Loan/EMI": "Essential",
-    "Healthcare": "Essential",
-    "Transport": "Essential",
-    "Education": "Essential",
-    # Discretionary
-    "Food & Delivery": "Discretionary",
-    "Shopping": "Discretionary",
-    "Entertainment": "Discretionary",
-    "Subscriptions": "Discretionary",
-    "Travel": "Discretionary",
-    # Unclassified Cash
-    "ATM & Cash Withdrawal": "Unclassified Cash",
-    # Unclassified
-    "Uncategorized": "Unclassified",
-}
+# BUCKET_MAP removed in favor of single-source-of-truth get_financial_role() in rules.py
 
 
 # ── Transfer payee classification ────────────────────────────────────────────
@@ -141,21 +114,14 @@ def bucket_for_transaction(
     """
     category = transaction.get("category", "")
 
-    if category == "Transfer":
+    raw_role = get_financial_role(category)
+    if raw_role == "Ambiguous Transfer":
         pid = transaction.get("payee_id", "")
         if pid and pid in transfer_payee_labels:
             return transfer_payee_labels[pid]
         return "Social/Discretionary (Transfer)"
 
-    bucket = BUCKET_MAP.get(category)
-    if bucket is None:
-        logger.warning(
-            "Unmapped category %r encountered — bucketing as Unclassified. "
-            "Consider adding it to BUCKET_MAP.",
-            category,
-        )
-        return "Unclassified"
-    return bucket
+    return raw_role
 
 
 # ── Monthly summary computation ─────────────────────────────────────────────

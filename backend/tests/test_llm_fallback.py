@@ -76,7 +76,7 @@ def create_raw_mock_response(content_str: str):
 class TestGetKnownCategories:
     def test_categories_include_all_rule_categories(self):
         """Every category from rules.py RULES must appear in get_known_categories()."""
-        rule_cats = {cat for _, cat in RULES}
+        rule_cats = {cat for _, cat, _ in RULES}
         known = set(get_known_categories())
         assert rule_cats.issubset(known), (
             f"Categories in RULES but missing from get_known_categories(): "
@@ -91,7 +91,7 @@ class TestGetKnownCategories:
     def test_categories_not_hardcoded_divergence(self):
         """If a new rule category is added to RULES, get_known_categories()
         must automatically pick it up without editing llm_fallback.py."""
-        rule_cats = {cat for _, cat in RULES}
+        rule_cats = {cat for _, cat, _ in RULES}
         known = set(get_known_categories())
         # known may have extras, but rule_cats must be a strict subset
         assert rule_cats <= known

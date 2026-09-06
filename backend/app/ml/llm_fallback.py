@@ -94,7 +94,7 @@ def get_known_categories() -> List[str]:
     response validation should use, so the category list and the rules
     never drift out of sync.
     """
-    cats = list({cat for _, cat in RULES})
+    cats = list({cat for _, cat, _ in RULES})
     for extra in _EXTRA_CATEGORIES:
         if extra not in cats:
             cats.append(extra)

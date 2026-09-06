@@ -13,7 +13,6 @@ Covers:
 import pytest
 
 from app.ml.financial_planning import (
-    BUCKET_MAP,
     bucket_for_transaction,
     build_financial_summary,
     classify_transfer_payees,
@@ -155,8 +154,10 @@ class TestBucketForTransaction:
     """Tests for per-transaction bucket resolution."""
 
     def test_standard_category_mapping(self):
-        """Each category in BUCKET_MAP should resolve correctly."""
-        for category, expected_bucket in BUCKET_MAP.items():
+        """Each category in _CATEGORY_TO_ROLE should resolve correctly."""
+        from app.ml.rules import _CATEGORY_TO_ROLE
+        for category, expected_bucket in _CATEGORY_TO_ROLE.items():
+            if category == "Transfer": continue
             txn = {"category": category, "amount": 100, "is_expense": True}
             assert bucket_for_transaction(txn, {}) == expected_bucket
 

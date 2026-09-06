@@ -291,3 +291,28 @@ class TestNewIndiaAssurance:
         # Before fix: None (no match at all)
         assert result == "Insurance"
 
+
+from app.ml.rules import get_financial_role, get_trust_tier, TRUST_TIER_FULL_WEIGHT, TRUST_TIER_TOTALS_ONLY, TRUST_TIER_FLAG_IF_DRIVING
+
+class TestRuleMetadata:
+    def test_get_financial_role_known_categories(self):
+        assert get_financial_role("Food & Delivery") == "Discretionary"
+        assert get_financial_role("Salary/Income") == "Income"
+        assert get_financial_role("Transfer") == "Ambiguous Transfer"
+        assert get_financial_role("Uncategorized") == "Unclassified"
+        assert get_financial_role("Bank Charges & Fees") == "Unclassified"
+        
+    def test_get_financial_role_unknown_category(self, caplog):
+        assert get_financial_role("SomeWeirdCategory") == "Unclassified"
+        assert "Unmapped category" in caplog.text
+
+    def test_get_trust_tier(self, caplog):
+        assert get_trust_tier("rule", 1.0) == TRUST_TIER_FULL_WEIGHT
+        assert get_trust_tier("recurring_pattern", 0.9) == TRUST_TIER_FULL_WEIGHT
+        assert get_trust_tier("ml", 0.7) == TRUST_TIER_FULL_WEIGHT
+        assert get_trust_tier("ml", 0.69) == TRUST_TIER_TOTALS_ONLY
+        assert get_trust_tier("transfer_code_default", 0.9) == TRUST_TIER_TOTALS_ONLY
+        assert get_trust_tier("llm_fallback", 0.8) == TRUST_TIER_FLAG_IF_DRIVING
+        
+        assert get_trust_tier("unknown_source", 0.5) == TRUST_TIER_TOTALS_ONLY
+        assert "Unrecognized source" in caplog.text

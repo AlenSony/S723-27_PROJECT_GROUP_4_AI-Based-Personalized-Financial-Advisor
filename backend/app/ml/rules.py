@@ -36,64 +36,73 @@ transaction datasets):
    specific product names (e.g. "google play" not "google") because they
    produce false positives against unrelated narration text.
 """
+import logging
 import re
 
-# (regex pattern, category) - order matters, first match wins.
+logger = logging.getLogger(__name__)
+
+# (regex pattern, category, financial_role) - order matters, first match wins.
 RULES = [
     # --- Structural / non-merchant transaction types (checked first: these
     # are unambiguous statement codes, not merchant names, so there's no
     # risk of them being "stolen" by a later, more generic merchant rule) ---
-    (r"\b(sms\s*chg|annual\s*fee|amc\s*chg|min\s*bal\s*chg|penal\s*charge|chq\s*bounce|gst\s*on\s*chg)\b", "Bank Charges & Fees"),
-    (r"\b(int\.?\s*cr|interest\s*credit(ed)?|cashback|goog\s*payme)\b", "Interest & Cashback"),
-    (r"\b(atm[\s\-]?wdl|atm[\s\-]?cash|cash\s*withdrawal)\b", "ATM & Cash Withdrawal"),
+    (r"\b(sms\s*chg|annual\s*fee|amc\s*chg|min\s*bal\s*chg|penal\s*charge|chq\s*bounce|gst\s*on\s*chg)\b", "Bank Charges & Fees", "Unclassified"), # May need refinement
+    (r"\b(int\.?\s*cr|interest\s*credit(ed)?|cashback|goog\s*payme)\b", "Interest & Cashback", "Income"),
+    (r"\b(atm[\s\-]?wdl|atm[\s\-]?cash|cash\s*withdrawal)\b", "ATM & Cash Withdrawal", "Unclassified Cash"),
 
     # --- Income (checked early so "salary" narration text doesn't get
     # swallowed by an unrelated merchant-name coincidence) ---
-    (r"\b(salary|payroll|stipend)\b", "Salary/Income"),
+    (r"\b(salary|payroll|stipend)\b", "Salary/Income", "Income"),
 
     # --- Loans, EMIs, insurance, investments, education (fairly distinctive
     # vocab, low collision risk, but ahead of generic Shopping/Subscriptions) ---
-    (r"\b(emi|bajaj\s*fin(ance)?|home\s*credit|muthoot|moneyview|\bnach\b|loan\s*repayment)\b", "Loan/EMI"),
-    (r"\b(\blic\b|hdfc\s*life|icici\s*prudential|policybazaar|max\s*life|star\s*health|bajaj\s*allianz|sbi\s*life|pmsby|pmjjby|new\s*india\s*assura)\b", "Insurance"),
-    (r"\b(zerodha|groww|upstox|coin\s*by\s*zerodha|kuvera|paytm\s*money|indmoney|smallcase|mutual\s*fund|\bsip\b|\bnps\b|\bppf\b|\bapy\b)\b", "Investments"),
-    (r"\b(byju'?s?|unacademy|vedantu|udemy|coursera|upgrad|tuition\s*fee|college\s*fee|school\s*fee|schoolfee)\b", "Education"),
+    (r"\b(emi|bajaj\s*fin(ance)?|home\s*credit|muthoot|moneyview|\bnach\b|loan\s*repayment)\b", "Loan/EMI", "Essential"),
+    (r"\b(\blic\b|hdfc\s*life|icici\s*prudential|policybazaar|max\s*life|star\s*health|bajaj\s*allianz|sbi\s*life|pmsby|pmjjby|new\s*india\s*assura)\b", "Insurance", "Essential"),
+    (r"\b(zerodha|groww|upstox|coin\s*by\s*zerodha|kuvera|paytm\s*money|indmoney|smallcase|mutual\s*fund|\bsip\b|\bnps\b|\bppf\b|\bapy\b)\b", "Investments", "Savings"),
+    (r"\b(byju'?s?|unacademy|vedantu|udemy|coursera|upgrad|tuition\s*fee|college\s*fee|school\s*fee|schoolfee)\b", "Education", "Essential"),
 
     # --- Groceries BEFORE Food & Delivery (e.g. "swiggy instamart") ---
-    (r"\b(bigbasket|blinkit|zepto|swiggy\s*instamart|dunzo|jiomart|\bdmart\b|reliance\s*fresh|reliance\s*smart|spencer'?s|nature'?s\s*basket|grofers|m\s*m\s*mart|\blulu\b)\b", "Groceries"),
-    (r"\b(swiggy|zomato|ubereats|dominos|mcdonald'?s?|kfc|pizza\s*hut|faasos|box8|freshmenu|eatsure|le\s*kitchen|juice\s*hub|jo\s*bakery|burger\s*k)\b", "Food & Delivery"),
+    (r"\b(bigbasket|blinkit|zepto|swiggy\s*instamart|dunzo|jiomart|\bdmart\b|reliance\s*fresh|reliance\s*smart|spencer'?s|nature'?s\s*basket|grofers|m\s*m\s*mart|\blulu\b)\b", "Groceries", "Essential"),
+    (r"\b(swiggy|zomato|ubereats|dominos|mcdonald'?s?|kfc|pizza\s*hut|faasos|box8|freshmenu|eatsure|le\s*kitchen|juice\s*hub|jo\s*bakery|burger\s*k)\b", "Food & Delivery", "Discretionary"),
 
     # --- Travel BEFORE local Transport (e.g. "indigo" flight vs local fuel) ---
-    (r"\b(makemytrip|goibibo|ixigo|irctc|indigo|spicejet|vistara|air\s*india|\boyo\b|airbnb|redbus|bdpg2\s*ir)\b", "Travel"),
-    (r"railway", "Travel"),
-    (r"\b(uber|ola|rapido|petrol|\bfuel\b|fuels|indianoil|hpcl|bpcl|star\s*fuels|hp\s*petro|fastag|metro\s*card)\b", "Transport"),
+    (r"\b(makemytrip|goibibo|ixigo|irctc|indigo|spicejet|vistara|air\s*india|\boyo\b|airbnb|redbus|bdpg2\s*ir)\b", "Travel", "Discretionary"),
+    (r"railway", "Travel", "Discretionary"),
+    (r"\b(uber|ola|rapido|petrol|\bfuel\b|fuels|indianoil|hpcl|bpcl|star\s*fuels|hp\s*petro|fastag|metro\s*card)\b", "Transport", "Essential"),
 
     # --- Entertainment / Subscriptions BEFORE Shopping (e.g. "amazon prime video") ---
-    (r"\b(bookmyshow|\bpvr\b|\binox\b|cinepolis)\b", "Entertainment"),
-    (r"\b(netflix|spotify|hotstar|prime\s*video|youtube\s*premium|google\s*play|google\s*one|audible|sonyliv|zee5|jiocinema|gaana|wynk|apple\.com|scribd|jiosaavn)\b|\bplaystore", "Subscriptions"),
-    (r"\b(amazon|flipkart|myntra|ajio|nykaa|meesho|snapdeal|tata\s*cliq|\bcroma\b|reliance\s*digital|decathlon)\b", "Shopping"),
+    (r"\b(bookmyshow|\bpvr\b|\binox\b|cinepolis)\b", "Entertainment", "Discretionary"),
+    (r"\b(netflix|spotify|hotstar|prime\s*video|youtube\s*premium|google\s*play|google\s*one|audible|sonyliv|zee5|jiocinema|gaana|wynk|apple\.com|scribd|jiosaavn)\b|\bplaystore", "Subscriptions", "Discretionary"),
+    (r"\b(amazon|flipkart|myntra|ajio|nykaa|meesho|snapdeal|tata\s*cliq|\bcroma\b|reliance\s*digital|decathlon)\b", "Shopping", "Discretionary"),
 
-    (r"\brent\b|\blandlord\b", "Rent"),
-    (r"\b(electricity|water\s*bill|broadband|airtel|\bjio\b|bsnl|act\s*fibernet|tata\s*power|adani\s*electricity|gas\s*cylinder|indane|hp\s*gas|bharat\s*gas|\bvodafon|gpay\s*bp\s*re|gpayrechar|bhimrechar)", "Utilities"),
-    (r"\b(hospital|pharmacy|apollo|clinic|medplus|practo|\b1mg\b|pharmeasy|netmeds|cult\.?fit|curefit|healthians|diagnostics)\b", "Healthcare"),
+    (r"\brent\b|\blandlord\b", "Rent", "Essential"),
+    (r"\b(electricity|water\s*bill|broadband|airtel|\bjio\b|bsnl|act\s*fibernet|tata\s*power|adani\s*electricity|gas\s*cylinder|indane|hp\s*gas|bharat\s*gas|\bvodafon|gpay\s*bp\s*re|gpayrechar|bhimrechar)", "Utilities", "Essential"),
+    (r"\b(hospital|pharmacy|apollo|clinic|medplus|practo|\b1mg\b|pharmeasy|netmeds|cult\.?fit|curefit|healthians|diagnostics)\b", "Healthcare", "Essential"),
 
     # --- Generic bank transaction-type / peer-transfer markers ---
     # These MUST be checked LAST among category rules. They are broad, structural 
     # catch-alls (e.g., a bank prefixing all UPI debits with "WDL TFR").
     # If placed earlier, they swallow valid merchant names (e.g. "WDL TFR SWIGGY" 
     # would incorrectly become Transfer instead of Food & Delivery).
-    (r"\bwdl\s*tfr\b", "Transfer"),
-    (r"\b(upi|imps)\b.*\b(p2p|p2a)\b|\b(p2p|p2a)\b.*\b(upi|imps)\b", "Transfer"),
+    (r"\bwdl\s*tfr\b", "Transfer", "Ambiguous Transfer"),
+    (r"\b(upi|imps)\b.*\b(p2p|p2a)\b|\b(p2p|p2a)\b.*\b(upi|imps)\b", "Transfer", "Ambiguous Transfer"),
 
     # --- Bare ATM catch-all (checked LAST so merchant-specific rules like
     # Travel/railway get first shot at POS-ATM-routed purchase narrations
     # that happen to contain "ATM" as a network prefix) ---
-    (r"\batm\b", "ATM & Cash Withdrawal"),
+    (r"\batm\b", "ATM & Cash Withdrawal", "Unclassified Cash"),
 ]
 
-_COMPILED_RULES = [(re.compile(pattern), category) for pattern, category in RULES]
+_COMPILED_RULES = [(re.compile(pattern), category) for pattern, category, _ in RULES]
+
+_CATEGORY_TO_ROLE = {category: role for _, category, role in RULES}
+_CATEGORY_TO_ROLE.update({
+    "Salary/Income": "Income",
+    "Transfer": "Ambiguous Transfer",
+    "Uncategorized": "Unclassified",
+})
 
 _TRANSFER_TYPE_PATTERN = re.compile(r"\b(p2m|p2a|p2p)\b")
-
 
 def match_rule(normalized_text: str):
     """Return the matched category, or None if nothing matched."""
@@ -114,3 +123,48 @@ def detect_transfer_type(normalized_text: str):
     """
     match = _TRANSFER_TYPE_PATTERN.search(normalized_text)
     return match.group(1) if match else None
+
+
+def get_financial_role(category: str) -> str:
+    """
+    Returns the financial_role associated with a category.
+    Returns "Unclassified" and logs a warning for unrecognized categories.
+    """
+    if category in _CATEGORY_TO_ROLE:
+        return _CATEGORY_TO_ROLE[category]
+    logger.warning("Unmapped category %r encountered — bucketing as Unclassified.", category)
+    return "Unclassified"
+
+
+TRUST_TIER_FULL_WEIGHT = "full_weight"
+TRUST_TIER_TOTALS_ONLY = "totals_only"
+TRUST_TIER_FLAG_IF_DRIVING = "flag_if_driving"
+
+
+def get_trust_tier(source: str, confidence: float) -> str:
+    """
+    Maps a categorization source + confidence to a trust tier:
+      - "rule" or "recurring_pattern" or "temporal_pattern" -> full_weight
+      - "ml" with confidence >= 0.7 -> full_weight
+      - "ml" with confidence < 0.7 -> totals_only
+      - "transfer_code_default" -> totals_only
+      - "llm_fallback" / "llm_cache" -> flag_if_driving
+      - "error" or unrecognized -> totals_only (with warning)
+    """
+    if source in ("rule", "recurring_pattern", "temporal_pattern"):
+        return TRUST_TIER_FULL_WEIGHT
+    elif source == "ml":
+        if confidence >= 0.7:
+            return TRUST_TIER_FULL_WEIGHT
+        else:
+            return TRUST_TIER_TOTALS_ONLY
+    elif source == "transfer_code_default":
+        return TRUST_TIER_TOTALS_ONLY
+    elif source in ("llm_fallback", "llm_cache"):
+        return TRUST_TIER_FLAG_IF_DRIVING
+    else:
+        logger.warning("Unrecognized source string %r encountered — mapping to totals_only.", source)
+        return TRUST_TIER_TOTALS_ONLY
+
+# Identifies the version of rules logic for future schema recategorizations
+RULES_VERSION = "1.0.0"

@@ -454,6 +454,17 @@ The financial summary is returned under a new `financial_summary` key in the
 }
 ```
 
+## Transaction Storage Schema
+
+The backend uses a normalized schema for transactions to support cross-statement deduplication and incremental aggregations, preventing O(N) recomputation problems.
+
+- **`transactions`**: Stores normalized transactions from all statements. Uniqueness is defined by a deterministic `transaction_id`. Deduplication is handled natively in MongoDB via `UpdateOne(..., upsert=True)`. Uses a `rules_version` attribute to prefer attributes calculated by newer rule logic.
+- **`user_payee_profiles`**: Caches pre-computed Transfer payee rules such as `avg_amount` and classification logic on an ongoing basis.
+- **`monthly_summaries`**: Caches aggregated metrics (totals and savings rate) per month per user. Partial month calculation allows the frontend to easily present this logic.
+
+Note: Existing test/seed data that relies on the old `statements` array-embedded-transaction design is incompatible.
+
+
 ### Running tests
 ```bash
 cd backend

@@ -4,8 +4,11 @@ import '../providers/monthly_report_provider.dart';
 import '../widgets/income_expenditure_chart.dart';
 import '../widgets/category_breakdown_toggle.dart';
 
+import '../models/monthly_report_model.dart';
+
 class MonthlyReportScreen extends ConsumerStatefulWidget {
-  const MonthlyReportScreen({super.key});
+  final String? jobId;
+  const MonthlyReportScreen({super.key, this.jobId});
 
   @override
   ConsumerState<MonthlyReportScreen> createState() => _MonthlyReportScreenState();
@@ -16,8 +19,25 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final report = ref.watch(monthlyReportProvider);
+    if (widget.jobId != null) {
+      final asyncReport = ref.watch(monthlyReportJobProvider(widget.jobId!));
+      return asyncReport.when(
+        data: (report) => _buildReport(context, report),
+        loading: () => const Scaffold(
+          body: Center(child: CircularProgressIndicator()),
+        ),
+        error: (err, stack) => Scaffold(
+          appBar: AppBar(title: const Text('Monthly Pattern')),
+          body: Center(child: Text('Failed to load report: $err')),
+        ),
+      );
+    } else {
+      final report = ref.watch(monthlyReportProvider);
+      return _buildReport(context, report);
+    }
+  }
 
+  Widget _buildReport(BuildContext context, MonthlyReport? report) {
     if (report == null) {
       return Scaffold(
         appBar: AppBar(title: const Text('Monthly Pattern')),

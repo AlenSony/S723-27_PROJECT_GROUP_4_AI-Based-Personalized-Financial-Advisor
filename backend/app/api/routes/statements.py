@@ -45,6 +45,7 @@ from pydantic import BaseModel
 from app.core.security import get_current_user
 from app.db.mongo import get_database
 from app.ml.categorizer import ExpenseCategorizer
+from app.ml.enrichment import enrich_categorized_transactions
 from app.ml.llm_fallback import get_llm_fallback_provider
 from app.ml.payee_temporal_profile import (
     build_payee_profile,
@@ -59,6 +60,9 @@ from app.ml.rules import RULES
 from app.ml.financial_planning import build_financial_summary
 from app.ml.income_detection import build_monthly_report
 from app.models.user import UserOut
+from app.db.transactions_repository import upsert_transactions, get_transactions_by_job_id
+from app.db.payee_profiles_repository import recompute_payee_profiles
+from app.db.monthly_summaries_repository import recompute_monthly_summaries
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +93,7 @@ OPTIONAL_CSV_COLUMNS = [
 ]
 
 # Known categories derived from rules + required extras — built once at import.
-_KNOWN_CATEGORIES = list({cat for _, cat in RULES} | {"Salary/Income", "Transfer", "Uncategorized"})
+_KNOWN_CATEGORIES = list({cat for _, cat, _ in RULES} | {"Salary/Income", "Transfer", "Uncategorized"})
 
 
 # ── Sync → Async bridge for BackgroundTasks ────────────────────────────────────
@@ -127,7 +131,6 @@ async def _create_job(user_id: str, filename: str) -> str:
         "status": "processing",
         "filename": filename,
         "error": None,
-        "result": None,
         "created_at": datetime.now(tz=timezone.utc),
     }
     result = await db.statements.insert_one(doc)
@@ -248,6 +251,7 @@ class HistoryResponse(BaseModel):
 
 
 def _process_statement(
+    user_id: str,
     job_id: str,
     tmp_path: str,
     file_extension: str,
@@ -273,13 +277,54 @@ def _process_statement(
         if df is None:
             return
 
-        # ── Step C: Build API response payload ────────────────────────────────
-        result = _build_result(df)
+        # ── Step C: Build Base Transactions & Enrich ──────────────────────────
+        transactions: list[dict] = []
+        for _, row in df.iterrows():
+            is_expense = bool(row["is_expense"])
+            amount = float(row["debit_amount"]) if is_expense else float(row["credit_amount"])
+            transactions.append(
+                {
+                    "date": str(row["transaction_date"]),
+                    "description": str(row["description"]),
+                    "amount": amount,
+                    "category": str(row["category"]),
+                    "is_expense": is_expense,
+                    "expense_pattern": str(row.get("expense_pattern", "one_off")),
+                    "payee_id": str(row.get("payee_id", "") or ""),
+                    "source": str(row.get("source", "error")),
+                    "confidence": float(row.get("confidence", 0.0)),
+                    "normalized_text": str(row.get("normalized_text", "")),
+                }
+            )
 
-        # ── Step D: Store result in MongoDB ───────────────────────────────────
-        _run_async(_update_job(job_id, {"status": "done", "result": result}))
+        transactions = enrich_categorized_transactions(transactions)
 
-        logger.info("job_id=%s completed successfully (%d transactions)", job_id, len(result["transactions"]))
+        # ── Step D: Upsert Transactions to MongoDB ────────────────────────────
+        upsert_res = _run_async(upsert_transactions(user_id, job_id, transactions))
+
+        # ── Step E: Trigger Recomputations ────────────────────────────────────
+        has_transfers = any(t.get("category") == "Transfer" for t in transactions)
+        if has_transfers:
+            _run_async(recompute_payee_profiles(user_id))
+
+        affected_months = {t["date"][:7] for t in transactions if len(t.get("date", "")) >= 7}
+        if affected_months:
+            _run_async(recompute_monthly_summaries(user_id, affected_months))
+
+        # ── Step F: Store Lightweight Metadata ───────────────────────────────
+        dates = pd.to_datetime(df["transaction_date"], errors="coerce")
+        min_date = dates.min().strftime("%Y-%m-%d") if not dates.empty and pd.notna(dates.min()) else None
+        max_date = dates.max().strftime("%Y-%m-%d") if not dates.empty and pd.notna(dates.max()) else None
+
+        _run_async(_update_job(job_id, {
+            "status": "done",
+            "date_range": {"start": min_date, "end": max_date} if min_date else None,
+            "transaction_count": len(transactions),
+            "new_transaction_count": upsert_res["new_count"],
+            "duplicate_count": upsert_res["duplicate_count"]
+        }))
+
+        logger.info("job_id=%s completed successfully (%d transactions)", job_id, len(transactions))
 
     except Exception as exc:
         # Catch-all: log real details server-side, never expose to client.
@@ -515,61 +560,51 @@ def _categorize(df: pd.DataFrame, job_id: str) -> Optional[pd.DataFrame]:
     result_df["category"] = [s["category"] for s in row_states]
     result_df["is_expense"] = [s["is_expense"] for s in row_states]
     result_df["expense_pattern"] = [s["expense_pattern"] for s in row_states]
+    result_df["source"] = [s.get("source", "error") for s in row_states]
+    result_df["confidence"] = [s.get("confidence", 0.0) for s in row_states]
+    result_df["normalized_text"] = [s.get("normalized_text", "") for s in row_states]
     return result_df
 
 
-def _build_result(df: pd.DataFrame) -> dict:
-    """Build the exact JSON payload the Flutter frontend expects."""
-    # Transactions list
-    transactions: list[dict] = []
-    for _, row in df.iterrows():
-        is_expense = bool(row["is_expense"])
-        amount = float(row["debit_amount"]) if is_expense else float(row["credit_amount"])
-        transactions.append(
-            {
-                "date": str(row["transaction_date"]),
-                "description": str(row["description"]),
-                "amount": amount,
-                "category": str(row["category"]),
-                "is_expense": is_expense,
-                "expense_pattern": str(row.get("expense_pattern", "one_off")),
-                "payee_id": str(row.get("payee_id", "") or ""),
-            }
-        )
+def _build_result(transactions: list[dict]) -> dict:
+    """Build the exact JSON payload the Flutter frontend expects from raw dicts."""
+    total_spend = 0.0
+    total_income = 0.0
+    spend_by_cat = {}
+    spend_by_pattern = {}
 
-    # Totals
-    total_spend = float(df["debit_amount"].sum())
-    total_income = float(df["credit_amount"].sum())
+    for txn in transactions:
+        amt = float(txn.get("amount", 0.0))
+        if txn.get("is_expense", True):
+            total_spend += amt
+            cat = txn.get("category", "Uncategorized")
+            spend_by_cat[cat] = spend_by_cat.get(cat, 0.0) + amt
+            
+            pat = txn.get("expense_pattern", "one_off")
+            spend_by_pattern[pat] = spend_by_pattern.get(pat, 0.0) + amt
+        else:
+            total_income += amt
 
     # Category totals — sum debit_amount (spend) by category, sorted descending
-    expense_df = df[df["is_expense"]]
-    if not expense_df.empty:
-        spend_by_cat = (
-            expense_df.groupby("category")["debit_amount"].sum().sort_values(ascending=False)
-        )
-        category_totals: list[dict] = [
-            {
+    category_totals: list[dict] = []
+    if total_spend > 0:
+        for cat, total in sorted(spend_by_cat.items(), key=lambda x: x[1], reverse=True):
+            category_totals.append({
                 "category": cat,
-                "total": float(total),
-                "percentage": round((float(total) / total_spend * 100), 2) if total_spend > 0 else 0.0,
-            }
-            for cat, total in spend_by_cat.items()
-        ]
-        
-        pattern_totals_df = expense_df.groupby("expense_pattern")["debit_amount"].sum().sort_values(ascending=False)
-        pattern_totals: list[dict] = [
-            {
+                "total": total,
+                "percentage": round((total / total_spend * 100), 2),
+            })
+            
+    pattern_totals: list[dict] = []
+    if total_spend > 0:
+        for pat, total in sorted(spend_by_pattern.items(), key=lambda x: x[1], reverse=True):
+            pattern_totals.append({
                 "pattern": pat,
-                "total": float(total),
-                "percentage": round((float(total) / total_spend * 100), 2) if total_spend > 0 else 0.0,
-            }
-            for pat, total in pattern_totals_df.items()
-        ]
-    else:
-        category_totals = []
-        pattern_totals = []
+                "total": total,
+                "percentage": round((total / total_spend * 100), 2),
+            })
 
-    # Financial planning summary — runs after categorization completes.
+    # Financial planning summary
     try:
         financial_summary = build_financial_summary(transactions)
     except Exception as exc:
@@ -665,6 +700,7 @@ async def upload_statement(
     # Password is passed as a value (not logged); if absent, None is forwarded.
     background_tasks.add_task(
         _process_statement,
+        user_id=current_user.id,
         job_id=job_id,
         tmp_path=tmp_path,
         file_extension=ext,
@@ -732,7 +768,9 @@ async def get_result(
             detail=f"Processing failed: {job['error']}",
         )
 
-    return ResultResponse(**job["result"])
+    transactions = await get_transactions_by_job_id(current_user.id, job_id)
+    result_payload = _build_result(transactions)
+    return ResultResponse(**result_payload)
 
 
 @router.get(
