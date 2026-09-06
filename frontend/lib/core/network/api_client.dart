@@ -87,10 +87,24 @@ class ApiClient {
       case DioExceptionType.receiveTimeout:
         return const RequestTimeoutException();
       case DioExceptionType.connectionError:
+        // On Flutter web, CORS failures surface as connectionError.
+        final msg = e.message ?? '';
+        if (msg.contains('CORS') || msg.contains('XMLHttpRequest')) {
+          return const ServerException(
+            'Unable to reach the server. Please try again.',
+            statusCode: 0,
+          );
+        }
         return const NetworkException();
       case DioExceptionType.badResponse:
         final status = e.response?.statusCode;
         final detail = _extractDetail(e.response?.data);
+        if (status == 401) {
+          return ServerException(detail ?? 'Invalid credentials. Please try again.', statusCode: status);
+        }
+        if (status == 403) {
+          return ServerException(detail ?? 'Access denied.', statusCode: status);
+        }
         if (status == 413) {
           return ServerException('The file is too large to upload.', statusCode: status);
         }

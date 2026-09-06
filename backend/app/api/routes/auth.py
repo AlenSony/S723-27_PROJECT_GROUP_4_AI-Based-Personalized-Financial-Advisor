@@ -118,7 +118,6 @@ async def login(payload: LoginRequest):
     _credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Invalid email or password.",
-        headers={"WWW-Authenticate": "Bearer"},
     )
 
     user_doc = await db.users.find_one({"email": payload.email.strip().lower()})

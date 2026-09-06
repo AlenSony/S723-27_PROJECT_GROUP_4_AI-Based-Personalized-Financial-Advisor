@@ -29,6 +29,7 @@ import os
 from datetime import datetime, timedelta, timezone
 
 from bson import ObjectId
+from dotenv import load_dotenv
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from jose import ExpiredSignatureError, JWTError, jwt
@@ -37,6 +38,8 @@ from passlib.context import CryptContext
 from app.core.exceptions import InvalidTokenError, TokenExpiredError
 from app.db.mongo import get_database
 from app.models.user import UserOut, user_doc_to_out
+
+load_dotenv()
 
 # ── Password hashing ─────────────────────────────────────────────────────────
 
