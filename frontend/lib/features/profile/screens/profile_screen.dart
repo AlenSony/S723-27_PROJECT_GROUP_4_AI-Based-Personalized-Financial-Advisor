@@ -21,6 +21,11 @@ class ProfileScreen extends ConsumerWidget {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
+    // Trigger initial load once authenticated and data hasn't been fetched yet
+    if (!profileState.isLoading && profileState.history.isEmpty && profileState.errorMessage == null) {
+      Future.microtask(() => profileNotifier.refresh());
+    }
+
     final user = authState.user;
     final textTheme = Theme.of(context).textTheme;
     final colorScheme = Theme.of(context).colorScheme;
@@ -33,6 +38,7 @@ class ProfileScreen extends ConsumerWidget {
             icon: const Icon(Icons.logout),
             tooltip: 'Log out',
             onPressed: () {
+              ref.invalidate(profileProvider); // Clear cached profile data
               ref.read(authProvider.notifier).logout();
             },
           ),
@@ -122,6 +128,17 @@ class ProfileScreen extends ConsumerWidget {
                 CumulativeAnalysisView(
                   cumulativeMonthly: profileState.cumulativeMonthly,
                   overlappingMonthsCount: profileState.overlappingMonthsCount,
+                )
+              else if (!profileState.isLoading && profileState.history.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(32),
+                  child: Center(
+                    child: Text(
+                      'No financial summary available yet.\nUpload and process a statement to see your insights.',
+                      style: textTheme.bodyLarge?.copyWith(color: colorScheme.onSurfaceVariant),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
                 ),
 
               // Upload History

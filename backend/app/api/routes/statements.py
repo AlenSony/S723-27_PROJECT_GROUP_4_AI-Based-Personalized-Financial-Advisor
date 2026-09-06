@@ -94,23 +94,26 @@ _KNOWN_CATEGORIES = list({cat for _, cat in RULES} | {"Salary/Income", "Transfer
 
 # ── Sync → Async bridge for BackgroundTasks ────────────────────────────────────
 
+# Stores a reference to the main uvicorn event loop, set by the upload endpoint
+# before dispatching background tasks. This is necessary because background tasks
+# run in a thread pool where asyncio.get_running_loop() returns nothing, but
+# Motor's MongoDB client is bound to the main loop.
+_main_event_loop: asyncio.AbstractEventLoop | None = None
+
+
 def _run_async(coro):
     """Run an async coroutine from within a sync BackgroundTask thread.
 
-    FastAPI's BackgroundTasks execute in a thread pool, so we need to
-    schedule the coroutine on the running event loop (if available) or
-    fall back to ``asyncio.run()`` for edge cases.
+    Uses the captured main event loop reference to schedule the coroutine
+    via ``run_coroutine_threadsafe``, which is the correct way to run
+    Motor (async MongoDB) operations from a background thread.
     """
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        loop = None
-
+    loop = _main_event_loop
     if loop is not None and loop.is_running():
-        # We're in a thread but there's a running loop on the main thread.
         future = asyncio.run_coroutine_threadsafe(coro, loop)
         return future.result(timeout=30)
     else:
+        # Last resort fallback — should not normally be reached
         return asyncio.run(coro)
 
 
@@ -622,6 +625,10 @@ async def upload_statement(
     Poll ``GET /statements/status/{job_id}`` to check progress, then call
     ``GET /statements/result/{job_id}`` when done.
     """
+    # Capture the main event loop so background threads can schedule async MongoDB ops
+    global _main_event_loop
+    _main_event_loop = asyncio.get_running_loop()
+
     # ── 1. Validate file extension ────────────────────────────────────────────
     filename = file.filename or ""
     _, ext = os.path.splitext(filename.lower())

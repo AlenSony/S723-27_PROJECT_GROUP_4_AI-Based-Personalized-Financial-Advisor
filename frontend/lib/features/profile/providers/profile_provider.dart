@@ -77,9 +77,7 @@ final profileProvider = StateNotifierProvider<ProfileNotifier, ProfileState>((re
 class ProfileNotifier extends StateNotifier<ProfileState> {
   final ApiClient _apiClient;
 
-  ProfileNotifier(this._apiClient) : super(ProfileState()) {
-    refresh();
-  }
+  ProfileNotifier(this._apiClient) : super(ProfileState());
 
   Future<void> refresh() async {
     try {

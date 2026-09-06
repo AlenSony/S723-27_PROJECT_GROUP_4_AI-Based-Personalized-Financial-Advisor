@@ -70,6 +70,7 @@ class IncomeExpenditureChart extends StatelessWidget {
             bottomTitles: AxisTitles(
               sideTitles: SideTitles(
                 showTitles: true,
+                reservedSize: 30, // Increase reserved size to prevent RenderFlex overflow
                 getTitlesWidget: (double value, TitleMeta meta) {
                   final index = value.toInt();
                   if (index < 0 || index >= data.length) {
