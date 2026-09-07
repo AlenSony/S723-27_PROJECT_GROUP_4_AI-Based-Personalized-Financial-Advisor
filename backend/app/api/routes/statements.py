@@ -115,7 +115,7 @@ def _run_async(coro):
     loop = _main_event_loop
     if loop is not None and loop.is_running():
         future = asyncio.run_coroutine_threadsafe(coro, loop)
-        return future.result(timeout=30)
+        return future.result(timeout=120)
     else:
         # Last resort fallback — should not normally be reached
         return asyncio.run(coro)
@@ -629,11 +629,24 @@ def _build_result(transactions: list[dict]) -> dict:
 
 
 def _fail_job(job_id: str, message: str) -> None:
-    """Set a job to 'failed' with a sanitised user-facing message."""
+    """Set a job to 'failed' with a sanitised user-facing message.
+
+    Uses _run_async first (event-loop bridge).  If that itself fails
+    (e.g. timeout, loop closed), falls back to a direct asyncio.run()
+    so the job never stays permanently stuck in 'processing'.
+    """
     try:
         _run_async(_update_job(job_id, {"status": "failed", "error": message}))
     except Exception as exc:
         logger.error("job_id=%s failed to update job status in MongoDB: %s", job_id, exc)
+        # Last-resort direct fallback so the job doesn't stay stuck in "processing"
+        try:
+            asyncio.run(_update_job(job_id, {"status": "failed", "error": message}))
+        except Exception as exc2:
+            logger.critical(
+                "job_id=%s CRITICAL: could not update job status even with direct fallback: %s",
+                job_id, exc2,
+            )
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
