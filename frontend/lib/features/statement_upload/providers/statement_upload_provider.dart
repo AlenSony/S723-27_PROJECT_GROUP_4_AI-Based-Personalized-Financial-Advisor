@@ -222,7 +222,7 @@ class Failure extends StatementUploadState {
 
 const int _maxFileSizeBytes = 15 * 1024 * 1024; // 15 MB client-side guard
 const Duration _pollInterval = Duration(seconds: 2);
-const Duration _pollTimeout = Duration(minutes: 2);
+const Duration _pollTimeout = Duration(minutes: 5);
 
 // ── Notifier ──────────────────────────────────────────────────────────────────
 
