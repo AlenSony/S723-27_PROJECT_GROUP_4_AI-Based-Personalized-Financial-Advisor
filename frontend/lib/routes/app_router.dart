@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../features/advisor_chat/screens/chat_screen.dart';
 import '../features/auth/providers/auth_provider.dart';
 import '../features/auth/screens/login_screen.dart';
 import '../features/auth/screens/signup_screen.dart';
@@ -76,6 +77,19 @@ final routerProvider = Provider<GoRouter>((ref) {
           return MonthlyReportScreen(jobId: jobId);
         },
       ),
+      GoRoute(
+        path: '/chat',
+        name: 'chat',
+        builder: (context, state) {
+          // Extract optional recommendation context passed from
+          // RecommendationCard's "Ask about this" button.
+          final extra = state.extra as Map<String, dynamic>?;
+          return ChatScreen(
+            recommendationId: extra?['recommendation_id'] as String?,
+            recommendationTitle: extra?['recommendation_title'] as String?,
+          );
+        },
+      ),
     ],
     errorBuilder: (context, state) => Scaffold(
       body: Center(
@@ -85,3 +99,4 @@ final routerProvider = Provider<GoRouter>((ref) {
     ),
   );
 });
+

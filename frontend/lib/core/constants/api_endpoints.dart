@@ -15,4 +15,12 @@ class ApiEndpoints {
 
   // ── Transactions ───────────────────────────────────────────────────────────
   static const String transactionsCategorize = '/transactions/categorize';
+
+  // ── Recommendations ─────────────────────────────────────────────────────
+  static const String recommendations = '/recommendations';
+
+  // ── Chat ────────────────────────────────────────────────────────────────
+  static const String chatMessages = '/chat/messages';
+  static String chatConversation(String conversationId) =>
+      '/chat/conversations/$conversationId';
 }

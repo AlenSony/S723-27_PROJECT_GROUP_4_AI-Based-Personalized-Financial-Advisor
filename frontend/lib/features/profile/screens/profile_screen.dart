@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../auth/providers/auth_provider.dart';
+import '../../recommendations/providers/recommendations_provider.dart';
+import '../../recommendations/widgets/recommendations_list.dart';
 import '../providers/profile_provider.dart';
 import '../widgets/cumulative_analysis_view.dart';
 import '../widgets/upload_history_list.dart';
@@ -44,8 +46,19 @@ class ProfileScreen extends ConsumerWidget {
           ),
         ],
       ),
+      // Chat entry point — FloatingActionButton (first FAB in the app;
+      // the app has no bottom navigation, so FAB is the natural additive
+      // entry point per Option D).
+      floatingActionButton: FloatingActionButton(
+        onPressed: () => context.pushNamed('chat'),
+        tooltip: 'Chat with advisor',
+        child: const Icon(Icons.chat_rounded),
+      ),
       body: RefreshIndicator(
-        onRefresh: () => profileNotifier.refresh(),
+        onRefresh: () async {
+          await profileNotifier.refresh();
+          ref.invalidate(recommendationsProvider);
+        },
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           child: Column(
@@ -99,6 +112,9 @@ class ProfileScreen extends ConsumerWidget {
                       // Refresh profile data when returning from upload screen
                       // in case a new statement was processed.
                       profileNotifier.refresh();
+                      // Also refresh recommendations — same trigger pattern as
+                      // upload_history_list and cumulative_analysis_view.
+                      ref.invalidate(recommendationsProvider);
                     });
                   },
                   icon: const Icon(Icons.upload_file),
@@ -170,6 +186,9 @@ class ProfileScreen extends ConsumerWidget {
                 )
               else
                 UploadHistoryList(history: profileState.history),
+
+              // Recommendations — positioned after upload history
+              const RecommendationsList(),
                 
               const SizedBox(height: 32),
             ],

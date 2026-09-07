@@ -69,4 +69,21 @@ class CategoryColors {
 
   /// All bucket names in palette order — useful for building a legend.
   static List<String> get allBuckets => _bucketPalette.keys.toList();
+
+  // ── Recommendation priority colors ───────────────────────────────────────
+  // Reuses the existing semantic color tokens from AppColors so that
+  // recommendation priority badges feel native to the rest of the UI.
+  static const Map<String, Color> _priorityPalette = {
+    'high': Color(0xFFE74C3C),     // AppColors.error — urgent/high priority
+    'medium': Color(0xFFF39C12),   // AppColors.warning — moderate priority
+    'low': Color(0xFF27AE60),      // AppColors.success — low priority / positive
+  };
+
+  /// Returns the color for a recommendation [priority] level.
+  static Color forPriority(String priority) {
+    return _priorityPalette[priority.toLowerCase()] ?? const Color(0xFFB2BEC3);
+  }
+
+  /// All priority levels in palette order.
+  static List<String> get allPriorities => _priorityPalette.keys.toList();
 }
