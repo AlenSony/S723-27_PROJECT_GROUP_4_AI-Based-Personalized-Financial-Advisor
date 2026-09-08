@@ -13,55 +13,48 @@ from bson import ObjectId
 from app.db.mongo import get_database
 
 
-async def get_or_create_conversation(
+async def setup_chat_indexes():
+    """Ensure indexes exist for chat conversations."""
+    db = get_database()
+    # Index: {user_id, last_message_at} for listing a user's conversations chronologically
+    await db.chat_conversations.create_index(
+        [("user_id", 1), ("last_message_at", -1)],
+        background=True
+    )
+
+
+async def create_conversation(
     user_id: ObjectId | str,
-    conversation_id: Optional[str] = None
-) -> Dict[str, Any]:
-    """Retrieve an existing conversation document or create a new one."""
+    initial_messages: List[Dict[str, Any]]
+) -> str:
+    """Creates a new conversation document, returns its id."""
     if isinstance(user_id, str):
         user_id = ObjectId(user_id)
 
     db = get_database()
     now = datetime.now(tz=timezone.utc)
 
-    if conversation_id and conversation_id.strip():
-        existing = await db.chat_conversations.find_one({
-            "conversation_id": conversation_id,
-            "user_id": user_id
-        })
-        if existing:
-            return existing
+    # Use _id for conversation_id as requested
+    conversation_id = f"conv_{uuid.uuid4().hex[:12]}"
 
-    # Create new conversation
-    new_id = conversation_id if (conversation_id and conversation_id.strip()) else f"conv_{uuid.uuid4().hex[:12]}"
-    
     doc = {
-        "conversation_id": new_id,
+        "_id": conversation_id,
         "user_id": user_id,
-        "messages": [
-            {
-                "role": "system",
-                "content": (
-                    "I can help explain your recommendations and retrieved loan product details. "
-                    "I rely strictly on verified eligibility evidence and bank documents."
-                ),
-                "timestamp": now.isoformat()
-            }
-        ],
+        "messages": initial_messages,
         "created_at": now,
-        "updated_at": now
+        "last_message_at": now
     }
 
     await db.chat_conversations.insert_one(doc)
-    return doc
+    return conversation_id
 
 
 async def append_messages(
-    user_id: ObjectId | str,
     conversation_id: str,
+    user_id: ObjectId | str,
     new_messages: List[Dict[str, Any]]
 ) -> Dict[str, Any]:
-    """Append new user/assistant messages to conversation history."""
+    """Appends to the messages array and updates last_message_at."""
     if isinstance(user_id, str):
         user_id = ObjectId(user_id)
 
@@ -69,32 +62,44 @@ async def append_messages(
     now = datetime.now(tz=timezone.utc)
 
     result = await db.chat_conversations.find_one_and_update(
-        {"conversation_id": conversation_id, "user_id": user_id},
+        {"_id": conversation_id, "user_id": user_id},
         {
             "$push": {"messages": {"$each": new_messages}},
-            "$set": {"updated_at": now}
+            "$set": {"last_message_at": now}
         },
         return_document=True
     )
 
-    if not result:
-        # Fallback create if missing
-        conv = await get_or_create_conversation(user_id, conversation_id)
-        return await append_messages(user_id, conv["conversation_id"], new_messages)
-
     return result
 
 
-async def get_conversation_by_id(
+async def get_conversation(
+    conversation_id: str,
     user_id: ObjectId | str,
-    conversation_id: str
+    include_internal_messages: bool = False
 ) -> Optional[Dict[str, Any]]:
-    """Fetch conversation by conversation_id for a given user."""
+    """Returns the conversation ONLY if it belongs to the requesting user_id.
+
+    By default, FILTER OUT "system" and "tool" role messages from the response,
+    as they are backend-internal and must not leak into the displayed conversation.
+    """
     if isinstance(user_id, str):
         user_id = ObjectId(user_id)
 
     db = get_database()
-    return await db.chat_conversations.find_one({
-        "conversation_id": conversation_id,
+    conv = await db.chat_conversations.find_one({
+        "_id": conversation_id,
         "user_id": user_id
     })
+
+    if not conv:
+        return None
+
+    if not include_internal_messages and "messages" in conv:
+        filtered_messages = [
+            m for m in conv["messages"]
+            if m.get("role") in ("user", "assistant")
+        ]
+        conv["messages"] = filtered_messages
+
+    return conv

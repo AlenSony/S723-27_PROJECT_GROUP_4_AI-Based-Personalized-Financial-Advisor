@@ -16,8 +16,9 @@ class ApiEndpoints {
   // ── Transactions ───────────────────────────────────────────────────────────
   static const String transactionsCategorize = '/transactions/categorize';
 
-  // ── Recommendations ─────────────────────────────────────────────────────
-  static const String recommendations = '/recommendations';
+  // ── Loan Recommendation ─────────────────────────────────────────────────
+  static const String loanAssess = '/loan-recommendation/assess';
+  static const String loanCapacity = '/loan-recommendation/capacity';
 
   // ── Chat ────────────────────────────────────────────────────────────────
   static const String chatMessages = '/chat/messages';

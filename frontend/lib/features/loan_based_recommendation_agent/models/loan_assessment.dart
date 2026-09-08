@@ -1,0 +1,118 @@
+class EvidenceOut {
+  const EvidenceOut({
+    required this.monthlyReliableIncome,
+    required this.existingFixedObligations,
+    required this.hypotheticalEmi,
+    required this.essentialExpense,
+    this.foir,
+    required this.disposableIncomeAfterLoan,
+  });
+
+  final double monthlyReliableIncome;
+  final double existingFixedObligations;
+  final double hypotheticalEmi;
+  final double essentialExpense;
+  final double? foir;
+  final double disposableIncomeAfterLoan;
+
+  factory EvidenceOut.fromJson(Map<String, dynamic> json) {
+    return EvidenceOut(
+      monthlyReliableIncome: (json['monthly_reliable_income'] as num?)?.toDouble() ?? 0.0,
+      existingFixedObligations: (json['existing_fixed_obligations'] as num?)?.toDouble() ?? 0.0,
+      hypotheticalEmi: (json['hypothetical_emi'] as num?)?.toDouble() ?? 0.0,
+      essentialExpense: (json['essential_expense'] as num?)?.toDouble() ?? 0.0,
+      foir: (json['foir'] as num?)?.toDouble(),
+      disposableIncomeAfterLoan: (json['disposable_income_after_loan'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
+}
+
+class LoanAssessResponse {
+  const LoanAssessResponse({
+    required this.emi,
+    this.foir,
+    required this.disposableIncomeAfterLoan,
+    required this.verdict,
+    this.evidence,
+    required this.disclaimer,
+    required this.isInsufficientData,
+  });
+
+  final double emi;
+  final double? foir;
+  final double disposableIncomeAfterLoan;
+  final String verdict;
+  final EvidenceOut? evidence;
+  final String disclaimer;
+  final bool isInsufficientData;
+
+  factory LoanAssessResponse.fromJson(Map<String, dynamic> json) {
+    final verdict = json['verdict'] as String? ?? '';
+    final isInsufficient = verdict == 'insufficient_data';
+    
+    return LoanAssessResponse(
+      emi: (json['emi'] as num?)?.toDouble() ?? 0.0,
+      foir: (json['foir'] as num?)?.toDouble(),
+      disposableIncomeAfterLoan: (json['disposable_income_after_loan'] as num?)?.toDouble() ?? 0.0,
+      verdict: verdict,
+      evidence: json['evidence'] != null ? EvidenceOut.fromJson(json['evidence'] as Map<String, dynamic>) : null,
+      disclaimer: json['disclaimer'] as String? ?? '',
+      isInsufficientData: isInsufficient,
+    );
+  }
+}
+
+class CapacityScenario {
+  const CapacityScenario({
+    required this.tenureMonths,
+    required this.annualInterestRate,
+    required this.maxSafeEmi,
+    required this.maxSafePrincipal,
+    this.foirAtThisLevel,
+    required this.rateLabel,
+  });
+
+  final int tenureMonths;
+  final double annualInterestRate;
+  final double maxSafeEmi;
+  final double maxSafePrincipal;
+  final double? foirAtThisLevel;
+  final String rateLabel;
+
+  factory CapacityScenario.fromJson(Map<String, dynamic> json) {
+    return CapacityScenario(
+      tenureMonths: json['tenure_months'] as int? ?? 0,
+      annualInterestRate: (json['annual_interest_rate'] as num?)?.toDouble() ?? 0.0,
+      maxSafeEmi: (json['max_safe_emi'] as num?)?.toDouble() ?? 0.0,
+      maxSafePrincipal: (json['max_safe_principal'] as num?)?.toDouble() ?? 0.0,
+      foirAtThisLevel: (json['foir_at_this_level'] as num?)?.toDouble(),
+      rateLabel: json['rate_label'] as String? ?? '',
+    );
+  }
+}
+
+class LoanCapacityResponse {
+  const LoanCapacityResponse({
+    this.scenarios = const [],
+    required this.disclaimer,
+    required this.isInsufficientData,
+  });
+
+  final List<CapacityScenario> scenarios;
+  final String disclaimer;
+  final bool isInsufficientData;
+
+  factory LoanCapacityResponse.fromJson(Map<String, dynamic> json) {
+    final verdict = json['verdict'] as String?;
+    final isInsufficient = verdict == 'insufficient_data' || (json['insufficient_data'] as bool? ?? false);
+    
+    return LoanCapacityResponse(
+      scenarios: (json['scenarios'] as List<dynamic>?)
+              ?.map((e) => CapacityScenario.fromJson(e as Map<String, dynamic>))
+              .toList() ??
+          const [],
+      disclaimer: json['disclaimer'] as String? ?? '',
+      isInsufficientData: isInsufficient,
+    );
+  }
+}

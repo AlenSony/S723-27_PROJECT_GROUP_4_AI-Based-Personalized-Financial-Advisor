@@ -2,12 +2,11 @@
 FastAPI application entry point.
 
 Mounts:
-  - /auth            → app.api.routes.auth
-  - /transactions    → app.api.routes.transactions
-  - /statements      → app.api.routes.statements
-  - /loan            → app.api.routes.loan
-  - /recommendations → app.api.routes.recommendations
-  - /chat            → app.api.routes.chat
+  - /auth                 → app.api.routes.auth
+  - /transactions         → app.api.routes.transactions
+  - /statements           → app.api.routes.statements
+  - /loan-recommendation  → app.api.routes.loan_recommendation
+  - /chat                 → app.api.routes.chat
 
 Lifecycle:
   - MongoDB connection is established at startup and closed at shutdown
@@ -18,8 +17,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import auth, transactions, statements, loan, recommendations, chat
+from app.api.routes import auth, transactions, statements, chat
+from app.agents.loan_based_recommendation_agent import loan_recommendation
 from app.db.mongo import connect_to_mongo, close_mongo_connection
+from app.db.chat_repository import setup_chat_indexes
 
 
 # ── Lifespan ──────────────────────────────────────────────────────────────────
@@ -28,19 +29,11 @@ from app.db.mongo import connect_to_mongo, close_mongo_connection
 async def lifespan(app: FastAPI):
     """Startup / shutdown lifecycle hook.
 
-    - **Startup**: establishes the Motor MongoDB connection, creates indexes,
-      and prints all registered routes.
+    - **Startup**: establishes the Motor MongoDB connection, creates indexes.
     - **Shutdown**: closes the MongoDB connection cleanly.
     """
     await connect_to_mongo()
-
-    print("\n--- Registered FastAPI Routes ---")
-    for route in app.routes:
-        methods = getattr(route, "methods", None)
-        methods_str = f" [{', '.join(methods)}]" if methods else ""
-        print(f"Path: {route.path}{methods_str}")
-    print("---------------------------------\n")
-
+    await setup_chat_indexes()
     yield
     await close_mongo_connection()
 
@@ -49,8 +42,8 @@ app = FastAPI(
     title="Financial Advisor API",
     description=(
         "Backend API for the Financial Advisor app. Exposes user authentication, "
-        "statement upload, job-status polling, transaction categorization, loan recommendations, "
-        "and RAG chatbot endpoints."
+        "statement upload, job-status polling, transaction categorization, "
+        "loan affordability assessment, and chat endpoints."
     ),
     version="1.0.0",
     lifespan=lifespan,
@@ -79,8 +72,7 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(transactions.router)
 app.include_router(statements.router)
-app.include_router(loan.router)
-app.include_router(recommendations.router)
+app.include_router(loan_recommendation.router)
 app.include_router(chat.router)
 
 

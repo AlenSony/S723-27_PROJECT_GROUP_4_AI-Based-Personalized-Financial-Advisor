@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../features/advisor_chat/screens/chat_screen.dart';
+import '../features/loan_based_recommendation_agent/screens/loan_assessment_screen.dart';
 import '../features/auth/providers/auth_provider.dart';
 import '../features/auth/screens/login_screen.dart';
 import '../features/auth/screens/signup_screen.dart';
@@ -62,6 +63,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/statement-upload',
         name: 'statementUpload',
         builder: (context, state) => const StatementUploadScreen(),
+      ),
+      GoRoute(
+        path: '/loan-assessment',
+        name: 'loanAssessment',
+        builder: (context, state) => const LoanAssessmentScreen(),
       ),
       GoRoute(
         path: '/financial-summary',
