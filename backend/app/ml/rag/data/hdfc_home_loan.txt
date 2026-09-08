@@ -1,0 +1,16 @@
+Bank: HDFC
+
+Loan Type: Home Loan
+
+Interest Rate:
+8.50% to 9.40%
+
+Maximum Tenure:
+30 Years
+
+Eligibility:
+Minimum salary ₹30,000
+
+Features:
+Fast approval
+Online tracking

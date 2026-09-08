@@ -1,0 +1,16 @@
+Bank: SBI
+
+Loan Type: Home Loan
+
+Interest Rate:
+8.25% to 9.15%
+
+Maximum Tenure:
+30 Years
+
+Eligibility:
+Minimum salary ₹25,000
+
+Features:
+Low processing fee
+Flexible repayment
