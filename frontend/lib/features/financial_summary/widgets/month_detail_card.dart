@@ -164,6 +164,7 @@ class MonthDetailCard extends StatelessWidget {
               currencyFormat.format(b.amount),
               style: textTheme.bodyMedium?.copyWith(
                 fontWeight: FontWeight.w600,
+                fontFeatures: AppColors.tabularFigures,
               ),
             ),
             const SizedBox(width: 12),
@@ -171,7 +172,9 @@ class MonthDetailCard extends StatelessWidget {
               width: 48,
               child: Text(
                 '$pct%',
-                style: textTheme.bodySmall,
+                style: textTheme.bodySmall?.copyWith(
+                  fontFeatures: AppColors.tabularFigures,
+                ),
                 textAlign: TextAlign.end,
               ),
             ),
@@ -235,6 +238,7 @@ class _MiniStat extends StatelessWidget {
           value,
           style: textTheme.labelMedium?.copyWith(
             fontWeight: FontWeight.w600,
+            fontFeatures: AppColors.tabularFigures,
           ),
         ),
       ],
@@ -251,21 +255,20 @@ class _SavingsRateChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
     if (rate == null) {
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         decoration: BoxDecoration(
-          color: colorScheme.surfaceContainerHighest,
+          color: AppColors.surfaceLayer,
           borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: AppColors.border),
         ),
-        child: Text(
+        child: const Text(
           'N/A',
           style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w600,
-            color: colorScheme.onSurfaceVariant,
+            color: AppColors.textMuted,
           ),
         ),
       );
@@ -288,6 +291,7 @@ class _SavingsRateChip extends StatelessWidget {
           fontSize: 12,
           fontWeight: FontWeight.w700,
           color: chipColor,
+          fontFeatures: AppColors.tabularFigures,
         ),
       ),
     );

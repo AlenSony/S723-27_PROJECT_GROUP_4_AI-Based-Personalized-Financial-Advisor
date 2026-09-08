@@ -166,6 +166,21 @@ async def upsert_transactions(
     }
 
 
+async def get_user_transactions(user_id: ObjectId | str) -> list[dict]:
+    """Retrieve all transactions belonging to a user."""
+    if isinstance(user_id, str):
+        user_id = ObjectId(user_id)
+
+    db = get_database()
+    cursor = db.transactions.find({"user_id": user_id}).sort("date", 1)
+    docs = await cursor.to_list(length=None)
+
+    for doc in docs:
+        doc["transaction_id"] = doc.pop("_id")
+
+    return docs
+
+
 async def get_transactions_by_job_id(user_id: ObjectId | str, job_id: str) -> list[dict]:
     """Retrieve all transactions associated with a statement job."""
     if isinstance(user_id, str):

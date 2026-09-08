@@ -1,0 +1,195 @@
+"""
+API integration tests for the loan recommendation endpoints.
+
+  POST /loan-recommendation/assess
+  GET  /loan-recommendation/capacity
+
+Tests auth enforcement, insufficient-data graceful handling, and
+correct response structure for a synthetic user with financial data.
+"""
+
+import pytest
+from datetime import datetime, timezone
+
+
+# ── Auth enforcement ─────────────────────────────────────────────────────────
+
+class TestAuthRequired:
+    """Both endpoints must return 401 without a valid token."""
+
+    def test_assess_requires_auth(self, client):
+        resp = client.post(
+            "/loan-recommendation/assess",
+            json={"loan_amount": 500_000, "annual_interest_rate": 10.0, "tenure_months": 60},
+        )
+        assert resp.status_code == 401
+
+    def test_capacity_requires_auth(self, client):
+        resp = client.get("/loan-recommendation/capacity")
+        assert resp.status_code == 401
+
+
+# ── Insufficient data ────────────────────────────────────────────────────────
+
+class TestInsufficientData:
+    """Endpoints return insufficient_data gracefully (not a 500) when
+    the user has fewer than MIN_COMPLETE_MONTHS complete months.
+    """
+
+    def test_assess_insufficient_data_no_statements(self, client, auth_headers):
+        """User with zero statements → insufficient_data."""
+        resp = client.post(
+            "/loan-recommendation/assess",
+            json={"loan_amount": 500_000, "annual_interest_rate": 10.0, "tenure_months": 60},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["verdict"] == "insufficient_data"
+        assert "disclaimer" in data
+
+    def test_capacity_insufficient_data_no_statements(self, client, auth_headers):
+        """User with zero statements → insufficient_data."""
+        resp = client.get(
+            "/loan-recommendation/capacity",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data.get("verdict") == "insufficient_data" or data.get("insufficient_data") is True
+
+
+# ── With synthetic financial data ────────────────────────────────────────────
+
+@pytest.fixture
+def user_with_data(client, auth_headers, mongo_db):
+    """Insert synthetic monthly summaries so the user has enough data."""
+    import asyncio
+    from bson import ObjectId
+
+    # Get user_id from the auth token
+    resp = client.get("/auth/me", headers=auth_headers)
+    user_id = ObjectId(resp.json()["id"])
+
+    now = datetime.now(tz=timezone.utc)
+
+    # Insert 4 complete months of data
+    summaries = []
+    for i, month in enumerate(["2026-03", "2026-04", "2026-05", "2026-06"]):
+        summaries.append({
+            "user_id": user_id,
+            "month": month,
+            "is_partial_month": False,
+            "total_income": 75_000.0,
+            "salary_income": 65_000.0,
+            "other_income": 10_000.0,
+            "total_essential": 20_000.0,
+            "total_discretionary": 15_000.0,
+            "total_savings": 5_000.0,
+            "total_recurring_obligation": 8_000.0,
+            "total_social_transfer": 5_000.0,
+            "total_unclassified_cash": 0.0,
+            "total_unclassified": 0.0,
+            "net": 55_000.0,
+            "savings_rate": 6.7,
+            "recomputed_at": now,
+        })
+
+    async def insert():
+        await mongo_db.monthly_summaries.insert_many(summaries)
+
+    asyncio.run(insert())
+    return auth_headers
+
+
+class TestWithData:
+    """Test endpoints with a user that has sufficient financial data."""
+
+    def test_assess_returns_verdict(self, client, user_with_data):
+        """POST /assess returns a valid verdict and evidence."""
+        resp = client.post(
+            "/loan-recommendation/assess",
+            json={"loan_amount": 300_000, "annual_interest_rate": 10.0, "tenure_months": 36},
+            headers=user_with_data,
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+
+        assert data["verdict"] in (
+            "recommended", "consider_with_caution", "not_recommended"
+        )
+        assert "emi" in data
+        assert data["emi"] > 0
+        assert "foir" in data
+        assert "evidence" in data
+        assert "disclaimer" in data
+        assert len(data["disclaimer"]) > 0
+
+    def test_assess_evidence_complete(self, client, user_with_data):
+        """Evidence dict contains all required fields."""
+        resp = client.post(
+            "/loan-recommendation/assess",
+            json={"loan_amount": 300_000, "annual_interest_rate": 10.0, "tenure_months": 36},
+            headers=user_with_data,
+        )
+        ev = resp.json()["evidence"]
+        assert "monthly_reliable_income" in ev
+        assert "existing_fixed_obligations" in ev
+        assert "hypothetical_emi" in ev
+        assert "essential_expense" in ev
+        assert "foir" in ev
+        assert "disposable_income_after_loan" in ev
+
+    def test_capacity_returns_scenarios(self, client, user_with_data):
+        """GET /capacity returns illustrative scenarios."""
+        resp = client.get(
+            "/loan-recommendation/capacity",
+            headers=user_with_data,
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+
+        assert "scenarios" in data
+        assert len(data["scenarios"]) > 0
+        assert "disclaimer" in data
+
+        # Check scenario structure
+        scenario = data["scenarios"][0]
+        assert "tenure_months" in scenario
+        assert "annual_interest_rate" in scenario
+        assert "max_safe_emi" in scenario
+        assert "max_safe_principal" in scenario
+        assert scenario["rate_label"] == "illustrative"
+
+    def test_capacity_scales_with_income(self, client, user_with_data):
+        """Scenarios should produce non-zero principals for a user
+        with positive income and low obligations.
+        """
+        resp = client.get(
+            "/loan-recommendation/capacity",
+            headers=user_with_data,
+        )
+        data = resp.json()
+
+        for scenario in data["scenarios"]:
+            # User has 75k income, 8k obligations → room for EMI
+            assert scenario["max_safe_emi"] > 0
+            assert scenario["max_safe_principal"] > 0
+
+    def test_assess_validation_rejects_bad_input(self, client, user_with_data):
+        """Pydantic validation rejects invalid inputs."""
+        # Negative loan amount
+        resp = client.post(
+            "/loan-recommendation/assess",
+            json={"loan_amount": -100, "annual_interest_rate": 10.0, "tenure_months": 36},
+            headers=user_with_data,
+        )
+        assert resp.status_code == 422
+
+        # Zero tenure
+        resp = client.post(
+            "/loan-recommendation/assess",
+            json={"loan_amount": 100_000, "annual_interest_rate": 10.0, "tenure_months": 0},
+            headers=user_with_data,
+        )
+        assert resp.status_code == 422

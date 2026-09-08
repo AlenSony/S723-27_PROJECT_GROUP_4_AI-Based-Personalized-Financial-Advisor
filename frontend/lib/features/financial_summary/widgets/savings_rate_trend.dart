@@ -154,8 +154,8 @@ class SavingsRateTrend extends StatelessWidget {
                   show: true,
                   drawVerticalLine: false,
                   horizontalInterval: maxRate > 50 ? 25 : (maxRate > 20 ? 10 : 5),
-                  getDrawingHorizontalLine: (value) => FlLine(
-                    color: colorScheme.outlineVariant.withValues(alpha: 0.3),
+                  getDrawingHorizontalLine: (value) => const FlLine(
+                    color: AppColors.gridLine,
                     strokeWidth: 1,
                   ),
                 ),

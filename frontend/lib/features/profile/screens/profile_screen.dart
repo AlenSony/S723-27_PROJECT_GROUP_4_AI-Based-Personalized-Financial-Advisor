@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/constants/app_colors.dart';
 import '../../auth/providers/auth_provider.dart';
-import '../../recommendations/providers/recommendations_provider.dart';
-import '../../recommendations/widgets/recommendations_list.dart';
+import '../../loan_based_recommendation_agent/widgets/loan_capacity_summary.dart';
 import '../providers/profile_provider.dart';
 import '../widgets/cumulative_analysis_view.dart';
 import '../widgets/upload_history_list.dart';
@@ -17,10 +17,15 @@ class ProfileScreen extends ConsumerWidget {
     final authState = ref.watch(authProvider);
     final profileState = ref.watch(profileProvider);
     final profileNotifier = ref.read(profileProvider.notifier);
-    
-    // AuthGuard check (in case router guard misses something, though router should handle this)
+
+    // AuthGuard check
     if (authState is! AuthAuthenticated) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return const Scaffold(
+        backgroundColor: AppColors.backgroundLight,
+        body: Center(
+          child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary),
+        ),
+      );
     }
 
     // Trigger initial load once authenticated and data hasn't been fetched yet
@@ -30,67 +35,139 @@ class ProfileScreen extends ConsumerWidget {
 
     final user = authState.user;
     final textTheme = Theme.of(context).textTheme;
-    final colorScheme = Theme.of(context).colorScheme;
 
     return Scaffold(
+      backgroundColor: AppColors.backgroundLight,
       appBar: AppBar(
-        title: const Text('My Profile'),
+        title: const Text('Account & Profile'),
         actions: [
           IconButton(
-            icon: const Icon(Icons.logout),
+            icon: const Icon(Icons.logout_rounded, size: 20),
             tooltip: 'Log out',
             onPressed: () {
-              ref.invalidate(profileProvider); // Clear cached profile data
+              ref.invalidate(profileProvider);
               ref.read(authProvider.notifier).logout();
             },
           ),
+          const SizedBox(width: 8),
         ],
       ),
-      // Chat entry point — FloatingActionButton (first FAB in the app;
-      // the app has no bottom navigation, so FAB is the natural additive
-      // entry point per Option D).
       floatingActionButton: FloatingActionButton(
         onPressed: () => context.pushNamed('chat'),
         tooltip: 'Chat with advisor',
-        child: const Icon(Icons.chat_rounded),
+        backgroundColor: AppColors.primary,
+        foregroundColor: Colors.white,
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        child: const Icon(Icons.chat_bubble_outline_rounded, size: 22),
       ),
       body: RefreshIndicator(
+        color: AppColors.primary,
+        backgroundColor: Colors.white,
         onRefresh: () async {
           await profileNotifier.refresh();
-          ref.invalidate(recommendationsProvider);
         },
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // User Header
-              Padding(
-                padding: const EdgeInsets.all(16),
+              // ── Profile Header Card ──────────────────────────────────────────
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceLight,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: AppColors.borderLight, width: 1),
+                ),
                 child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    CircleAvatar(
-                      radius: 32,
-                      backgroundColor: colorScheme.primaryContainer,
-                      foregroundColor: colorScheme.onPrimaryContainer,
+                    // Crisp Monogram Avatar
+                    Container(
+                      width: 54,
+                      height: 54,
+                      decoration: BoxDecoration(
+                        color: AppColors.surfaceSubtle,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: AppColors.borderLight, width: 1),
+                      ),
+                      alignment: Alignment.center,
                       child: Text(
-                        (user['name'] as String?)?.substring(0, 1).toUpperCase() ?? 'U',
-                        style: textTheme.headlineSmall,
+                        (user['name'] as String?)?.isNotEmpty == true
+                            ? (user['name'] as String).substring(0, 1).toUpperCase()
+                            : 'U',
+                        style: const TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimaryLight,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 16),
+
+                    // User Details & Status Pill
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            user['name'] as String? ?? 'User',
-                            style: textTheme.titleLarge,
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  user['name'] as String? ?? 'Account Holder',
+                                  style: textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 16,
+                                    color: AppColors.textPrimaryLight,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              // Account Status / Tier Badge
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: AppColors.successSubtle,
+                                  borderRadius: BorderRadius.circular(100),
+                                  border: Border.all(
+                                    color: AppColors.success.withValues(alpha: 0.25),
+                                    width: 1,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      width: 6,
+                                      height: 6,
+                                      decoration: const BoxDecoration(
+                                        color: AppColors.success,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    const Text(
+                                      'VERIFIED',
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.success,
+                                        letterSpacing: 0.4,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
+                          const SizedBox(height: 4),
                           Text(
                             user['email'] as String? ?? '',
-                            style: textTheme.bodyMedium?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
+                            style: textTheme.bodySmall?.copyWith(
+                              color: AppColors.textSecondaryLight,
                             ),
                           ),
                         ],
@@ -99,43 +176,99 @@ class ProfileScreen extends ConsumerWidget {
                   ],
                 ),
               ),
-              
-              const Divider(),
-              
-              // Upload Statement CTA
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: ElevatedButton.icon(
-                  onPressed: () {
-                    // Navigate to the existing statement upload feature
-                    context.pushNamed('statementUpload').then((_) {
-                      // Refresh profile data when returning from upload screen
-                      // in case a new statement was processed.
-                      profileNotifier.refresh();
-                      // Also refresh recommendations — same trigger pattern as
-                      // upload_history_list and cumulative_analysis_view.
-                      ref.invalidate(recommendationsProvider);
-                    });
-                  },
-                  icon: const Icon(Icons.upload_file),
-                  label: const Text('Upload a new statement'),
-                  style: ElevatedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
+
+              const SizedBox(height: 16),
+
+              // ── Dedicated Upload Statement Banner / Action ─────────────────
+              InkWell(
+                onTap: () {
+                  context.pushNamed('statementUpload').then((_) {
+                    profileNotifier.refresh();
+                  });
+                },
+                borderRadius: BorderRadius.circular(16),
+                child: Container(
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceLight,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: AppColors.borderLight, width: 1),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceSubtle,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: AppColors.borderLight, width: 1),
+                        ),
+                        child: const Icon(
+                          Icons.upload_file_rounded,
+                          color: AppColors.textPrimaryLight,
+                          size: 22,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Upload Bank Statement',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.textPrimaryLight,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Import PDF or CSV to update monthly cash flow & insights',
+                              style: textTheme.bodySmall?.copyWith(
+                                color: AppColors.textSecondaryLight,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      const Icon(
+                        Icons.arrow_forward_rounded,
+                        size: 18,
+                        color: AppColors.textMuted,
+                      ),
+                    ],
                   ),
                 ),
               ),
-              
-              // Cumulative Analysis
+
+              const SizedBox(height: 24),
+
+              // ── Cumulative Analysis ──────────────────────────────────────────
               if (profileState.isAggregating)
-                Padding(
-                  padding: const EdgeInsets.all(32),
+                Container(
+                  padding: const EdgeInsets.all(28),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceLight,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: AppColors.borderLight, width: 1),
+                  ),
                   child: Column(
                     children: [
-                      const CircularProgressIndicator(),
-                      const SizedBox(height: 16),
+                      const SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: AppColors.primary,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
                       Text(
                         'Updating your overall financial picture...',
-                        style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
+                        style: textTheme.bodySmall?.copyWith(color: AppColors.textSecondaryLight),
                       ),
                     ],
                   ),
@@ -146,51 +279,83 @@ class ProfileScreen extends ConsumerWidget {
                   overlappingMonthsCount: profileState.overlappingMonthsCount,
                 )
               else if (!profileState.isLoading && profileState.history.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.all(32),
-                  child: Center(
-                    child: Text(
-                      'No financial summary available yet.\nUpload and process a statement to see your insights.',
-                      style: textTheme.bodyLarge?.copyWith(color: colorScheme.onSurfaceVariant),
-                      textAlign: TextAlign.center,
-                    ),
+                Container(
+                  padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 20),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceLight,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: AppColors.borderLight, width: 1),
+                  ),
+                  child: Column(
+                    children: [
+                      const Icon(
+                        Icons.bar_chart_rounded,
+                        size: 36,
+                        color: AppColors.textMuted,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'No financial summary yet',
+                        style: textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textPrimaryLight,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Upload your first bank statement to unlock monthly patterns and affordability metrics.',
+                        style: textTheme.bodySmall?.copyWith(
+                          color: AppColors.textSecondaryLight,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
                   ),
                 ),
 
-              // Upload History
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
-                child: Text(
-                  'Upload History',
-                  style: textTheme.titleMedium,
+              const SizedBox(height: 24),
+
+              // ── Upload History Section ─────────────────────────────────────
+              Text(
+                'Upload History',
+                style: textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimaryLight,
+                  letterSpacing: -0.1,
                 ),
               ),
-              
+              const SizedBox(height: 12),
+
               if (profileState.isLoading && profileState.history.isEmpty)
                 const Center(
                   child: Padding(
                     padding: EdgeInsets.all(32),
-                    child: CircularProgressIndicator(),
+                    child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary),
                   ),
                 )
               else if (profileState.errorMessage != null && profileState.history.isEmpty)
-                Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(32),
-                    child: Text(
-                      profileState.errorMessage!,
-                      style: TextStyle(color: colorScheme.error),
-                      textAlign: TextAlign.center,
-                    ),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: AppColors.errorSubtle,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.error.withValues(alpha: 0.2)),
+                  ),
+                  child: Text(
+                    profileState.errorMessage!,
+                    style: const TextStyle(color: AppColors.error, fontSize: 13),
+                    textAlign: TextAlign.center,
                   ),
                 )
               else
                 UploadHistoryList(history: profileState.history),
 
-              // Recommendations — positioned after upload history
-              const RecommendationsList(),
-                
-              const SizedBox(height: 32),
+              const SizedBox(height: 24),
+
+              // ── Loan Capacity Summary ──────────────────────────────────────
+              const LoanCapacitySummary(),
+
+              const SizedBox(height: 40),
             ],
           ),
         ),
@@ -198,3 +363,4 @@ class ProfileScreen extends ConsumerWidget {
     );
   }
 }
+

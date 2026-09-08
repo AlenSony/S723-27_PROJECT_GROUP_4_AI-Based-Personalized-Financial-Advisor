@@ -1,0 +1,6 @@
+loan_name,bank,interest_rate,max_amount,tenure_years,eligibility
+Personal Loan,HDFC,10.5,4000000,5,Salaried
+Home Loan,SBI,8.4,10000000,30,Salaried
+Education Loan,ICICI,9.2,5000000,15,Student
+Car Loan,Axis,8.9,2000000,7,Salaried
+Business Loan,Kotak,11.3,5000000,10,Business Owner

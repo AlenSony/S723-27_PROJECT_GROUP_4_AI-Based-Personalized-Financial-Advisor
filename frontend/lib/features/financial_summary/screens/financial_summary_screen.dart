@@ -23,7 +23,6 @@ class FinancialSummaryScreen extends ConsumerWidget {
     final completeMonths = ref.watch(completeMonthsProvider);
 
     final textTheme = Theme.of(context).textTheme;
-    final colorScheme = Theme.of(context).colorScheme;
 
     if (summary == null || allMonths.isEmpty) {
       return Scaffold(
@@ -63,7 +62,7 @@ class FinancialSummaryScreen extends ConsumerWidget {
           // ── Headline Averages ─────────────────────────────────────────────
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.all(20),
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
               child: Row(
                 children: [
                   Expanded(
@@ -74,9 +73,11 @@ class FinancialSummaryScreen extends ConsumerWidget {
                         decimalDigits: 0,
                       ).format(avgIncome),
                       color: AppColors.income,
+                      badgeText: 'Net Income',
+                      badgeColor: AppColors.incomeBadge,
                     ),
                   ),
-                  const SizedBox(width: 16),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: _HeadlineStat(
                       label: 'Avg. Savings Rate',
@@ -84,6 +85,8 @@ class FinancialSummaryScreen extends ConsumerWidget {
                           ? '${avgSavingsRate.toStringAsFixed(1)}%'
                           : 'N/A',
                       color: AppColors.primary,
+                      badgeText: 'Target 20%',
+                      badgeColor: AppColors.surfaceLayer,
                     ),
                   ),
                 ],
@@ -96,26 +99,27 @@ class FinancialSummaryScreen extends ConsumerWidget {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
               child: Container(
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: colorScheme.surfaceContainerHighest,
+                  color: AppColors.surfaceLayer,
                   borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppColors.border, width: 1),
                 ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(
+                    const Icon(
                       Icons.lightbulb_outline_rounded,
                       size: 18,
-                      color: colorScheme.onSurfaceVariant,
+                      color: AppColors.textSecondary,
                     ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'Note: The "Social & P2P Transfers" bucket currently includes both genuine peer-to-peer payments and unidentified merchant spending. This number may appear larger than expected.',
+                        'Note: "Social & P2P Transfers" includes genuine peer-to-peer payments and unidentified merchant spending. This amount may appear larger than expected.',
                         style: textTheme.bodySmall?.copyWith(
-                          color: colorScheme.onSurfaceVariant,
-                          height: 1.4,
+                          color: AppColors.textSecondary,
+                          height: 1.45,
                         ),
                       ),
                     ),
@@ -141,7 +145,11 @@ class FinancialSummaryScreen extends ConsumerWidget {
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
               child: Text(
                 'Month-by-Month Breakdown',
-                style: textTheme.titleLarge,
+                style: textTheme.titleLarge?.copyWith(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                ),
               ),
             ),
           ),
@@ -149,7 +157,6 @@ class FinancialSummaryScreen extends ConsumerWidget {
             delegate: SliverChildBuilderDelegate(
               (context, index) {
                 // The backend returns them chronologically (oldest first).
-                // Let's render them chronologically to match CategoryBreakdownView.
                 return MonthDetailCard(summary: allMonths[index]);
               },
               childCount: allMonths.length,
@@ -167,31 +174,74 @@ class _HeadlineStat extends StatelessWidget {
     required this.label,
     required this.value,
     required this.color,
+    required this.badgeText,
+    required this.badgeColor,
   });
 
   final String label;
   final String value;
   final Color color;
+  final String badgeText;
+  final Color badgeColor;
 
   @override
   Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: textTheme.bodySmall,
-        ),
-        const SizedBox(height: 4),
-        Text(
-          value,
-          style: textTheme.headlineMedium?.copyWith(
-            color: color,
-            fontWeight: FontWeight.w700,
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.border, width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: badgeColor,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  badgeText,
+                  style: TextStyle(
+                    fontSize: 9,
+                    fontWeight: FontWeight.w600,
+                    color: color == AppColors.income
+                        ? AppColors.income
+                        : AppColors.textSecondary,
+                  ),
+                ),
+              ),
+            ],
           ),
-        ),
-      ],
+          const SizedBox(height: 10),
+          Text(
+            value,
+            style: const TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w700,
+              color: AppColors.textPrimary,
+              fontFeatures: AppColors.tabularFigures,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
