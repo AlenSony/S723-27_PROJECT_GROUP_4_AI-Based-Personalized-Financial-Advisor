@@ -1,30 +1,59 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import 'package:frontend/app.dart';
+import 'package:frontend/core/widgets/dashed_border_painter.dart';
+import 'package:frontend/features/advisor_chat/models/chat_message.dart';
+import 'package:frontend/features/advisor_chat/widgets/chat_bubble.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const FinancialAdvisorApp());
+  testWidgets('DashedBorderContainer renders child properly', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: DashedBorderContainer(
+            child: Text('Drop PDF or CSV'),
+          ),
+        ),
+      ),
+    );
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    expect(find.text('Drop PDF or CSV'), findsOneWidget);
+  });
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+  testWidgets('ChatBubble renders user message with dark ink styling', (WidgetTester tester) async {
+    final userMsg = ChatMessage(
+      role: 'user',
+      content: 'How can I increase my monthly savings?',
+      timestamp: DateTime.now(),
+    );
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ChatBubble(message: userMsg),
+        ),
+      ),
+    );
+
+    expect(find.text('How can I increase my monthly savings?'), findsOneWidget);
+  });
+
+  testWidgets('ChatBubble renders assistant message and actionable takeaway embed', (WidgetTester tester) async {
+    final assistantMsg = ChatMessage(
+      role: 'assistant',
+      content: 'Based on your statement:\nRecommendation: Cap weekly dining out at ₹2,000 to save ₹8,000.',
+      timestamp: DateTime.now(),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ChatBubble(message: assistantMsg),
+        ),
+      ),
+    );
+
+    expect(find.textContaining('Cap weekly dining out at ₹2,000 to save ₹8,000.'), findsWidgets);
+    expect(find.text('RECOMMENDATION'), findsOneWidget);
   });
 }
+

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/constants/app_colors.dart';
 import '../providers/profile_provider.dart';
 
 class UploadHistoryList extends StatelessWidget {
@@ -15,89 +16,147 @@ class UploadHistoryList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (history.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.history_rounded,
-                size: 48,
-                color: Theme.of(context).colorScheme.outline,
-              ),
-              const SizedBox(height: 16),
-              Text(
-                'No statements uploaded yet.',
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-            ],
+      return Container(
+        padding: const EdgeInsets.all(24),
+        decoration: BoxDecoration(
+          color: AppColors.surfaceLight,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppColors.borderLight, width: 1),
+        ),
+        child: const Center(
+          child: Text(
+            'No statements uploaded yet.',
+            style: TextStyle(
+              fontSize: 14,
+              color: AppColors.textSecondaryLight,
+            ),
           ),
         ),
       );
     }
 
-    return ListView.builder(
+    return ListView.separated(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
       itemCount: history.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 8),
       itemBuilder: (context, index) {
         final item = history[index];
         final isDone = item.status == 'done';
         final isFailed = item.status == 'failed';
-        
-        final colorScheme = Theme.of(context).colorScheme;
 
-        IconData iconData;
-        Color iconColor;
+        Color badgeBg = AppColors.surfaceSubtle;
+        Color badgeText = AppColors.textSecondaryLight;
+        String statusLabel = item.status.toUpperCase();
+
         if (isDone) {
-          iconData = Icons.check_circle_outline;
-          iconColor = Colors.green;
+          badgeBg = AppColors.successSubtle;
+          badgeText = AppColors.success;
+          statusLabel = 'COMPLETED';
         } else if (isFailed) {
-          iconData = Icons.error_outline;
-          iconColor = colorScheme.error;
+          badgeBg = AppColors.errorSubtle;
+          badgeText = AppColors.error;
+          statusLabel = 'FAILED';
         } else {
-          iconData = Icons.hourglass_empty;
-          iconColor = colorScheme.primary;
+          badgeBg = AppColors.warningSubtle;
+          badgeText = AppColors.warning;
+          statusLabel = 'PROCESSING';
         }
 
-        return Card(
-          margin: const EdgeInsets.symmetric(vertical: 4, horizontal: 16),
-          child: ListTile(
-            leading: Icon(iconData, color: iconColor),
-            title: Text(item.filename),
-            subtitle: Text(
-              '${DateFormat.yMMMd().format(item.createdAt)} • ${item.status.toUpperCase()}',
-              style: TextStyle(
-                color: isFailed ? colorScheme.error : colorScheme.onSurfaceVariant,
-              ),
-            ),
-            trailing: isDone ? const Icon(Icons.chevron_right) : null,
+        return Container(
+          decoration: BoxDecoration(
+            color: AppColors.surfaceLight,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppColors.borderLight, width: 1),
+          ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
             onTap: isDone
                 ? () {
-                    // Navigate to the breakdown view (or financial summary) for this job
-                    // Note: Current app router paths do not accept job_id as a parameter
-                    // natively in the UI yet, but we'll assume there is a way or we can push
-                    // a new StatementUploadScreen that fetches this job?
-                    // Actually, since StatementUploadProvider usually holds the current
-                    // job_id and fetches it, we might need to route to a new route that
-                    // handles viewing an existing job, or we can just show a snackbar 
-                    // for now if the breakdown view isn't standalone routeable.
-                    // Let's assume there's a route for financial summary.
-                    // I will push a basic breakdown view or just print.
-                    // The prompt says: "Tapping an entry navigates to that statement's existing category_breakdown_view / financial_summary / monthly_report screens (whichever already exist from earlier work) using that job_id."
-                    
-                    // From earlier app_router.dart: 
-                    // /financial-summary exists, /monthly-report exists.
-                    // But they don't accept job_id in path! 
-                    // Let's pass it as extra or query param if the screen supports it.
-                    // For now, I'll pass job_id as extra to monthlyReport.
                     context.pushNamed('monthlyReport', extra: {'job_id': item.jobId});
                   }
                 : null,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppColors.borderLight, width: 1),
+                    ),
+                    child: const Icon(
+                      Icons.description_outlined,
+                      color: AppColors.textPrimaryLight,
+                      size: 18,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          item.filename,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textPrimaryLight,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            Text(
+                              DateFormat('MMM d, yyyy').format(item.createdAt),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textSecondaryLight,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: badgeBg,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                statusLabel,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: badgeText,
+                                  letterSpacing: 0.3,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (isDone) ...[
+                    const SizedBox(width: 8),
+                    const Icon(
+                      Icons.chevron_right_rounded,
+                      size: 20,
+                      color: AppColors.textMuted,
+                    ),
+                  ],
+                ],
+              ),
+            ),
           ),
         );
       },
     );
   }
 }
+

@@ -12,6 +12,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/constants/app_colors.dart';
 import '../../../core/theme/category_colors.dart';
 import '../../statement_upload/providers/statement_upload_provider.dart';
 import 'partial_month_badge.dart';
@@ -177,8 +178,8 @@ class MonthlyBarChart extends StatelessWidget {
                   show: true,
                   drawVerticalLine: false,
                   horizontalInterval: maxY / 4,
-                  getDrawingHorizontalLine: (value) => FlLine(
-                    color: colorScheme.outlineVariant.withValues(alpha: 0.3),
+                  getDrawingHorizontalLine: (value) => const FlLine(
+                    color: AppColors.gridLine,
                     strokeWidth: 1,
                   ),
                 ),
