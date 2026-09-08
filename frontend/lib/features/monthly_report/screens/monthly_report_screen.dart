@@ -23,11 +23,17 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
       final asyncReport = ref.watch(monthlyReportJobProvider(widget.jobId!));
       return asyncReport.when(
         data: (report) => _buildReport(context, report),
-        loading: () => const Scaffold(
-          body: Center(child: CircularProgressIndicator()),
+        loading: () => Scaffold(
+          backgroundColor: Colors.grey.shade50,
+          body: const Center(child: CircularProgressIndicator()),
         ),
         error: (err, stack) => Scaffold(
-          appBar: AppBar(title: const Text('Monthly Pattern')),
+          backgroundColor: Colors.grey.shade50,
+          appBar: AppBar(
+            title: const Text('Monthly Pattern'),
+            elevation: 0,
+            backgroundColor: Colors.transparent,
+          ),
           body: Center(child: Text('Failed to load report: $err')),
         ),
       );
@@ -38,9 +44,16 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
   }
 
   Widget _buildReport(BuildContext context, MonthlyReport? report) {
+    final textTheme = Theme.of(context).textTheme;
+
     if (report == null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Monthly Pattern')),
+        backgroundColor: Colors.grey.shade50,
+        appBar: AppBar(
+          title: const Text('Monthly Pattern'),
+          elevation: 0,
+          backgroundColor: Colors.transparent,
+        ),
         body: const Center(
           child: Text('No monthly data available.'),
         ),
@@ -50,7 +63,12 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
     final monthlyData = report.monthly;
     if (monthlyData.isEmpty) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Monthly Pattern')),
+        backgroundColor: Colors.grey.shade50,
+        appBar: AppBar(
+          title: const Text('Monthly Pattern'),
+          elevation: 0,
+          backgroundColor: Colors.transparent,
+        ),
         body: const Center(
           child: Text('No monthly data available.'),
         ),
@@ -83,75 +101,91 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
     }
 
     return Scaffold(
+      backgroundColor: Colors.grey.shade50, // Clean white theme background
       appBar: AppBar(
-        title: const Text('Monthly Pattern'),
+        title: Text(
+          'Monthly Pattern',
+          style: textTheme.headlineSmall?.copyWith(
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.5,
+          ),
+        ),
+        centerTitle: false,
+        elevation: 0,
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
       ),
       body: SingleChildScrollView(
         child: Padding(
-          padding: const EdgeInsets.all(16.0),
+          padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Header Summary
+              // ── Header Summary ─────────────────────────────────────────────
               if (completeMonths.isNotEmpty)
-                Card(
-                  elevation: 0,
-                  color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-                  child: Padding(
-                    padding: const EdgeInsets.all(16.0),
-                    child: Column(
-                      children: [
-                        Text(
-                          'Overall Trend (Complete Months)',
-                          style: Theme.of(context).textTheme.titleSmall,
+                Container(
+                  padding: const EdgeInsets.all(24),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(24),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.03),
+                        blurRadius: 20,
+                        offset: const Offset(0, 8),
+                      ),
+                    ],
+                    border: Border.all(color: Colors.grey.shade100, width: 1.5),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Overall Trend (Complete Months)',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.grey.shade600,
                         ),
-                        const SizedBox(height: 8),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceAround,
-                          children: [
-                            Column(
-                              children: [
-                                Text('Avg Income', style: Theme.of(context).textTheme.bodySmall),
-                                Text('₹${avgIncome.toStringAsFixed(0)}', style: Theme.of(context).textTheme.titleMedium?.copyWith(color: const Color(0xFF27AE60))),
-                              ],
-                            ),
-                            Column(
-                              children: [
-                                Text('Avg Spend', style: Theme.of(context).textTheme.bodySmall),
-                                Text('₹${avgExpenditure.toStringAsFixed(0)}', style: Theme.of(context).textTheme.titleMedium?.copyWith(color: const Color(0xFFFF6B6B))),
-                              ],
-                            ),
-                            Column(
-                              children: [
-                                Text('Trend', style: Theme.of(context).textTheme.bodySmall),
-                                Text(
-                                  trend, 
-                                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                    color: trend == "Net Positive" ? const Color(0xFF27AE60) : const Color(0xFFFF6B6B),
-                                  )
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(height: 20),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          _buildStatColumn('Avg Income', '₹${avgIncome.toStringAsFixed(0)}', const Color(0xFF27AE60)),
+                          _buildStatColumn('Avg Spend', '₹${avgExpenditure.toStringAsFixed(0)}', const Color(0xFFFF6B6B)),
+                          _buildTrendColumn(trend),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
+
               if (completeMonths.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.all(8.0),
-                  child: Text('Not enough complete months for trend analysis.', textAlign: TextAlign.center),
+                Container(
+                  padding: const EdgeInsets.all(16.0),
+                  decoration: BoxDecoration(
+                    color: Colors.blue.shade50,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Text(
+                    'Not enough complete months for trend analysis.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.blue.shade900, fontWeight: FontWeight.w500),
+                  ),
                 ),
                 
-              const SizedBox(height: 24),
+              const SizedBox(height: 32),
 
-              // Chart
+              // ── Chart ──────────────────────────────────────────────────────
               Text(
                 'Income vs Expenditure',
-                style: Theme.of(context).textTheme.titleMedium,
+                style: textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.5,
+                ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 24),
               IncomeExpenditureChart(
                 data: monthlyData,
                 selectedMonth: _selectedMonth,
@@ -162,102 +196,211 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
                 },
               ),
 
-              const SizedBox(height: 24),
+              const SizedBox(height: 32),
               
-              // Selected Month Details
-              Card(
-                elevation: 0,
-                color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-                child: Padding(
-                  padding: const EdgeInsets.all(16.0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            'Month: ${selectedMonthData.month}',
-                            style: Theme.of(context).textTheme.titleMedium,
+              // ── Selected Month Details ─────────────────────────────────────
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: Colors.grey.shade200, width: 1.5),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Month: ${selectedMonthData.month}',
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.3,
                           ),
-                          if (selectedMonthData.isPartialMonth)
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: Theme.of(context).colorScheme.tertiary.withValues(alpha: 0.15),
-                                borderRadius: BorderRadius.circular(4),
+                        ),
+                        if (selectedMonthData.isPartialMonth)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: Colors.amber.shade100,
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Text(
+                              'Partial',
+                              style: TextStyle(
+                                color: Colors.amber.shade900,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
                               ),
-                              child: Text(
-                                'Partial',
+                            ),
+                          )
+                      ],
+                    ),
+                    if (selectedMonthData.isPartialMonth) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        'Totals are incomplete (statement started/ended mid-month).',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: Colors.grey.shade600,
+                          height: 1.4,
+                        ),
+                      ),
+                    ],
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 16),
+                      child: Divider(height: 1),
+                    ),
+                    Row(
+                      children: [
+                        Text('Net Balance: ', style: TextStyle(fontSize: 15, color: Colors.grey.shade700, fontWeight: FontWeight.w500)),
+                        const Spacer(),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: selectedMonthData.net >= 0 
+                                ? const Color(0xFF27AE60).withOpacity(0.1) 
+                                : const Color(0xFFFF6B6B).withOpacity(0.1),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                selectedMonthData.net >= 0 ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded,
+                                color: selectedMonthData.net >= 0 ? const Color(0xFF27AE60) : const Color(0xFFFF6B6B),
+                                size: 16,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                '₹${selectedMonthData.net.abs().toStringAsFixed(2)}',
                                 style: TextStyle(
-                                  color: Theme.of(context).colorScheme.tertiary,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w800,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                  color: selectedMonthData.net >= 0 ? const Color(0xFF27AE60) : const Color(0xFFFF6B6B),
                                 ),
                               ),
-                            )
-                        ],
-                      ),
-                      if (selectedMonthData.isPartialMonth) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          'Totals are incomplete (statement started/ended mid-month).',
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: Theme.of(context).colorScheme.tertiary,
+                            ],
                           ),
                         ),
                       ],
-                      const SizedBox(height: 16),
-                      Row(
-                        children: [
-                          Text('Net: ', style: Theme.of(context).textTheme.bodyLarge),
-                          Icon(
-                            selectedMonthData.net >= 0 ? Icons.arrow_upward : Icons.arrow_downward,
-                            color: selectedMonthData.net >= 0 ? const Color(0xFF27AE60) : const Color(0xFFFF6B6B),
-                            size: 16,
-                          ),
-                          Text(
-                            '₹${selectedMonthData.net.abs().toStringAsFixed(2)}',
-                            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                  color: selectedMonthData.net >= 0 ? const Color(0xFF27AE60) : const Color(0xFFFF6B6B),
-                                  fontWeight: FontWeight.bold,
-                                ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
 
-              const SizedBox(height: 16),
+              const SizedBox(height: 24),
 
               // Category Breakdown for selected month
               CategoryBreakdownToggle(monthData: selectedMonthData),
               
-              const SizedBox(height: 24),
+              const SizedBox(height: 32),
               
-              // Recurring Income Sources
+              // ── Recurring Income Sources ───────────────────────────────────
               if (report.recurringIncomeSources.isNotEmpty) ...[
                 Text(
                   'Detected Recurring Income',
-                  style: Theme.of(context).textTheme.titleMedium,
+                  style: textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.5,
+                  ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 16),
                 ...report.recurringIncomeSources.entries.map((e) {
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 8.0),
-                    child: Text(
-                      '• We noticed a recurring payment averaging ₹${e.value.avgAmount.toStringAsFixed(0)} that looks like regular income.',
-                      style: Theme.of(context).textTheme.bodyMedium,
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: Colors.grey.shade100, width: 1.5),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF27AE60).withOpacity(0.1),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(Icons.autorenew_rounded, color: Color(0xFF27AE60), size: 20),
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Text(
+                            'We noticed a recurring payment averaging ₹${e.value.avgAmount.toStringAsFixed(0)} that looks like regular income.',
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: Colors.grey.shade700,
+                              height: 1.4,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   );
                 }),
+                const SizedBox(height: 40),
               ],
             ],
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildStatColumn(String label, String value, Color color) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label, 
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Colors.grey.shade500),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          value, 
+          style: TextStyle(
+            fontSize: 20, 
+            fontWeight: FontWeight.w800, 
+            color: color,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTrendColumn(String trend) {
+    final isPositive = trend == "Net Positive";
+    final color = isPositive ? const Color(0xFF27AE60) : const Color(0xFFFF6B6B);
+    
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Trend', 
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Colors.grey.shade500),
+        ),
+        const SizedBox(height: 6),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: color.withOpacity(0.1),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            trend, 
+            style: TextStyle(
+              fontSize: 13, 
+              fontWeight: FontWeight.w700, 
+              color: color,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

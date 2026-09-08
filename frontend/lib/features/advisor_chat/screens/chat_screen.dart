@@ -1,8 +1,10 @@
 /// Screen for interacting with the AI financial advisor.
 ///
-/// Full-screen chat implementing Option D: the chat is additive to the
-/// dashboard, not a replacement. It helps users ask follow-up questions
-/// about their recommendations and spending data.
+/// Theme mirrors the premium analytical UI:
+///  - Scaffold: soft light background (grey.shade50).
+///  - AppBar: transparent/flat with dark text and nested-circle avatar.
+///  - Typography weights, paddings and card shapes are identical to the
+///    auth and profile screens for a coherent design language.
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -32,7 +34,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   @override
   void initState() {
     super.initState();
-    // Initialize chat on first build
     Future.microtask(() {
       ref.read(chatProvider.notifier).initializeChat(
             recommendationId: widget.recommendationId,
@@ -65,10 +66,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Widget build(BuildContext context) {
     final chatState = ref.watch(chatProvider);
     final chatNotifier = ref.read(chatProvider.notifier);
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
 
-    // Scroll to bottom when messages change
     ref.listen<ChatState>(chatProvider, (previous, next) {
       if (previous?.messages.length != next.messages.length) {
         _scrollToBottom();
@@ -76,86 +74,101 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
 
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: Colors.grey.shade50, // Clean light background
       resizeToAvoidBottomInset: true,
+      // ── Clean Flat AppBar ──────────────────────────────────────────────────
       appBar: AppBar(
-        backgroundColor: AppColors.surface,
+        backgroundColor: Colors.transparent,
         elevation: 0,
-        scrolledUnderElevation: 0,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        surfaceTintColor: Colors.transparent,
+        leading: IconButton(
+          icon: Icon(
+            Icons.arrow_back_ios_new_rounded,
+            color: Colors.grey.shade700,
+            size: 20,
+          ),
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        title: Row(
           children: [
-            const Text(
-              'Financial Advisor',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textPrimary,
+            // Nested-circle Avatar
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: AppColors.primary.withOpacity(0.1),
+                shape: BoxShape.circle,
               ),
-            ),
-            const SizedBox(height: 2),
-            Row(
-              children: [
-                Container(
-                  width: 6,
-                  height: 6,
+              child: Center(
+                child: Container(
+                  width: 26,
+                  height: 26,
                   decoration: const BoxDecoration(
-                    color: AppColors.income,
+                    color: AppColors.primary,
                     shape: BoxShape.circle,
                   ),
-                ),
-                const SizedBox(width: 6),
-                const Text(
-                  'AI Advisor • Online',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
-                    color: AppColors.textSecondary,
+                  child: const Icon(
+                    Icons.auto_awesome_rounded,
+                    size: 14,
+                    color: Colors.white,
                   ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Financial Advisor',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimaryLight,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Row(
+                  children: [
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: const BoxDecoration(
+                        color: AppColors.success, // Use success green for online
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'AI Advisor • Online',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.grey.shade500,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
           ],
         ),
-        leading: IconButton(
-          icon: const Icon(
-            Icons.arrow_back_rounded,
-            color: AppColors.textPrimary,
-          ),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        bottom: const PreferredSize(
-          preferredSize: Size.fromHeight(1),
-          child: Divider(
-            height: 1,
-            thickness: 1,
-            color: AppColors.border,
-          ),
-        ),
       ),
       body: Column(
         children: [
-          // Main content area
           Expanded(
             child: _buildBody(
               chatState: chatState,
               chatNotifier: chatNotifier,
-              colorScheme: colorScheme,
-              textTheme: textTheme,
             ),
           ),
-
-          // Input bar (hidden when endpoint is unavailable)
           if (chatState.isEndpointAvailable && !chatState.isInitializing)
             ChatInputBar(
-              onSend: (text) {
-                chatNotifier.sendMessage(text);
-              },
+              onSend: chatNotifier.sendMessage,
               isSending: chatState.isSending,
               recommendationTitle: chatState.activeRecommendationTitle,
-              onClearContext: () {
-                chatNotifier.clearRecommendationContext();
-              },
+              onClearContext: chatNotifier.clearRecommendationContext,
             ),
         ],
       ),
@@ -165,81 +178,99 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Widget _buildBody({
     required ChatState chatState,
     required ChatNotifier chatNotifier,
-    required ColorScheme colorScheme,
-    required TextTheme textTheme,
   }) {
-    // Loading state
+    // ── Loading ──────────────────────────────────────────────────────────────
     if (chatState.isInitializing) {
       return const Center(
         child: SizedBox(
-          width: 24,
-          height: 24,
+          width: 32,
+          height: 32,
           child: CircularProgressIndicator(
-            strokeWidth: 2,
+            strokeWidth: 3,
             valueColor: AlwaysStoppedAnimation<Color>(AppColors.primary),
           ),
         ),
       );
     }
 
-    // Endpoint not available
+    // ── Endpoint unavailable ─────────────────────────────────────────────────
     if (!chatState.isEndpointAvailable) {
       return Center(
         child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Container(
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppColors.border, width: 1),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    color: AppColors.surfaceLayer,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: AppColors.border, width: 1),
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Container(
+              padding: const EdgeInsets.all(32),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(24),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.03),
+                    blurRadius: 20,
+                    offset: const Offset(0, 10),
                   ),
-                  child: const Center(
-                    child: Icon(
-                      Icons.chat_bubble_outline_rounded,
-                      size: 24,
-                      color: AppColors.textSecondary,
+                ],
+                border: Border.all(color: Colors.grey.shade100, width: 1.5),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Modern circular icon
+                  Container(
+                    width: 64,
+                    height: 64,
+                    decoration: BoxDecoration(
+                      color: AppColors.primary.withOpacity(0.1),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Center(
+                      child: Container(
+                        width: 44,
+                        height: 44,
+                        decoration: const BoxDecoration(
+                          color: AppColors.primary,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.chat_bubble_outline_rounded,
+                          size: 20,
+                          color: Colors.white,
+                        ),
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 16),
-                const Text(
-                  "Advisor Chat Coming Soon",
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimary,
+                  const SizedBox(height: 24),
+                  const Text(
+                    'Advisor Chat Coming Soon',
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.textPrimaryLight,
+                      letterSpacing: -0.5,
+                    ),
+                    textAlign: TextAlign.center,
                   ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'The AI advisor service is being prepared. Check back shortly to ask follow-up questions about your financial statements.',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: AppColors.textSecondary,
-                    height: 1.45,
+                  const SizedBox(height: 12),
+                  Text(
+                    'The AI advisor service is being prepared. Check back shortly to ask follow-up questions about your financial statements.',
+                    style: TextStyle(
+                      fontSize: 15,
+                      color: Colors.grey.shade600,
+                      height: 1.5,
+                    ),
+                    textAlign: TextAlign.center,
                   ),
-                  textAlign: TextAlign.center,
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
       );
     }
 
+    // ── Normal: message list ─────────────────────────────────────────────────
     final hasOnlyIntro = chatState.messages.isEmpty ||
         (chatState.messages.length == 1 && chatState.messages.first.isSystem);
 
@@ -247,22 +278,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       controller: _scrollController,
       padding: const EdgeInsets.symmetric(vertical: 16),
       children: [
-        // Render existing messages
         ...chatState.messages.map((message) => ChatBubble(
               message: message,
               onSuggestionTap: (prompt) => chatNotifier.sendMessage(prompt),
             )),
-
-        // Suggested prompt chips shown when starting a conversation
         if (hasOnlyIntro && !chatState.isSending)
           _buildPromptSuggestions(chatNotifier),
-
-        // Typing indicator at the end while sending
         if (chatState.isSending) _buildTypingIndicator(),
       ],
     );
   }
 
+  // ── Suggested prompt chips ─────────────────────────────────────────────────
   Widget _buildPromptSuggestions(ChatNotifier chatNotifier) {
     const suggestions = [
       'How can I reduce discretionary spend?',
@@ -272,58 +299,58 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     ];
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+      padding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'SUGGESTED QUESTIONS',
             style: TextStyle(
               fontSize: 11,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.6,
-              color: AppColors.textMuted,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.8,
+              color: Colors.grey.shade500,
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: suggestions.map((prompt) {
-              return Material(
-                color: AppColors.surface,
-                borderRadius: BorderRadius.circular(10),
-                child: InkWell(
-                  onTap: () => chatNotifier.sendMessage(prompt),
-                  borderRadius: BorderRadius.circular(10),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
+              return InkWell(
+                onTap: () => chatNotifier.sendMessage(prompt),
+                borderRadius: BorderRadius.circular(16),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: Colors.grey.shade200,
+                      width: 1.5,
                     ),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: AppColors.border, width: 1),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.arrow_outward_rounded,
-                          size: 14,
-                          color: AppColors.primary,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.arrow_outward_rounded,
+                        size: 16,
+                        color: AppColors.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        prompt,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textPrimaryLight,
                         ),
-                        const SizedBox(width: 6),
-                        Text(
-                          prompt,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                            color: AppColors.textPrimary,
-                          ),
-                        ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               );
@@ -334,50 +361,67 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
+  // ── Typing indicator ───────────────────────────────────────────────────────
   Widget _buildTypingIndicator() {
     return Padding(
-      padding: const EdgeInsets.only(left: 16, right: 64, top: 6, bottom: 8),
+      padding: const EdgeInsets.only(left: 20, right: 64, top: 8, bottom: 12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // Avatar matches assistant bubble avatar style
           Container(
-            width: 28,
-            height: 28,
+            width: 32,
+            height: 32,
             margin: const EdgeInsets.only(top: 2),
             decoration: BoxDecoration(
-              color: AppColors.surfaceLayer,
+              color: AppColors.primary.withOpacity(0.1),
               shape: BoxShape.circle,
-              border: Border.all(color: AppColors.border, width: 1),
             ),
-            child: const Center(
-              child: Icon(
-                Icons.auto_awesome_rounded,
-                size: 14,
-                color: AppColors.primary,
+            child: Center(
+              child: Container(
+                width: 24,
+                height: 24,
+                decoration: const BoxDecoration(
+                  color: AppColors.primary,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.auto_awesome_rounded,
+                  size: 14,
+                  color: Colors.white,
+                ),
               ),
             ),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 12),
+          // Matches the new premium white card style
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
             decoration: BoxDecoration(
-              color: AppColors.surface,
+              color: Colors.white,
               borderRadius: const BorderRadius.only(
-                topLeft: Radius.circular(4),
-                topRight: Radius.circular(16),
-                bottomLeft: Radius.circular(16),
-                bottomRight: Radius.circular(16),
+                topLeft: Radius.circular(4), // Tail
+                topRight: Radius.circular(20),
+                bottomLeft: Radius.circular(20),
+                bottomRight: Radius.circular(20),
               ),
-              border: Border.all(color: AppColors.border, width: 1),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.02),
+                  blurRadius: 10,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+              border: Border.all(color: Colors.grey.shade100, width: 1.5),
             ),
             child: const Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                _TypingDot(delay: 0, color: AppColors.textSecondary),
+                _TypingDot(delay: 0),
                 SizedBox(width: 4),
-                _TypingDot(delay: 150, color: AppColors.textSecondary),
+                _TypingDot(delay: 150),
                 SizedBox(width: 4),
-                _TypingDot(delay: 300, color: AppColors.textSecondary),
+                _TypingDot(delay: 300),
               ],
             ),
           ),
@@ -387,12 +431,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 }
 
-/// Animated dot for the typing indicator.
-class _TypingDot extends StatefulWidget {
-  const _TypingDot({required this.delay, required this.color});
+// ── Typing dot ─────────────────────────────────────────────────────────────
 
+class _TypingDot extends StatefulWidget {
+  const _TypingDot({required this.delay});
   final int delay;
-  final Color color;
 
   @override
   State<_TypingDot> createState() => _TypingDotState();
@@ -400,50 +443,42 @@ class _TypingDot extends StatefulWidget {
 
 class _TypingDotState extends State<_TypingDot>
     with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<double> _animation;
+  late final AnimationController _ctrl;
+  late final Animation<double> _anim;
 
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(
+    _ctrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 600),
     );
-    _animation = Tween<double>(begin: 0.3, end: 1.0).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
+    _anim = Tween<double>(begin: 0.3, end: 1.0).animate(
+      CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut),
     );
-
     Future.delayed(Duration(milliseconds: widget.delay), () {
-      if (mounted) {
-        _controller.repeat(reverse: true);
-      }
+      if (mounted) _ctrl.repeat(reverse: true);
     });
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _ctrl.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _animation,
-      builder: (context, child) {
-        return Opacity(
-          opacity: _animation.value,
-          child: Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(
-              color: widget.color,
-              shape: BoxShape.circle,
-            ),
-          ),
-        );
-      },
+    return FadeTransition(
+      opacity: _anim,
+      child: Container(
+        width: 6,
+        height: 6,
+        decoration: BoxDecoration(
+          color: Colors.grey.shade400,
+          shape: BoxShape.circle,
+        ),
+      ),
     );
   }
 }

@@ -15,17 +15,28 @@ class StatementUploadScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(statementUploadProvider);
     final notifier = ref.read(statementUploadProvider.notifier);
+    final textTheme = Theme.of(context).textTheme;
 
     return PopScope(
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) notifier.reset();
       },
       child: Scaffold(
-        backgroundColor: AppColors.backgroundLight,
+        backgroundColor: Colors.grey.shade50, // Clean light background
         appBar: AppBar(
-          title: const Text('Upload Statement'),
+          title: Text(
+            'Upload Statement',
+            style: textTheme.headlineSmall?.copyWith(
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.5,
+            ),
+          ),
+          centerTitle: false,
+          elevation: 0,
+          backgroundColor: Colors.transparent,
+          surfaceTintColor: Colors.transparent,
           leading: IconButton(
-            icon: const Icon(Icons.arrow_back_rounded, size: 20),
+            icon: Icon(Icons.arrow_back_ios_new_rounded, size: 20, color: Colors.grey.shade700),
             onPressed: () {
               if (context.canPop()) {
                 context.pop();
@@ -86,40 +97,43 @@ class _IdleBody extends StatelessWidget {
             children: [
               Text(
                 'Import Statement',
-                style: textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
+                style: textTheme.headlineMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
                   color: AppColors.textPrimaryLight,
+                  letterSpacing: -0.5,
                 ),
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 8),
               Text(
                 'Upload your PDF or CSV bank statement to generate a comprehensive cash flow breakdown and financial advice.',
                 style: textTheme.bodyMedium?.copyWith(
-                  color: AppColors.textSecondaryLight,
-                  height: 1.4,
+                  color: Colors.grey.shade600,
+                  height: 1.5,
+                  fontSize: 15,
                 ),
               ),
 
-              const SizedBox(height: 28),
+              const SizedBox(height: 32),
 
-              const DropZone(),
+              const DropZone(), // Assuming this widget already looks okay or will be updated similarly
 
-              const SizedBox(height: 24),
+              const SizedBox(height: 32),
 
               // Trust & Security reassurance
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.shield_outlined,
-                    size: 15,
-                    color: AppColors.textMuted,
+                    size: 16,
+                    color: Colors.grey.shade500,
                   ),
                   const SizedBox(width: 8),
                   Text(
-                    'Bank-grade encrypted · In-memory processing · Never shared',
+                    'Bank-grade encrypted • In-memory processing • Never shared',
                     style: textTheme.bodySmall?.copyWith(
-                      color: AppColors.textMuted,
+                      color: Colors.grey.shade500,
+                      fontWeight: FontWeight.w500,
                       fontSize: 12,
                     ),
                   ),
@@ -151,79 +165,95 @@ class _FailureBody extends StatelessWidget {
 
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(32),
+        padding: const EdgeInsets.all(24),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 440),
           child: Container(
-            padding: const EdgeInsets.all(32),
+            padding: const EdgeInsets.all(40),
             decoration: BoxDecoration(
-              color: AppColors.surfaceLight,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppColors.borderLight, width: 1),
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(24),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.03),
+                  blurRadius: 20,
+                  offset: const Offset(0, 10),
+                ),
+              ],
+              border: Border.all(color: Colors.grey.shade100, width: 1.5),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                // Modern Circular Error Icon
                 Container(
-                  width: 54,
-                  height: 54,
+                  width: 72,
+                  height: 72,
                   decoration: BoxDecoration(
-                    color: AppColors.errorSubtle,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: AppColors.error.withValues(alpha: 0.2),
-                      width: 1,
-                    ),
+                    color: AppColors.error.withOpacity(0.1),
+                    shape: BoxShape.circle,
                   ),
-                  child: const Icon(
-                    Icons.error_outline_rounded,
-                    size: 26,
-                    color: AppColors.error,
+                  child: Center(
+                    child: Container(
+                      width: 52,
+                      height: 52,
+                      decoration: const BoxDecoration(
+                        color: AppColors.error,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.error_outline_rounded,
+                        size: 28,
+                        color: Colors.white,
+                      ),
+                    ),
                   ),
                 ),
 
-                const SizedBox(height: 20),
+                const SizedBox(height: 24),
 
                 Text(
-                  'Statement Processing Failed',
-                  style: textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
+                  'Processing Failed',
+                  style: textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
                     color: AppColors.textPrimaryLight,
+                    letterSpacing: -0.5,
                   ),
                   textAlign: TextAlign.center,
                 ),
 
-                const SizedBox(height: 8),
+                const SizedBox(height: 12),
 
                 Text(
                   message,
                   style: textTheme.bodyMedium?.copyWith(
-                    color: AppColors.textSecondaryLight,
-                    height: 1.4,
+                    color: Colors.grey.shade600,
+                    height: 1.5,
+                    fontSize: 15,
                   ),
                   textAlign: TextAlign.center,
                 ),
 
-                const SizedBox(height: 28),
+                const SizedBox(height: 40),
 
+                // Primary Button (Modern Filled Style)
                 SizedBox(
-                  height: 48,
+                  height: 56,
                   width: double.infinity,
-                  child: ElevatedButton(
+                  child: FilledButton(
                     onPressed: onRetry,
-                    style: ElevatedButton.styleFrom(
+                    style: FilledButton.styleFrom(
                       backgroundColor: AppColors.primary,
-                      foregroundColor: Colors.white,
-                      elevation: 0,
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(16),
                       ),
                     ),
                     child: const Text(
                       'Try Another Statement',
                       style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.3,
                       ),
                     ),
                   ),
@@ -236,4 +266,3 @@ class _FailureBody extends StatelessWidget {
     );
   }
 }
-
