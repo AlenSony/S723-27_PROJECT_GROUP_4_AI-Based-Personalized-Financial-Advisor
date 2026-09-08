@@ -100,7 +100,7 @@ async def handle_chat_message(
         if evidence:
             ephemeral_messages.append({
                 "role": "system",
-                "content": f"Context for this turn: The user is asking about recommendation '{rec_id}'. Its evidence is: {json.dumps(evidence)}"
+                "content": f"Context for this turn: The user is asking about recommendation '{rec_id}'. Its evidence is: {json.dumps(evidence, default=str)}"
             })
 
     # 4. Append user message
@@ -136,8 +136,8 @@ async def handle_chat_message(
             
             if response_message.tool_calls:
                 # Append assistant's tool call request
-                ephemeral_messages.append(response_message.model_dump())
-                conv_messages.append(response_message.model_dump()) # persist the tool call
+                ephemeral_messages.append(response_message.model_dump(exclude_none=True))
+                conv_messages.append(response_message.model_dump(exclude_none=True)) # persist the tool call
 
                 for tool_call in response_message.tool_calls:
                     function_name = tool_call.function.name
@@ -162,7 +162,7 @@ async def handle_chat_message(
                         "role": "tool",
                         "tool_call_id": tool_call.id,
                         "name": function_name,
-                        "content": json.dumps(result)
+                        "content": json.dumps(result, default=str)
                     }
                     ephemeral_messages.append(tool_result_msg)
                     conv_messages.append(tool_result_msg)
