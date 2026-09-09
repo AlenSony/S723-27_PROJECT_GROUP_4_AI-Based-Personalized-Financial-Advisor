@@ -78,3 +78,34 @@ async def test_get_conversation_excludes_internal_roles(mock_current_user, mocke
     assert roles == ["user", "assistant"]
     
     app.dependency_overrides.clear()
+
+@pytest.mark.asyncio
+async def test_post_messages_structured_response(mock_current_user, mocker):
+    app.dependency_overrides[get_current_user] = lambda: mock_current_user
+    
+    # Mock the chat service response
+    mock_response = {
+        "conversation_id": "conv1",
+        "reply": "Summary string. Consider: Action 1",
+        "tool_calls_used": [],
+        "structured_response": {
+            "summary": "Summary string.",
+            "key_figures": [],
+            "suggested_actions": ["Action 1"],
+            "follow_up_questions": [],
+            "disclaimer_required": False,
+            "insufficient_data_note": None
+        }
+    }
+    mocker.patch("app.api.routes.chat.handle_chat_message", return_value=mock_response)
+    
+    response = client.post("/chat/messages", json={"message": "Hello"})
+    assert response.status_code == 200
+    data = response.json()
+    
+    assert data["reply"] == "Summary string. Consider: Action 1"
+    assert "structured_response" in data
+    assert data["structured_response"]["summary"] == "Summary string."
+    assert data["structured_response"]["suggested_actions"] == ["Action 1"]
+    
+    app.dependency_overrides.clear()

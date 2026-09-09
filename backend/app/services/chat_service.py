@@ -10,6 +10,7 @@ from groq import Groq
 from app.db.chat_repository import get_conversation, create_conversation, append_messages
 from app.ml.chat_tools import TOOL_FUNCTIONS, TOOL_SCHEMAS
 from app.ml.llm_fallback import RateLimiter
+from app.ml.chat_response_schema import validate_chat_response, get_minimal_safe_structure
 
 logger = logging.getLogger(__name__)
 
@@ -21,9 +22,23 @@ You are an expert financial advisor assistant. Your purpose is to help the user 
 NEVER answer a question requiring the user's financial data from memory or estimation - always call the appropriate tool.
 Only answer directly (no tool call) for general financial literacy questions with no personal-data dependency (e.g. "what is an emergency fund").
 NEVER recommend a specific lender, loan product, investment fund, or stock. Stay at the level of affordability/behavior.
-If a tool returns {"insufficient_data": true}, say so plainly rather than filling the gap with a plausible-sounding guess.\
+If a tool returns {"insufficient_data": true}, say so plainly rather than filling the gap with a plausible-sounding guess.
+
+When you reply directly to the user (not making a tool call), you MUST respond with STRICT JSON only. Schema:
+{
+  "summary": "1-3 sentences, the direct answer to the user's question",
+  "key_figures": [{"label": "string", "value": "string", "source_tool": "string"}],
+  "suggested_actions": ["string (0-3 short, directional next steps)"],
+  "follow_up_questions": ["string (0-3 natural next questions)"],
+  "disclaimer_required": boolean (true if reply touches loan affordability, investment behavior, or any topic where the 'not a loan offer / not licensed advice' framing applies),
+  "insufficient_data_note": "string or null (populate ONLY when a called tool returned 'insufficient_data': true)"
+}
 """
 
+_JSON_RETRY_MESSAGE = (
+    "Your last response was not valid JSON. "
+    "Respond with ONLY the JSON object, no other text."
+)
 # Global singleton rate limiter for chat service
 _chat_rate_limiter: Optional[RateLimiter] = None
 
@@ -119,17 +134,24 @@ async def handle_chat_message(
     rounds = 0
     final_reply = ""
     
+    # Strip database-only keys (structured_response, timestamp, etc) from ephemeral_messages
+    # so the LLM API doesn't throw a 400 Bad Request error.
+    clean_ephemeral = []
+    for msg in ephemeral_messages:
+        clean_msg = {k: v for k, v in msg.items() if k in ["role", "content", "name", "tool_call_id", "tool_calls"]}
+        clean_ephemeral.append(clean_msg)
+    
     while rounds < MAX_TOOL_CALL_ROUNDS:
         rounds += 1
         start_time = time.time()
         try:
             response = client.chat.completions.create(
                 model=model,
-                messages=ephemeral_messages,
+                messages=clean_ephemeral,
                 tools=TOOL_SCHEMAS if TOOL_SCHEMAS else None,
                 tool_choice="auto",
                 temperature=0.2,
-                max_tokens=600
+                max_tokens=600,
             )
             
             response_message = response.choices[0].message
@@ -137,6 +159,7 @@ async def handle_chat_message(
             if response_message.tool_calls:
                 # Append assistant's tool call request
                 ephemeral_messages.append(response_message.model_dump(exclude_none=True))
+                clean_ephemeral.append(response_message.model_dump(exclude_none=True))
                 conv_messages.append(response_message.model_dump(exclude_none=True)) # persist the tool call
 
                 for tool_call in response_message.tool_calls:
@@ -165,18 +188,57 @@ async def handle_chat_message(
                         "content": json.dumps(result, default=str)
                     }
                     ephemeral_messages.append(tool_result_msg)
+                    clean_ephemeral.append(tool_result_msg)
                     conv_messages.append(tool_result_msg)
                     
                 # Continue loop after providing tool results
                 continue
                 
             else:
-                # Direct text reply
-                final_reply = response_message.content
-                if not final_reply:
-                    final_reply = "I am unable to process your request at this time."
+                # Direct text reply in JSON format
+                final_reply_content = response_message.content
+                if not final_reply_content:
+                    final_reply_content = "{}"
                 
-                assistant_msg = {"role": "assistant", "content": final_reply}
+                try:
+                    parsed = json.loads(final_reply_content)
+                except json.JSONDecodeError:
+                    logger.warning("LLM response was not valid JSON, attempting one retry.")
+                    # Append a correction message and make one more call
+                    ephemeral_messages.append({"role": "assistant", "content": final_reply_content})
+                    ephemeral_messages.append({"role": "user", "content": _JSON_RETRY_MESSAGE})
+                    clean_ephemeral.append({"role": "assistant", "content": final_reply_content})
+                    clean_ephemeral.append({"role": "user", "content": _JSON_RETRY_MESSAGE})
+                    try:
+                        retry_response = client.chat.completions.create(
+                            model=model,
+                            messages=clean_ephemeral,
+                            tool_choice="none", # Force a reply, no more tool calls
+                            temperature=0.2,
+                            max_tokens=600,
+                            response_format={"type": "json_object"}
+                        )
+                        retry_content = retry_response.choices[0].message.content
+                        if not retry_content:
+                            retry_content = "{}"
+                        parsed = json.loads(retry_content)
+                    except (json.JSONDecodeError, ValueError, Exception) as retry_err:
+                        logger.error("JSON retry also failed: %s", retry_err)
+                        parsed = get_minimal_safe_structure()
+                
+                # Validation and mapping
+                structured_response = validate_chat_response(parsed, tool_calls_used)
+                
+                # Construct flattened reply
+                final_reply = structured_response["summary"]
+                if structured_response["suggested_actions"]:
+                    final_reply += "\n\nConsider: " + ", ".join(structured_response["suggested_actions"])
+                
+                assistant_msg = {
+                    "role": "assistant", 
+                    "content": final_reply,
+                    "structured_response": structured_response
+                }
                 conv_messages.append(assistant_msg)
                 break
                 
@@ -192,8 +254,13 @@ async def handle_chat_message(
             return _fallback_reply("An unexpected error occurred. Please try again later.", conversation_id)
 
     if rounds >= MAX_TOOL_CALL_ROUNDS and not final_reply:
-        final_reply = "I'm having trouble answering that - could you rephrase?"
-        assistant_msg = {"role": "assistant", "content": final_reply}
+        structured_response = get_minimal_safe_structure("I'm having trouble answering that - could you rephrase?")
+        final_reply = structured_response["summary"]
+        assistant_msg = {
+            "role": "assistant", 
+            "content": final_reply,
+            "structured_response": structured_response
+        }
         conv_messages.append(assistant_msg)
 
     # 6. Persist to DB
@@ -208,11 +275,17 @@ async def handle_chat_message(
             await append_messages(conversation_id, user_id, new_messages_to_persist)
 
     # 7. Return
-    return {
+    result_dict = {
         "conversation_id": conversation_id,
         "reply": final_reply,
         "tool_calls_used": tool_calls_used if tool_calls_used else None
     }
+    
+    # Extract structured_response from the last assistant message
+    if conv_messages and conv_messages[-1].get("role") == "assistant" and "structured_response" in conv_messages[-1]:
+        result_dict["structured_response"] = conv_messages[-1]["structured_response"]
+        
+    return result_dict
 
 
 def _fallback_reply(message: str, conversation_id: Optional[str]) -> dict:

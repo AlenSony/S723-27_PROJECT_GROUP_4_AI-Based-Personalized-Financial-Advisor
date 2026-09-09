@@ -1,10 +1,6 @@
 /// Screen for interacting with the AI financial advisor.
-///
-/// Theme mirrors the premium analytical UI:
-///  - Scaffold: soft light background (grey.shade50).
-///  - AppBar: transparent/flat with dark text and nested-circle avatar.
-///  - Typography weights, paddings and card shapes are identical to the
-///    auth and profile screens for a coherent design language.
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -20,7 +16,6 @@ class ChatScreen extends ConsumerStatefulWidget {
     this.recommendationTitle,
   });
 
-  /// Pre-seeded recommendation context from "Ask about this" on a card.
   final String? recommendationId;
   final String? recommendationTitle;
 
@@ -30,6 +25,7 @@ class ChatScreen extends ConsumerStatefulWidget {
 
 class _ChatScreenState extends ConsumerState<ChatScreen> {
   final _scrollController = ScrollController();
+  bool _showScrollToBottom = false;
 
   @override
   void initState() {
@@ -40,26 +36,40 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             recommendationTitle: widget.recommendationTitle,
           );
     });
+    _scrollController.addListener(_onScroll);
   }
 
   @override
   void dispose() {
+    _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     super.dispose();
   }
 
-  void _scrollToBottom() {
-    if (_scrollController.hasClients) {
-      Future.delayed(const Duration(milliseconds: 100), () {
-        if (_scrollController.hasClients) {
-          _scrollController.animateTo(
-            _scrollController.position.maxScrollExtent,
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeOut,
-          );
-        }
-      });
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    final distanceFromBottom = _scrollController.position.maxScrollExtent -
+        _scrollController.position.pixels;
+    final shouldShow = distanceFromBottom > 240;
+    if (shouldShow != _showScrollToBottom) {
+      setState(() => _showScrollToBottom = shouldShow);
     }
+  }
+
+  void _scrollToBottom({bool animated = true}) {
+    if (!_scrollController.hasClients) return;
+    Future.delayed(const Duration(milliseconds: 100), () {
+      if (!_scrollController.hasClients) return;
+      if (animated) {
+        _scrollController.animateTo(
+          _scrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      } else {
+        _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+      }
+    });
   }
 
   @override
@@ -74,103 +84,162 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
 
     return Scaffold(
-      backgroundColor: Colors.grey.shade50, // Clean light background
+      backgroundColor: Colors.grey.shade50,
       resizeToAvoidBottomInset: true,
-      // ── Clean Flat AppBar ──────────────────────────────────────────────────
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        surfaceTintColor: Colors.transparent,
-        leading: IconButton(
-          icon: Icon(
-            Icons.arrow_back_ios_new_rounded,
-            color: Colors.grey.shade700,
-            size: 20,
-          ),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        title: Row(
-          children: [
-            // Nested-circle Avatar
-            Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                color: AppColors.primary.withOpacity(0.1),
-                shape: BoxShape.circle,
+      extendBodyBehindAppBar: true,
+      appBar: _buildAppBar(),
+      body: Stack(
+        children: [
+          Column(
+            children: [
+              // Spacer so content starts below the translucent app bar.
+              SizedBox(height: MediaQuery.of(context).padding.top + kToolbarHeight),
+              Expanded(
+                child: _buildBody(
+                  chatState: chatState,
+                  chatNotifier: chatNotifier,
+                ),
               ),
-              child: Center(
-                child: Container(
-                  width: 26,
-                  height: 26,
-                  decoration: const BoxDecoration(
-                    color: AppColors.primary,
+              if (chatState.isEndpointAvailable && !chatState.isInitializing)
+                ChatInputBar(
+                  onSend: chatNotifier.sendMessage,
+                  isSending: chatState.isSending,
+                  recommendationTitle: chatState.activeRecommendationTitle,
+                  onClearContext: chatNotifier.clearRecommendationContext,
+                ),
+            ],
+          ),
+          _buildScrollToBottomButton(),
+        ],
+      ),
+    );
+  }
+
+  // ── Translucent, blurred sticky app bar ───────────────────────────────────
+  PreferredSizeWidget _buildAppBar() {
+    return PreferredSize(
+      preferredSize: const Size.fromHeight(kToolbarHeight),
+      child: ClipRect(
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          child: AppBar(
+            backgroundColor: Colors.grey.shade50.withOpacity(0.72),
+            elevation: 0,
+            surfaceTintColor: Colors.transparent,
+            leading: IconButton(
+              icon: Icon(
+                Icons.arrow_back_ios_new_rounded,
+                color: Colors.grey.shade700,
+                size: 20,
+              ),
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+            title: Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withOpacity(0.1),
                     shape: BoxShape.circle,
                   ),
-                  child: const Icon(
-                    Icons.auto_awesome_rounded,
-                    size: 14,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Financial Advisor',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.textPrimaryLight,
-                    letterSpacing: -0.3,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Row(
-                  children: [
-                    Container(
-                      width: 6,
-                      height: 6,
+                  child: Center(
+                    child: Container(
+                      width: 26,
+                      height: 26,
                       decoration: const BoxDecoration(
-                        color: AppColors.success, // Use success green for online
+                        color: AppColors.primary,
                         shape: BoxShape.circle,
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      'AI Advisor • Online',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.grey.shade500,
+                      child: const Icon(
+                        Icons.auto_awesome_rounded,
+                        size: 14,
+                        color: Colors.white,
                       ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Financial Advisor',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textPrimaryLight,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        Container(
+                          width: 6,
+                          height: 6,
+                          decoration: const BoxDecoration(
+                            color: AppColors.success,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          'AI Advisor • Online',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.grey.shade500,
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
               ],
             ),
-          ],
+          ),
         ),
       ),
-      body: Column(
-        children: [
-          Expanded(
-            child: _buildBody(
-              chatState: chatState,
-              chatNotifier: chatNotifier,
+    );
+  }
+
+  // ── Floating scroll-to-bottom pill ────────────────────────────────────────
+  Widget _buildScrollToBottomButton() {
+    return Positioned(
+      right: 16,
+      bottom: 96,
+      child: AnimatedSlide(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOut,
+        offset: _showScrollToBottom ? Offset.zero : const Offset(0, 1.4),
+        child: AnimatedOpacity(
+          duration: const Duration(milliseconds: 200),
+          opacity: _showScrollToBottom ? 1 : 0,
+          child: Material(
+            color: Colors.white,
+            shape: const CircleBorder(),
+            elevation: 3,
+            shadowColor: Colors.black.withOpacity(0.15),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () => _scrollToBottom(),
+              child: Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.grey.shade100, width: 1.5),
+                ),
+                child: Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  color: AppColors.primary,
+                  size: 22,
+                ),
+              ),
             ),
           ),
-          if (chatState.isEndpointAvailable && !chatState.isInitializing)
-            ChatInputBar(
-              onSend: chatNotifier.sendMessage,
-              isSending: chatState.isSending,
-              recommendationTitle: chatState.activeRecommendationTitle,
-              onClearContext: chatNotifier.clearRecommendationContext,
-            ),
-        ],
+        ),
       ),
     );
   }
@@ -179,7 +248,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     required ChatState chatState,
     required ChatNotifier chatNotifier,
   }) {
-    // ── Loading ──────────────────────────────────────────────────────────────
     if (chatState.isInitializing) {
       return const Center(
         child: SizedBox(
@@ -193,7 +261,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       );
     }
 
-    // ── Endpoint unavailable ─────────────────────────────────────────────────
     if (!chatState.isEndpointAvailable) {
       return Center(
         child: Padding(
@@ -217,7 +284,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // Modern circular icon
                   Container(
                     width: 64,
                     height: 64,
@@ -270,7 +336,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       );
     }
 
-    // ── Normal: message list ─────────────────────────────────────────────────
     final hasOnlyIntro = chatState.messages.isEmpty ||
         (chatState.messages.length == 1 && chatState.messages.first.isSystem);
 
@@ -289,7 +354,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
-  // ── Suggested prompt chips ─────────────────────────────────────────────────
   Widget _buildPromptSuggestions(ChatNotifier chatNotifier) {
     const suggestions = [
       'How can I reduce discretionary spend?',
@@ -361,14 +425,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
-  // ── Typing indicator ───────────────────────────────────────────────────────
   Widget _buildTypingIndicator() {
     return Padding(
       padding: const EdgeInsets.only(left: 20, right: 64, top: 8, bottom: 12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Avatar matches assistant bubble avatar style
           Container(
             width: 32,
             height: 32,
@@ -394,13 +456,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             ),
           ),
           const SizedBox(width: 12),
-          // Matches the new premium white card style
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: const BorderRadius.only(
-                topLeft: Radius.circular(4), // Tail
+                topLeft: Radius.circular(4),
                 topRight: Radius.circular(20),
                 bottomLeft: Radius.circular(20),
                 bottomRight: Radius.circular(20),
@@ -430,8 +491,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 }
-
-// ── Typing dot ─────────────────────────────────────────────────────────────
 
 class _TypingDot extends StatefulWidget {
   const _TypingDot({required this.delay});

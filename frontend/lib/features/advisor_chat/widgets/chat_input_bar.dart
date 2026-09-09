@@ -1,16 +1,8 @@
 /// Input bar for typing chat messages to the financial advisor.
 ///
-/// Enhancements over the previous version:
-///  - Soft glow ring (primary colour at 18% opacity) animates in on focus,
-///    giving the field a premium "lit" feel without heavy shadows.
-///  - Border transitions smoothly between grey-200 (idle) → primary (focused).
-///  - Send button scales from 0.85 → 1.0 with a spring curve when text is
-///    entered, making the activation feel tactile.
-///  - Hint text fades in/out between the idle placeholder and "Analyzing…"
-///    using an AnimatedSwitcher.
-///  - Attachment button replaced with a rounded square icon tile that matches
-///    the send button's idle aesthetic.
-///  - Context pill has a left accent bar and tighter icon treatment.
+/// Modernized: entire input row lives in one capsule "pill" surface (like
+/// current-gen chat apps), animated glow ring on focus, and the leading
+/// icon morphs between attach/mic depending on whether there's text.
 import 'package:flutter/material.dart';
 
 import '../../../core/constants/app_colors.dart';
@@ -43,7 +35,6 @@ class _ChatInputBarState extends State<ChatInputBar>
   bool _hasText = false;
   bool _isFocused = false;
 
-  // Controls the send-button pop-in scale animation
   late final AnimationController _sendScaleCtrl;
   late final Animation<double> _sendScale;
 
@@ -112,18 +103,13 @@ class _ChatInputBarState extends State<ChatInputBar>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // ── Context pill ─────────────────────────────────────────────
             if (widget.recommendationTitle != null) _buildContextPill(),
-
-            // ── Main input row ────────────────────────────────────────────
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  _buildAttachButton(),
-                  const SizedBox(width: 10),
-                  Expanded(child: _buildTextField()),
+                  Expanded(child: _buildInputCapsule()),
                   const SizedBox(width: 10),
                   _buildSendButton(),
                 ],
@@ -135,7 +121,6 @@ class _ChatInputBarState extends State<ChatInputBar>
     );
   }
 
-  // ── Context pill ──────────────────────────────────────────────────────────
   Widget _buildContextPill() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 2),
@@ -151,7 +136,6 @@ class _ChatInputBarState extends State<ChatInputBar>
         ),
         child: Row(
           children: [
-            // Left accent bar
             Container(
               width: 3,
               height: 28,
@@ -204,60 +188,17 @@ class _ChatInputBarState extends State<ChatInputBar>
     );
   }
 
-  // ── Attachment button ─────────────────────────────────────────────────────
-  Widget _buildAttachButton() {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 2),
-      child: Tooltip(
-        message: 'Attach statement',
-        child: Material(
-          color: Colors.grey.shade100,
-          borderRadius: BorderRadius.circular(12),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(12),
-            onTap: widget.isSending
-                ? null
-                : (widget.onAttachFile ??
-                    () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content:
-                              Text('Attach financial document or statement'),
-                          duration: Duration(seconds: 2),
-                        ),
-                      );
-                    }),
-            child: SizedBox(
-              width: 44,
-              height: 44,
-              child: Center(
-                child: Icon(
-                  Icons.add_rounded,
-                  size: 22,
-                  color: widget.isSending
-                      ? Colors.grey.shade300
-                      : Colors.grey.shade500,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ── Text field with animated glow ring ────────────────────────────────────
-  Widget _buildTextField() {
+  // ── Single capsule housing the leading icon + text field ─────────────────
+  Widget _buildInputCapsule() {
     return AnimatedContainer(
       duration: const Duration(milliseconds: 200),
       curve: Curves.easeOut,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(24),
-        // Glow ring: appears only when focused
+        borderRadius: BorderRadius.circular(26),
         boxShadow: _isFocused
             ? [
                 BoxShadow(
-                  color: AppColors.primary.withOpacity(0.18),
+                  color: AppColors.primary.withOpacity(0.16),
                   blurRadius: 0,
                   spreadRadius: 2,
                 ),
@@ -265,62 +206,115 @@ class _ChatInputBarState extends State<ChatInputBar>
             : [],
       ),
       child: Container(
+        constraints: const BoxConstraints(minHeight: 48),
         decoration: BoxDecoration(
           color: Colors.grey.shade50,
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(26),
           border: Border.all(
-            color: _isFocused
-                ? AppColors.primary
-                : Colors.grey.shade200,
+            color: _isFocused ? AppColors.primary : Colors.grey.shade200,
             width: _isFocused ? 1.5 : 1.0,
           ),
         ),
-        child: TextField(
-          controller: _controller,
-          focusNode: _focusNode,
-          enabled: !widget.isSending,
-          maxLines: 5,
-          minLines: 1,
-          textInputAction: TextInputAction.send,
-          onSubmitted: (_) => _handleSend(),
-          style: const TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.w400,
-            color: AppColors.textPrimaryLight,
-            height: 1.45,
-          ),
-          decoration: InputDecoration(
-            hintText: widget.isSending
-                ? 'Analyzing your finances…'
-                : 'Ask about spending, savings, goals…',
-            hintStyle: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w400,
-              color: Colors.grey.shade400,
-              height: 1.45,
-            ),
-            border: InputBorder.none,
-            enabledBorder: InputBorder.none,
-            focusedBorder: InputBorder.none,
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 20,
-              vertical: 13,
-            ),
-            isDense: true,
-          ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            _buildLeadingIcon(),
+            Expanded(child: _buildTextField()),
+          ],
         ),
       ),
     );
   }
 
-  // ── Send button with spring scale animation ───────────────────────────────
+  // ── Leading icon: morphs between attach (idle) and mic (typing) ──────────
+  Widget _buildLeadingIcon() {
+    return Padding(
+      padding: const EdgeInsets.only(left: 4, bottom: 2),
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 180),
+        transitionBuilder: (child, animation) => ScaleTransition(
+          scale: animation,
+          child: FadeTransition(opacity: animation, child: child),
+        ),
+        child: _hasText
+            ? const SizedBox(key: ValueKey('spacer'), width: 4, height: 44)
+            : Material(
+                key: const ValueKey('attach'),
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(20),
+                  onTap: widget.isSending
+                      ? null
+                      : (widget.onAttachFile ??
+                          () {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                    'Attach financial document or statement'),
+                                duration: Duration(seconds: 2),
+                              ),
+                            );
+                          }),
+                  child: SizedBox(
+                    width: 40,
+                    height: 44,
+                    child: Icon(
+                      Icons.add_rounded,
+                      size: 22,
+                      color: widget.isSending
+                          ? Colors.grey.shade300
+                          : Colors.grey.shade500,
+                    ),
+                  ),
+                ),
+              ),
+      ),
+    );
+  }
+
+  Widget _buildTextField() {
+    return TextField(
+      controller: _controller,
+      focusNode: _focusNode,
+      enabled: !widget.isSending,
+      maxLines: 5,
+      minLines: 1,
+      textInputAction: TextInputAction.send,
+      onSubmitted: (_) => _handleSend(),
+      style: const TextStyle(
+        fontSize: 15,
+        fontWeight: FontWeight.w400,
+        color: AppColors.textPrimaryLight,
+        height: 1.45,
+      ),
+      decoration: InputDecoration(
+        hintText: widget.isSending
+            ? 'Analyzing your finances…'
+            : 'Ask about spending, savings, goals…',
+        hintStyle: TextStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w400,
+          color: Colors.grey.shade400,
+          height: 1.45,
+        ),
+        filled: false,
+        border: InputBorder.none,
+        enabledBorder: InputBorder.none,
+        focusedBorder: InputBorder.none,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: 13,
+        ),
+        isDense: true,
+      ),
+    );
+  }
+
   Widget _buildSendButton() {
     return Padding(
       padding: const EdgeInsets.only(bottom: 2),
       child: ScaleTransition(
-        scale: _hasText
-            ? _sendScale
-            : const AlwaysStoppedAnimation(1.0),
+        scale: _hasText ? _sendScale : const AlwaysStoppedAnimation(1.0),
         child: SizedBox(
           width: 48,
           height: 48,
@@ -328,11 +322,20 @@ class _ChatInputBarState extends State<ChatInputBar>
             duration: const Duration(milliseconds: 200),
             curve: Curves.easeOut,
             decoration: BoxDecoration(
+              gradient: (_hasText && !widget.isSending)
+                  ? LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        AppColors.primary,
+                        AppColors.primary.withOpacity(0.85),
+                      ],
+                    )
+                  : null,
               color: (_hasText && !widget.isSending)
-                  ? AppColors.primary
+                  ? null
                   : Colors.grey.shade100,
               shape: BoxShape.circle,
-              // Subtle shadow only when active
               boxShadow: (_hasText && !widget.isSending)
                   ? [
                       BoxShadow(
@@ -360,11 +363,11 @@ class _ChatInputBarState extends State<ChatInputBar>
                           ),
                         )
                       : Icon(
-                          Icons.arrow_upward_rounded,
+                          _hasText
+                              ? Icons.arrow_upward_rounded
+                              : Icons.mic_none_rounded,
                           size: 22,
-                          color: _hasText
-                              ? Colors.white
-                              : Colors.grey.shade400,
+                          color: _hasText ? Colors.white : Colors.grey.shade400,
                         ),
                 ),
               ),
