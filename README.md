@@ -57,3 +57,24 @@ could match the embedded merchant name.
 This mirrors the principle established by the `wdl tfr` reorder: generic
 structural catch-alls must always be checked **after** merchant-specific
 patterns, never before.
+
+## Structured Chat Responses
+
+The financial chatbot returns a structured response to ensure all figures stated by the LLM are traceable back to actual data retrieved via tools. 
+
+### Schema
+The final LLM response is returned as a JSON object adhering to the `ChatResponseStructure` schema:
+- `summary`: The direct prose answer to the user's question.
+- `key_figures`: Specific numeric data cited in the summary, formatted as a list of `{"label", "value", "source_tool"}` objects.
+- `suggested_actions`: 0-3 short directional next steps (e.g. "consider...").
+- `follow_up_questions`: 0-3 natural next questions to guide the conversation.
+- `disclaimer_required`: A boolean indicating if the reply covers financial advice or recommendations, prompting a regulatory disclaimer on the frontend.
+- `insufficient_data_note`: Propagated limitation reason if a tool returned `{"insufficient_data": true}`.
+
+### Hallucination Detection
+The `key_figures` list explicitly includes a `source_tool` for each figure. The backend validates this by cross-checking the `source_tool` against the actual `tool_calls_used` during the turn. 
+- If a figure cites a tool that was *not* invoked, the figure is considered a hallucination and is **dropped** before reaching the client. 
+- This explicit cross-referencing prevents the LLM from inventing plausible-sounding but completely fabricated numbers.
+
+### Backward Compatibility
+For clients that do not yet support the rich `structured_response` object, the backend synthesizes a flat `reply` string by concatenating the `summary` and `suggested_actions`. This ensures the API remains fully backward-compatible while supporting advanced UI features.

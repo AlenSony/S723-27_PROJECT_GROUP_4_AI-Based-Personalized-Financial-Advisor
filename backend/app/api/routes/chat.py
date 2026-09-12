@@ -11,6 +11,7 @@ from typing import Optional, List, Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
+from typing import Any, Dict
 
 from app.core.security import get_current_user
 from app.models.user import UserOut
@@ -32,17 +33,31 @@ class ChatMessageRequest(BaseModel):
     message: str
     context: Optional[ChatMessageContext] = None
 
+class KeyFigureModel(BaseModel):
+    label: str
+    value: str
+    source_tool: str
+
+class StructuredResponseModel(BaseModel):
+    summary: str
+    key_figures: List[KeyFigureModel] = Field(default_factory=list)
+    suggested_actions: List[str] = Field(default_factory=list)
+    follow_up_questions: List[str] = Field(default_factory=list)
+    disclaimer_required: bool = True
+    insufficient_data_note: Optional[str] = None
 
 class ChatMessageResponse(BaseModel):
     conversation_id: str
     reply: str
     tool_calls_used: Optional[List[str]] = None
+    structured_response: Optional[StructuredResponseModel] = None
 
 
 class ChatMessageItem(BaseModel):
     role: str
     content: str
     timestamp: Optional[str] = None # Some DB messages might not have timestamp
+    structured_response: Optional[StructuredResponseModel] = None
 
 
 class ConversationResponse(BaseModel):
@@ -84,7 +99,8 @@ async def post_chat_message(
     return ChatMessageResponse(
         conversation_id=result["conversation_id"],
         reply=result["reply"],
-        tool_calls_used=result.get("tool_calls_used")
+        tool_calls_used=result.get("tool_calls_used"),
+        structured_response=result.get("structured_response")
     )
 
 
@@ -119,7 +135,8 @@ async def get_conversation_history(
         out_messages.append(ChatMessageItem(
             role=m.get("role", "user"),
             content=m.get("content", ""),
-            timestamp=ts
+            timestamp=ts,
+            structured_response=m.get("structured_response")
         ))
 
     return ConversationResponse(

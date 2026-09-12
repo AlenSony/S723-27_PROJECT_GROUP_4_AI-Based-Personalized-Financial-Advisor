@@ -1,18 +1,15 @@
 /// Widget displaying a single chat message bubble in the financial advisor chat.
 ///
-/// Design Standards:
-/// - User messages: dark ink (#0F172A) background with pure white text.
-/// - Assistant messages: flat pure white background with 1px subtle border (#E2E8F0),
-///   accompanied by a left-aligned micro advisor avatar (28px circle).
-/// - System messages: subtle surface layer (#F8F9FA) with 1px border.
-/// - Financial Insight Embeds: high-clarity actionable cards embedded within
-///   assistant responses for financial recommendations and action steps.
+/// Modernized: subtle entrance animation, gradient user bubble, lightweight
+/// inline markdown (bold) rendering for assistant text, long-press to copy,
+/// and a refined "glass" insight embed card.
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../models/chat_message.dart';
 
-class ChatBubble extends StatelessWidget {
+class ChatBubble extends StatefulWidget {
   const ChatBubble({
     super.key,
     required this.message,
@@ -23,46 +20,95 @@ class ChatBubble extends StatelessWidget {
   final void Function(String prompt)? onSuggestionTap;
 
   @override
+  State<ChatBubble> createState() => _ChatBubbleState();
+}
+
+class _ChatBubbleState extends State<ChatBubble> {
+  @override
   Widget build(BuildContext context) {
+    final message = widget.message;
+
+    Widget bubble;
     if (message.isSystem) {
-      return _buildSystemBubble(context);
+      bubble = _buildSystemBubble(context);
+    } else if (message.isUser) {
+      bubble = _buildUserBubble(context);
+    } else {
+      bubble = _buildAssistantBubble(context);
     }
-    if (message.isUser) {
-      return _buildUserBubble(context);
-    }
-    return _buildAssistantBubble(context);
+
+    // ── Entrance animation: soft fade + upward slide ──────────────────────
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+      builder: (context, value, child) {
+        return Opacity(
+          opacity: value,
+          child: Transform.translate(
+            offset: Offset(0, (1 - value) * 10),
+            child: child,
+          ),
+        );
+      },
+      child: bubble,
+    );
   }
 
-  // ── System Disclaimer Bubble ───────────────────────────────────────────────
+  void _copyToClipboard(BuildContext context, String text) {
+    Clipboard.setData(ClipboardData(text: text));
+    HapticFeedback.selectionClick();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: Colors.grey.shade900,
+        duration: const Duration(seconds: 1, milliseconds: 200),
+        width: 160,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+        ),
+        content: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.check_rounded, size: 16, color: Colors.white),
+            SizedBox(width: 8),
+            Text('Copied', style: TextStyle(color: Colors.white, fontSize: 13)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ── System Disclaimer — clean, borderless soft pill ──────────────────────
   Widget _buildSystemBubble(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
       child: Container(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: BoxDecoration(
-          color: AppColors.surfaceLayer,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: AppColors.border, width: 1),
+          color: Colors.grey.shade100,
+          borderRadius: BorderRadius.circular(16),
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Padding(
-              padding: EdgeInsets.only(top: 1),
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
               child: Icon(
-                Icons.verified_user_outlined,
+                Icons.verified_user_rounded,
                 size: 16,
-                color: AppColors.textSecondary,
+                color: Colors.grey.shade500,
               ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 12),
             Expanded(
               child: Text(
-                message.content,
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: AppColors.textSecondary,
-                  height: 1.45,
+                widget.message.content,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: Colors.grey.shade600,
+                  height: 1.5,
                 ),
               ),
             ),
@@ -72,29 +118,60 @@ class ChatBubble extends StatelessWidget {
     );
   }
 
-  // ── User Bubble ────────────────────────────────────────────────────────────
+  // ── User Bubble — soft gradient fill + white text, 20px radius ──────────
   Widget _buildUserBubble(BuildContext context) {
+    final message = widget.message;
     return Padding(
-      padding: const EdgeInsets.only(left: 60, right: 16, top: 4, bottom: 6),
+      padding: const EdgeInsets.only(left: 64, right: 20, top: 6, bottom: 6),
       child: Align(
         alignment: Alignment.centerRight,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          decoration: const BoxDecoration(
-            color: AppColors.primary,
-            borderRadius: BorderRadius.only(
-              topLeft: Radius.circular(16),
-              topRight: Radius.circular(16),
-              bottomLeft: Radius.circular(16),
-              bottomRight: Radius.circular(4),
+        child: GestureDetector(
+          onLongPress: () => _copyToClipboard(context, message.content),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  AppColors.primary,
+                  AppColors.primary.withOpacity(0.85),
+                ],
+              ),
+              borderRadius: const BorderRadius.only(
+                topLeft: Radius.circular(20),
+                topRight: Radius.circular(20),
+                bottomLeft: Radius.circular(20),
+                bottomRight: Radius.circular(4), // Tail
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: AppColors.primary.withOpacity(0.18),
+                  blurRadius: 12,
+                  offset: const Offset(0, 6),
+                ),
+              ],
             ),
-          ),
-          child: Text(
-            message.content,
-            style: const TextStyle(
-              fontSize: 14,
-              color: Colors.white,
-              height: 1.45,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  message.content,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w500,
+                    color: Colors.white,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Icon(
+                  Icons.done_all_rounded,
+                  size: 14,
+                  color: Colors.white.withOpacity(0.65),
+                ),
+              ],
             ),
           ),
         ),
@@ -102,80 +179,67 @@ class ChatBubble extends StatelessWidget {
     );
   }
 
-  // ── Assistant Bubble with Micro Avatar & Embeds ────────────────────────────
+  // ── Assistant Bubble — white card, subtle shadow, modern avatar ─────────
   Widget _buildAssistantBubble(BuildContext context) {
-    // Extract any structured recommendation/insight embeds from text
+    final message = widget.message;
     final insightEmbed = _detectInsightEmbed(message.content);
 
     return Padding(
-      padding: const EdgeInsets.only(left: 16, right: 48, top: 6, bottom: 8),
+      padding: const EdgeInsets.only(left: 20, right: 52, top: 8, bottom: 12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Left-aligned micro advisor avatar
-          Container(
-            width: 28,
-            height: 28,
-            margin: const EdgeInsets.only(top: 2),
-            decoration: BoxDecoration(
-              color: AppColors.surfaceLayer,
-              shape: BoxShape.circle,
-              border: Border.all(color: AppColors.border, width: 1),
-            ),
-            child: const Center(
-              child: Icon(
-                Icons.auto_awesome_rounded,
-                size: 14,
-                color: AppColors.primary,
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-
-          // Message bubble content
+          _buildAvatar(),
+          const SizedBox(width: 12),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: AppColors.surface,
-                    borderRadius: const BorderRadius.only(
-                      topLeft: Radius.circular(4),
-                      topRight: Radius.circular(16),
-                      bottomLeft: Radius.circular(16),
-                      bottomRight: Radius.circular(16),
-                    ),
-                    border: Border.all(color: AppColors.border, width: 1),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        message.content,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          color: AppColors.textPrimary,
-                          height: 1.5,
-                        ),
+            child: GestureDetector(
+              onLongPress: () => _copyToClipboard(context, message.content),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 18, vertical: 14),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: const BorderRadius.only(
+                        topLeft: Radius.circular(4), // Tail
+                        topRight: Radius.circular(20),
+                        bottomLeft: Radius.circular(20),
+                        bottomRight: Radius.circular(20),
                       ),
-                      // Actionable financial insight embed if detected
-                      if (insightEmbed != null) ...[
-                        const SizedBox(height: 12),
-                        _FinancialInsightCard(
-                          title: insightEmbed.title,
-                          body: insightEmbed.body,
-                          actionLabel: insightEmbed.actionLabel,
-                          onAction: onSuggestionTap != null && insightEmbed.followUpPrompt != null
-                              ? () => onSuggestionTap!(insightEmbed.followUpPrompt!)
-                              : null,
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.03),
+                          blurRadius: 14,
+                          offset: const Offset(0, 6),
                         ),
                       ],
-                    ],
+                      border:
+                          Border.all(color: Colors.grey.shade100, width: 1.5),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _RichAssistantText(text: message.content),
+                        if (insightEmbed != null) ...[
+                          const SizedBox(height: 16),
+                          _FinancialInsightCard(
+                            title: insightEmbed.title,
+                            body: insightEmbed.body,
+                            actionLabel: insightEmbed.actionLabel,
+                            onAction: widget.onSuggestionTap != null &&
+                                    insightEmbed.followUpPrompt != null
+                                ? () => widget.onSuggestionTap!(
+                                    insightEmbed.followUpPrompt!)
+                                : null,
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ],
@@ -183,12 +247,40 @@ class ChatBubble extends StatelessWidget {
     );
   }
 
-  /// Parses text for structured recommendation signals
+  Widget _buildAvatar() {
+    return Container(
+      width: 32,
+      height: 32,
+      margin: const EdgeInsets.only(top: 2),
+      decoration: BoxDecoration(
+        color: AppColors.primary.withOpacity(0.1),
+        shape: BoxShape.circle,
+      ),
+      child: Center(
+        child: Container(
+          width: 24,
+          height: 24,
+          decoration: const BoxDecoration(
+            color: AppColors.primary,
+            shape: BoxShape.circle,
+          ),
+          child: const Icon(
+            Icons.auto_awesome_rounded,
+            size: 14,
+            color: Colors.white,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Parses text for structured recommendation / insight signals.
   _InsightData? _detectInsightEmbed(String text) {
     final lower = text.toLowerCase();
-    
-    // Check for explicit recommendation patterns
-    if (lower.contains('recommendation:') || lower.contains('action step:') || lower.contains('actionable tip:')) {
+
+    if (lower.contains('recommendation:') ||
+        lower.contains('action step:') ||
+        lower.contains('actionable tip:')) {
       final lines = text.split('\n');
       for (final line in lines) {
         final trimmed = line.trim();
@@ -208,18 +300,21 @@ class ChatBubble extends StatelessWidget {
       }
     }
 
-    // Check for savings or budget recommendation mentions with rupee figures
-    if ((lower.contains('save') || lower.contains('cut back') || lower.contains('budget')) &&
+    if ((lower.contains('save') ||
+            lower.contains('cut back') ||
+            lower.contains('budget')) &&
         text.contains('₹')) {
-      // Find the line containing ₹
       final lines = text.split('\n');
       for (final line in lines) {
-        if (line.contains('₹') && (line.toLowerCase().contains('save') || line.toLowerCase().contains('cap'))) {
+        if (line.contains('₹') &&
+            (line.toLowerCase().contains('save') ||
+                line.toLowerCase().contains('cap'))) {
           return _InsightData(
             title: 'POTENTIAL SAVINGS',
             body: line.trim().replaceAll(RegExp(r'^[-*•]\s*'), ''),
             actionLabel: 'Ask follow-up',
-            followUpPrompt: 'Can you break down how this savings is calculated?',
+            followUpPrompt:
+                'Can you break down how this savings is calculated?',
           );
         }
       }
@@ -229,7 +324,51 @@ class ChatBubble extends StatelessWidget {
   }
 }
 
-// ── Financial Insight Card Embed ─────────────────────────────────────────────
+// ── Lightweight inline markdown (bold only) for assistant text ─────────────
+// Keeps the dependency-free footprint of the original file while giving
+// LLM output (which frequently uses **bold**) a properly styled render
+// instead of showing raw asterisks.
+
+class _RichAssistantText extends StatelessWidget {
+  const _RichAssistantText({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final spans = <TextSpan>[];
+    final pattern = RegExp(r'\*\*(.+?)\*\*');
+    int cursor = 0;
+
+    for (final match in pattern.allMatches(text)) {
+      if (match.start > cursor) {
+        spans.add(TextSpan(text: text.substring(cursor, match.start)));
+      }
+      spans.add(TextSpan(
+        text: match.group(1),
+        style: const TextStyle(fontWeight: FontWeight.w800),
+      ));
+      cursor = match.end;
+    }
+    if (cursor < text.length) {
+      spans.add(TextSpan(text: text.substring(cursor)));
+    }
+
+    return RichText(
+      text: TextSpan(
+        style: const TextStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w500,
+          color: AppColors.textPrimaryLight,
+          height: 1.5,
+        ),
+        children: spans,
+      ),
+    );
+  }
+}
+
+// ── Financial Insight Embed Card ───────────────────────────────────────────
 
 class _FinancialInsightCard extends StatelessWidget {
   const _FinancialInsightCard({
@@ -246,13 +385,25 @@ class _FinancialInsightCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    const accentColor = AppColors.income;
+
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppColors.surfaceLayer,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppColors.border, width: 1),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            accentColor.withOpacity(0.07),
+            accentColor.withOpacity(0.02),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: accentColor.withOpacity(0.15),
+          width: 1.5,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -263,55 +414,59 @@ class _FinancialInsightCard extends StatelessWidget {
                 width: 6,
                 height: 6,
                 decoration: const BoxDecoration(
-                  color: AppColors.income,
+                  color: accentColor,
                   shape: BoxShape.circle,
                 ),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 8),
               Text(
                 title,
                 style: const TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
                   letterSpacing: 0.6,
-                  color: AppColors.income,
+                  color: accentColor,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           Text(
             body,
             style: const TextStyle(
-              fontSize: 13,
+              fontSize: 14,
               fontWeight: FontWeight.w500,
-              color: AppColors.textPrimary,
-              height: 1.4,
+              color: AppColors.textPrimaryLight,
+              height: 1.45,
             ),
           ),
           if (actionLabel != null && onAction != null) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 14),
             InkWell(
               onTap: onAction,
-              borderRadius: BorderRadius.circular(6),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    actionLabel!,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      actionLabel!,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    const Icon(
+                      Icons.arrow_forward_rounded,
+                      size: 16,
                       color: AppColors.primary,
                     ),
-                  ),
-                  const SizedBox(width: 4),
-                  const Icon(
-                    Icons.arrow_forward_rounded,
-                    size: 14,
-                    color: AppColors.primary,
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ],
@@ -320,6 +475,8 @@ class _FinancialInsightCard extends StatelessWidget {
     );
   }
 }
+
+// ── Internal data holder ───────────────────────────────────────────────────
 
 class _InsightData {
   const _InsightData({

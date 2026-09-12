@@ -48,81 +48,126 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
     final textTheme = Theme.of(context).textTheme;
 
+    // Shared input decoration for a modern, clean look
+    final inputDecoration = InputDecoration(
+      filled: true,
+      fillColor: Colors.grey.shade50,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide(color: Colors.grey.shade200),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide(color: Colors.grey.shade200),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide(color: AppColors.error.withOpacity(0.5)),
+      ),
+      // Default label color when inactive
+      labelStyle: TextStyle(color: Colors.grey.shade600, fontSize: 14),
+      // Color when the text field is ACTIVE
+      floatingLabelStyle: const TextStyle(
+        color: AppColors.primary, 
+        fontSize: 14, 
+        fontWeight: FontWeight.w600,
+      ),
+      hintStyle: TextStyle(color: Colors.grey.shade400, fontSize: 14),
+    );
+
     return Scaffold(
       backgroundColor: AppColors.backgroundLight,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 40),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
+              constraints: const BoxConstraints(maxWidth: 400),
               child: Form(
                 key: _formKey,
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // Brand mark
+                    // Modern Brand mark with NEW Logo
                     Center(
                       child: Container(
-                        width: 52,
-                        height: 52,
+                        width: 64,
+                        height: 64,
                         decoration: BoxDecoration(
-                          color: AppColors.primary,
-                          borderRadius: BorderRadius.circular(14),
+                          color: AppColors.primary.withOpacity(0.1),
+                          shape: BoxShape.circle,
                         ),
-                        child: const Icon(
-                          Icons.account_balance_wallet_rounded,
-                          size: 26,
-                          color: Colors.white,
+                        child: Center(
+                          child: Container(
+                            width: 48,
+                            height: 48,
+                            decoration: const BoxDecoration(
+                              color: AppColors.primary,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.analytics_rounded, // Changed Logo here
+                              size: 24,
+                              color: Colors.white,
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                    const SizedBox(height: 28),
+                    const SizedBox(height: 32),
 
                     // Header & Subtitle
                     Text(
                       'Welcome back',
                       style: textTheme.headlineMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
+                        fontWeight: FontWeight.w800,
                         color: AppColors.textPrimaryLight,
+                        letterSpacing: -0.5,
                       ),
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Enter your credentials to access your financial portfolio',
+                      'Enter your credentials to access your portfolio',
                       style: textTheme.bodyMedium?.copyWith(
                         color: AppColors.textSecondaryLight,
+                        fontSize: 15,
                       ),
                       textAlign: TextAlign.center,
                     ),
-                    const SizedBox(height: 32),
+                    const SizedBox(height: 36),
 
                     // Error Banner
                     if (authState is AuthError) ...[
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(
                           color: AppColors.errorSubtle,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: AppColors.error.withValues(alpha: 0.2)),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: AppColors.error.withOpacity(0.1),
+                          ),
                         ),
                         child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             const Icon(
                               Icons.error_outline_rounded,
                               color: AppColors.error,
-                              size: 18,
+                              size: 20,
                             ),
-                            const SizedBox(width: 10),
+                            const SizedBox(width: 12),
                             Expanded(
                               child: Text(
                                 authState.message,
                                 style: const TextStyle(
                                   color: AppColors.error,
-                                  fontSize: 13,
+                                  fontSize: 14,
                                   fontWeight: FontWeight.w500,
                                 ),
                               ),
@@ -130,7 +175,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           ],
                         ),
                       ),
-                      const SizedBox(height: 20),
+                      const SizedBox(height: 24),
                     ],
 
                     // Email Field
@@ -139,20 +184,31 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       keyboardType: TextInputType.emailAddress,
                       enabled: !isLoading,
                       textInputAction: TextInputAction.next,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 15,
-                        color: AppColors.textPrimaryLight,
+                        fontWeight: FontWeight.w500,
+                        color: WidgetStateColor.resolveWith((Set<WidgetState> states) {
+                          if (states.contains(WidgetState.focused)) {
+                            return AppColors.primary; // Text color when typing/active
+                          }
+                          return AppColors.textPrimaryLight; // Text color when inactive
+                        }),
                       ),
-                      decoration: const InputDecoration(
+                      decoration: inputDecoration.copyWith(
                         labelText: 'Email Address',
                         hintText: 'name@example.com',
-                        prefixIcon: Icon(Icons.mail_outline_rounded, size: 20),
+                        prefixIcon: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: Icon(Icons.mail_outline_rounded,
+                              size: 22, color: Colors.grey.shade500),
+                        ),
                       ),
                       validator: (value) {
                         if (value == null || value.trim().isEmpty) {
                           return 'Email is required';
                         }
-                        if (!RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$').hasMatch(value.trim())) {
+                        if (!RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$')
+                            .hasMatch(value.trim())) {
                           return 'Enter a valid email address';
                         }
                         return null;
@@ -167,26 +223,40 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       enabled: !isLoading,
                       textInputAction: TextInputAction.done,
                       onFieldSubmitted: (_) => _submit(),
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 15,
-                        color: AppColors.textPrimaryLight,
+                        fontWeight: FontWeight.w500,
+                        color: WidgetStateColor.resolveWith((Set<WidgetState> states) {
+                          if (states.contains(WidgetState.focused)) {
+                            return AppColors.primary; // Text color when typing/active
+                          }
+                          return AppColors.textPrimaryLight; // Text color when inactive
+                        }),
                       ),
-                      decoration: InputDecoration(
+                      decoration: inputDecoration.copyWith(
                         labelText: 'Password',
                         hintText: '••••••••',
-                        prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20),
-                        suffixIcon: IconButton(
-                          icon: Icon(
-                            _obscurePassword
-                                ? Icons.visibility_outlined
-                                : Icons.visibility_off_outlined,
-                            size: 20,
+                        prefixIcon: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: Icon(Icons.lock_outline_rounded,
+                              size: 22, color: Colors.grey.shade500),
+                        ),
+                        suffixIcon: Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: IconButton(
+                            icon: Icon(
+                              _obscurePassword
+                                  ? Icons.visibility_outlined
+                                  : Icons.visibility_off_outlined,
+                              size: 22,
+                              color: Colors.grey.shade500,
+                            ),
+                            onPressed: () {
+                              setState(() {
+                                _obscurePassword = !_obscurePassword;
+                              });
+                            },
                           ),
-                          onPressed: () {
-                            setState(() {
-                              _obscurePassword = !_obscurePassword;
-                            });
-                          },
                         ),
                       ),
                       validator: (value) {
@@ -196,107 +266,41 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         return null;
                       },
                     ),
-
-                    const SizedBox(height: 24),
+                    
+                    const SizedBox(height: 32),
 
                     // Primary Submit Button
                     SizedBox(
-                      height: 52,
-                      child: ElevatedButton(
+                      height: 56, 
+                      child: FilledButton(
                         onPressed: isLoading ? null : _submit,
-                        style: ElevatedButton.styleFrom(
+                        style: FilledButton.styleFrom(
                           backgroundColor: AppColors.primary,
-                          foregroundColor: Colors.white,
-                          elevation: 0,
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
+                            borderRadius: BorderRadius.circular(16),
                           ),
                         ),
                         child: isLoading
                             ? const SizedBox(
-                                width: 20,
-                                height: 20,
+                                width: 24,
+                                height: 24,
                                 child: CircularProgressIndicator(
-                                  strokeWidth: 2,
+                                  strokeWidth: 2.5,
                                   color: Colors.white,
                                 ),
                               )
                             : const Text(
                                 'Log In',
                                 style: TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w600,
-                                  letterSpacing: -0.2,
-                                ),
-                              ),
-                      ),
-                    ),
-
-                    const SizedBox(height: 24),
-
-                    // Divider for Alternate Login
-                    Row(
-                      children: [
-                        const Expanded(child: Divider(color: AppColors.borderLight)),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 14),
-                          child: Text(
-                            'or',
-                            style: textTheme.bodySmall?.copyWith(
-                              color: AppColors.textMuted,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ),
-                        const Expanded(child: Divider(color: AppColors.borderLight)),
-                      ],
-                    ),
-
-                    const SizedBox(height: 20),
-
-                    // Social / Outlined Secondary Action
-                    SizedBox(
-                      height: 52,
-                      child: OutlinedButton(
-                        onPressed: isLoading ? null : () {},
-                        style: OutlinedButton.styleFrom(
-                          side: const BorderSide(color: AppColors.borderLight, width: 1),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          backgroundColor: Colors.white,
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Container(
-                              width: 20,
-                              height: 20,
-                              alignment: Alignment.center,
-                              child: const Text(
-                                'G',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w800,
                                   fontSize: 16,
-                                  color: AppColors.textPrimaryLight,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.3,
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 12),
-                            const Text(
-                              'Continue with Google',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w500,
-                                color: AppColors.textPrimaryLight,
-                              ),
-                            ),
-                          ],
-                        ),
                       ),
                     ),
 
-                    const SizedBox(height: 28),
+                    const SizedBox(height: 48),
 
                     // Switch to Sign Up
                     Row(
@@ -304,8 +308,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       children: [
                         Text(
                           "Don't have an account?",
-                          style: textTheme.bodyMedium?.copyWith(
-                            color: AppColors.textSecondaryLight,
+                          style: TextStyle(
+                            color: Colors.grey.shade600,
+                            fontSize: 14,
                           ),
                         ),
                         const SizedBox(width: 4),
@@ -315,7 +320,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             'Sign up',
                             style: TextStyle(
                               fontSize: 14,
-                              fontWeight: FontWeight.w600,
+                              fontWeight: FontWeight.w700,
                               color: AppColors.primary,
                             ),
                           ),
@@ -332,4 +337,3 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     );
   }
 }
-

@@ -105,22 +105,23 @@ class AppTheme {
           fillColor: AppColors.surfaceLight,
           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
           labelStyle: const TextStyle(
-            color: AppColors.textSecondaryLight,
+            color: Colors.white70,
             fontSize: 14,
             fontWeight: FontWeight.w400,
           ),
           floatingLabelStyle: const TextStyle(
-            color: AppColors.textPrimaryLight,
+            color: Colors.white,
             fontSize: 13,
             fontWeight: FontWeight.w600,
           ),
-          hintStyle: const TextStyle(
-            color: AppColors.textMuted,
+          hintStyle: TextStyle(
+            color: Colors.white.withOpacity(0.4),
             fontSize: 14,
             fontWeight: FontWeight.w400,
           ),
-          prefixIconColor: AppColors.textSecondaryLight,
-          suffixIconColor: AppColors.textSecondaryLight,
+          prefixIconColor: Colors.white70,
+          suffixIconColor: Colors.white70,
+          iconColor: Colors.white70,
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
             borderSide: const BorderSide(color: AppColors.borderLight, width: 1),
@@ -212,6 +213,24 @@ class AppTheme {
           filled: true,
           fillColor: AppColors.surfaceDark,
           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+          labelStyle: const TextStyle(
+            color: Colors.white70,
+            fontSize: 14,
+            fontWeight: FontWeight.w400,
+          ),
+          floatingLabelStyle: const TextStyle(
+            color: Colors.white,
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+          ),
+          hintStyle: TextStyle(
+            color: Colors.white.withOpacity(0.4),
+            fontSize: 14,
+            fontWeight: FontWeight.w400,
+          ),
+          prefixIconColor: Colors.white70,
+          suffixIconColor: Colors.white70,
+          iconColor: Colors.white70,
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
             borderSide: const BorderSide(color: AppColors.borderDark),

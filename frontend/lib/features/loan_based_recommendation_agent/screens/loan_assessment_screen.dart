@@ -43,22 +43,37 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      backgroundColor: Colors.grey.shade50, // Clean light background
       appBar: AppBar(
-        title: const Text('Loan Assessment'),
-        backgroundColor: Theme.of(context).colorScheme.surface,
+        title: Text(
+          'Loan Assessment',
+          style: textTheme.headlineSmall?.copyWith(
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.5,
+          ),
+        ),
+        centerTitle: false,
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
+        leading: IconButton(
+          icon: Icon(Icons.arrow_back_ios_new_rounded, size: 20, color: Colors.grey.shade700),
+          onPressed: () => Navigator.of(context).pop(),
+        ),
       ),
       body: SingleChildScrollView(
         child: Padding(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _buildInputForm(),
-              const SizedBox(height: 24),
+              _buildInputForm(textTheme),
+              const SizedBox(height: 32),
               if (_lastParams != null) _buildAssessmentResult(),
+              const SizedBox(height: 40),
             ],
           ),
         ),
@@ -66,110 +81,180 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
     );
   }
 
-  Widget _buildInputForm() {
-    return Card(
-      elevation: 0,
-      color: Theme.of(context).colorScheme.surface,
-      shape: RoundedRectangleBorder(
+  Widget _buildInputForm(TextTheme textTheme) {
+    // Shared input decoration
+    final inputDecoration = InputDecoration(
+      filled: true,
+      fillColor: Colors.grey.shade50,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+      border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: Theme.of(context).dividerTheme.color ?? AppColors.borderLight),
+        borderSide: BorderSide(color: Colors.grey.shade200),
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Form(
-          key: _formKey,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Check Affordability',
-                style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Enter loan details to see if you can comfortably afford it based on your actual income and expenses.',
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: Theme.of(context).textTheme.bodyMedium?.color ?? AppColors.textSecondaryLight,
-                    ),
-              ),
-              const SizedBox(height: 20),
-              TextFormField(
-                controller: _amountController,
-                decoration: const InputDecoration(
-                  labelText: 'Loan Amount (₹)',
-                  border: OutlineInputBorder(),
-                  prefixIcon: Icon(Icons.currency_rupee),
-                ),
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                validator: (val) {
-                  if (val == null || val.isEmpty) return 'Required';
-                  if (double.tryParse(val) == null) return 'Invalid number';
-                  if (double.parse(val) <= 0) return 'Must be positive';
-                  return null;
-                },
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextFormField(
-                      controller: _rateController,
-                      decoration: const InputDecoration(
-                        labelText: 'Interest Rate (% p.a.)',
-                        border: OutlineInputBorder(),
-                        prefixIcon: Icon(Icons.percent),
-                      ),
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      validator: (val) {
-                        if (val == null || val.isEmpty) return 'Required';
-                        if (double.tryParse(val) == null) return 'Invalid number';
-                        if (double.parse(val) < 0) return 'Cannot be negative';
-                        return null;
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _tenureController,
-                      decoration: const InputDecoration(
-                        labelText: 'Tenure (Months)',
-                        border: OutlineInputBorder(),
-                        prefixIcon: Icon(Icons.calendar_month),
-                      ),
-                      keyboardType: TextInputType.number,
-                      validator: (val) {
-                        if (val == null || val.isEmpty) return 'Required';
-                        if (int.tryParse(val) == null) return 'Invalid number';
-                        if (int.parse(val) <= 0) return 'Must be positive';
-                        return null;
-                      },
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: _submitForm,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                  ),
-                  child: const Text('Assess Affordability'),
-                ),
-              ),
-            ],
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide(color: Colors.grey.shade200),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide(color: AppColors.error.withOpacity(0.5)),
+      ),
+      labelStyle: TextStyle(color: Colors.grey.shade500, fontSize: 14),
+      floatingLabelStyle: const TextStyle(
+        color: AppColors.primary, 
+        fontSize: 14, 
+        fontWeight: FontWeight.w600,
+      ),
+    );
+
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.03),
+            blurRadius: 20,
+            offset: const Offset(0, 8),
           ),
+        ],
+        border: Border.all(color: Colors.grey.shade100, width: 1.5),
+      ),
+      child: Form(
+        key: _formKey,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Check Affordability',
+              style: textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w800,
+                color: AppColors.textPrimaryLight,
+                letterSpacing: -0.5,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Enter loan details to see if you can comfortably afford it based on your actual income and expenses.',
+              style: textTheme.bodyMedium?.copyWith(
+                color: Colors.grey.shade600,
+                height: 1.4,
+                fontSize: 14,
+              ),
+            ),
+            const SizedBox(height: 28),
+            
+            // Loan Amount
+            TextFormField(
+              controller: _amountController,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              style: _inputTextStyle(),
+              decoration: inputDecoration.copyWith(
+                labelText: 'Loan Amount',
+                prefixIcon: _buildInputIcon(Icons.currency_rupee_rounded),
+              ),
+              validator: (val) {
+                if (val == null || val.isEmpty) return 'Required';
+                if (double.tryParse(val) == null) return 'Invalid number';
+                if (double.parse(val) <= 0) return 'Must be positive';
+                return null;
+              },
+            ),
+            const SizedBox(height: 16),
+            
+            // Rate and Tenure Row
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _rateController,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    style: _inputTextStyle(),
+                    decoration: inputDecoration.copyWith(
+                      labelText: 'Interest Rate (% p.a.)',
+                      prefixIcon: _buildInputIcon(Icons.percent_rounded),
+                    ),
+                    validator: (val) {
+                      if (val == null || val.isEmpty) return 'Required';
+                      if (double.tryParse(val) == null) return 'Invalid number';
+                      if (double.parse(val) < 0) return 'Cannot be negative';
+                      return null;
+                    },
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: TextFormField(
+                    controller: _tenureController,
+                    keyboardType: TextInputType.number,
+                    style: _inputTextStyle(),
+                    decoration: inputDecoration.copyWith(
+                      labelText: 'Tenure (Months)',
+                      prefixIcon: _buildInputIcon(Icons.calendar_month_rounded),
+                    ),
+                    validator: (val) {
+                      if (val == null || val.isEmpty) return 'Required';
+                      if (int.tryParse(val) == null) return 'Invalid number';
+                      if (int.parse(val) <= 0) return 'Must be positive';
+                      return null;
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 32),
+            
+            // Submit Button
+            SizedBox(
+              width: double.infinity,
+              height: 56,
+              child: FilledButton(
+                onPressed: _submitForm,
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+                child: const Text(
+                  'Assess Affordability',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.3,
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
+    );
+  }
+
+  TextStyle _inputTextStyle() {
+    return TextStyle(
+      fontSize: 15,
+      fontWeight: FontWeight.w600,
+      color: WidgetStateColor.resolveWith((Set<WidgetState> states) {
+        if (states.contains(WidgetState.focused)) {
+          return AppColors.primary;
+        }
+        return AppColors.textPrimaryLight;
+      }),
+    );
+  }
+
+  Widget _buildInputIcon(IconData icon) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Icon(icon, size: 22, color: Colors.grey.shade400),
     );
   }
 
@@ -183,9 +268,9 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
         if (result.isInsufficientData) {
           return _buildInfoCard(
             title: 'Insufficient Data',
-            content: result.disclaimer, // Holds message
-            icon: Icons.info_outline,
-            color: Theme.of(context).textTheme.bodyMedium?.color ?? AppColors.textSecondaryLight,
+            content: result.disclaimer,
+            icon: Icons.info_outline_rounded,
+            color: Colors.blue.shade700,
           );
         }
 
@@ -193,10 +278,10 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
         final isCaution = result.verdict == 'consider_with_caution';
 
         final priorityColor = isRecommended
-            ? CategoryColors.forPriority('low') // Green
+            ? const Color(0xFF27AE60) // Clean Green
             : isCaution
-                ? CategoryColors.forPriority('medium') // Orange
-                : CategoryColors.forPriority('high'); // Red
+                ? const Color(0xFFF2994A) // Clean Orange
+                : const Color(0xFFFF6B6B); // Clean Red
 
         final title = isRecommended
             ? 'Looks Affordable'
@@ -205,10 +290,10 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
                 : 'Not Recommended';
 
         final icon = isRecommended
-            ? Icons.check_circle
+            ? Icons.check_circle_rounded
             : isCaution
-                ? Icons.warning_amber
-                : Icons.cancel;
+                ? Icons.warning_amber_rounded
+                : Icons.cancel_rounded;
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -220,27 +305,31 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
               icon: icon,
               color: priorityColor,
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 24),
             _buildEvidenceExpansion(result.evidence!),
-            const SizedBox(height: 16),
+            const SizedBox(height: 24),
+            
+            // Modern Info Banner
             Container(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surface,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Theme.of(context).dividerTheme.color ?? AppColors.borderLight),
+                color: Colors.grey.shade100,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Colors.grey.shade200),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.info_outline, size: 20, color: Theme.of(context).textTheme.bodyMedium?.color ?? AppColors.textSecondaryLight),
-                  const SizedBox(width: 8),
+                  Icon(Icons.info_outline_rounded, size: 20, color: Colors.grey.shade500),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Text(
                       result.disclaimer,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: Theme.of(context).textTheme.bodyMedium?.color ?? AppColors.textSecondaryLight,
-                          ),
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: Colors.grey.shade600,
+                        height: 1.4,
+                      ),
                     ),
                   ),
                 ],
@@ -249,12 +338,17 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
           ],
         );
       },
-      loading: () => const Center(child: CircularProgressIndicator()),
+      loading: () => const Center(
+        child: Padding(
+          padding: EdgeInsets.all(32),
+          child: CircularProgressIndicator(strokeWidth: 3, color: AppColors.primary),
+        ),
+      ),
       error: (err, stack) => _buildInfoCard(
         title: 'Error',
         content: err.toString(),
-        icon: Icons.error_outline,
-        color: Theme.of(context).colorScheme.error,
+        icon: Icons.error_outline_rounded,
+        color: AppColors.error,
       ),
     );
   }
@@ -265,83 +359,127 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
     required IconData icon,
     required Color color,
   }) {
-    return Card(
-      elevation: 0,
-      color: color.withValues(alpha: 0.1),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: color.withValues(alpha: 0.5)),
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.05),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: color.withOpacity(0.2), width: 1.5),
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, color: color),
-                const SizedBox(width: 8),
-                Text(
-                  title,
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.bold,
-                        color: color,
-                      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: color.withOpacity(0.15),
+                  shape: BoxShape.circle,
                 ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text(
-              content,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: Theme.of(context).textTheme.bodyLarge?.color ?? AppColors.textPrimaryLight,
-                    height: 1.5,
+                child: Icon(icon, color: color, size: 24),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: color,
+                    letterSpacing: -0.3,
                   ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Text(
+            content,
+            style: TextStyle(
+              fontSize: 15,
+              color: Colors.grey.shade800,
+              height: 1.5,
+              fontWeight: FontWeight.w500,
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 
   Widget _buildEvidenceExpansion(dynamic evidence) {
-    return Card(
-      elevation: 0,
-      color: Theme.of(context).colorScheme.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: Theme.of(context).dividerTheme.color ?? AppColors.borderLight),
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.02),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+        border: Border.all(color: Colors.grey.shade100, width: 1.5),
       ),
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
+          iconColor: AppColors.primary,
+          collapsedIconColor: Colors.grey.shade400,
+          tilePadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
           title: const Text(
             'Show the Numbers',
-            style: TextStyle(fontWeight: FontWeight.bold),
+            style: TextStyle(
+              fontWeight: FontWeight.w700, 
+              fontSize: 16,
+              color: AppColors.textPrimaryLight,
+            ),
           ),
-          childrenPadding: const EdgeInsets.all(20).copyWith(top: 0),
+          childrenPadding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
           children: [
             _buildStatRow('Reliable Monthly Income', evidence.monthlyReliableIncome),
             _buildStatRow('Existing Fixed Obligations', evidence.existingFixedObligations),
             _buildStatRow('Essential Monthly Expenses', evidence.essentialExpense),
-            const Divider(height: 24),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Divider(color: Colors.grey.shade100, height: 1),
+            ),
             _buildStatRow('Hypothetical New EMI', evidence.hypotheticalEmi, isBold: true),
-            _buildStatRow('Disposable Income After Loan', evidence.disposableIncomeAfterLoan,
-                isBold: true, valueColor: evidence.disposableIncomeAfterLoan < 0 ? Theme.of(context).colorScheme.error : AppColors.success),
+            _buildStatRow(
+              'Disposable Income After Loan', 
+              evidence.disposableIncomeAfterLoan,
+              isBold: true, 
+              valueColor: evidence.disposableIncomeAfterLoan < 0 ? AppColors.error : const Color(0xFF27AE60),
+            ),
             if (evidence.foir != null) ...[
               const SizedBox(height: 12),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    'FOIR (Fixed Obligation to Income Ratio)',
-                    style: Theme.of(context).textTheme.bodyMedium,
+                    'FOIR (Fixed Obligation to Income)',
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: Colors.grey.shade600,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
-                  Text(
-                    '${(evidence.foir! * 100).toStringAsFixed(1)}%',
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade100,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '${(evidence.foir! * 100).toStringAsFixed(1)}%',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.grey.shade800,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -354,22 +492,26 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
 
   Widget _buildStatRow(String label, double value, {bool isBold = false, Color? valueColor}) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(
             label,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
-                ),
+            style: TextStyle(
+              fontSize: 14,
+              color: isBold ? AppColors.textPrimaryLight : Colors.grey.shade600,
+              fontWeight: isBold ? FontWeight.w700 : FontWeight.w500,
+            ),
           ),
           Text(
             '₹${value.toStringAsFixed(0)}',
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
-                  color: valueColor ?? (Theme.of(context).textTheme.bodyLarge?.color ?? AppColors.textPrimaryLight),
-                ),
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: isBold ? FontWeight.w800 : FontWeight.w600,
+              color: valueColor ?? AppColors.textPrimaryLight,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
         ],
       ),
