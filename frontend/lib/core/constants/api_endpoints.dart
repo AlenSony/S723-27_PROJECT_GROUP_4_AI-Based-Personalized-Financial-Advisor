@@ -24,4 +24,9 @@ class ApiEndpoints {
   static const String chatMessages = '/chat/messages';
   static String chatConversation(String conversationId) =>
       '/chat/conversations/$conversationId';
+
+  // ── Risk Profile ──────────────────────────────────────────────────────────
+  static const String riskQuestionnaire = '/risk-profile/questionnaire';
+  static const String riskAssess = '/risk-profile/assess';
+  static const String riskMe = '/risk-profile/me';
 }

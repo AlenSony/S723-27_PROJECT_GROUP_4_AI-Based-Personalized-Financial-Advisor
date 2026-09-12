@@ -12,6 +12,7 @@ import '../features/dashboard/screens/dashboard_screen.dart';
 import '../features/financial_summary/screens/financial_summary_screen.dart';
 import '../features/monthly_report/screens/monthly_report_screen.dart';
 import '../features/profile/screens/profile_screen.dart';
+import '../features/risk_profile/screens/risk_questionnaire_screen.dart';
 import '../features/statement_upload/screens/statement_upload_screen.dart';
 
 // Provider to expose the router, allowing it to react to auth state changes
@@ -95,6 +96,11 @@ final routerProvider = Provider<GoRouter>((ref) {
             recommendationTitle: extra?['recommendation_title'] as String?,
           );
         },
+      ),
+      GoRoute(
+        path: '/risk-questionnaire',
+        name: 'riskQuestionnaire',
+        builder: (context, state) => const RiskQuestionnaireScreen(),
       ),
     ],
     errorBuilder: (context, state) => Scaffold(

@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../loan_based_recommendation_agent/widgets/loan_capacity_summary.dart';
+import '../../risk_profile/widgets/risk_profile_summary_card.dart';
 import '../providers/profile_provider.dart';
 import '../widgets/cumulative_analysis_view.dart';
 import '../widgets/upload_history_list.dart';
@@ -396,6 +397,11 @@ class ProfileScreen extends ConsumerWidget {
                 )
               else
                 UploadHistoryList(history: profileState.history),
+
+              const SizedBox(height: 32),
+
+              // ── Risk Profile Summary ───────────────────────────────────────
+              const RiskProfileSummaryCard(),
 
               const SizedBox(height: 32),
 

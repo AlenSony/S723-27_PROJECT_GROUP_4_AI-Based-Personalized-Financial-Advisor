@@ -4,6 +4,7 @@
 /// current-gen chat apps), animated glow ring on focus, and the leading
 /// icon morphs between attach/mic depending on whether there's text.
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../core/constants/app_colors.dart';
 
@@ -54,6 +55,19 @@ class _ChatInputBarState extends State<ChatInputBar>
 
     _controller.addListener(_onTextChanged);
     _focusNode.addListener(_onFocusChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant ChatInputBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Re-focus text input once sending completes so user can immediately type prompt 2
+    if (oldWidget.isSending && !widget.isSending) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_focusNode.hasFocus) {
+          _focusNode.requestFocus();
+        }
+      });
+    }
   }
 
   void _onTextChanged() {
@@ -273,14 +287,24 @@ class _ChatInputBarState extends State<ChatInputBar>
   }
 
   Widget _buildTextField() {
-    return TextField(
-      controller: _controller,
-      focusNode: _focusNode,
-      enabled: !widget.isSending,
-      maxLines: 5,
-      minLines: 1,
-      textInputAction: TextInputAction.send,
-      onSubmitted: (_) => _handleSend(),
+    return Focus(
+      onKeyEvent: (node, event) {
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.enter &&
+            !HardwareKeyboard.instance.isShiftPressed) {
+          _handleSend();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: TextField(
+        controller: _controller,
+        focusNode: _focusNode,
+        enabled: !widget.isSending,
+        maxLines: 5,
+        minLines: 1,
+        textInputAction: TextInputAction.send,
+        onSubmitted: (_) => _handleSend(),
       style: const TextStyle(
         fontSize: 15,
         fontWeight: FontWeight.w400,
@@ -307,8 +331,9 @@ class _ChatInputBarState extends State<ChatInputBar>
         ),
         isDense: true,
       ),
-    );
-  }
+    ),
+  );
+}
 
   Widget _buildSendButton() {
     return Padding(

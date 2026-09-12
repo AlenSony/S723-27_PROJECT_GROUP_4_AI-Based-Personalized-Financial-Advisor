@@ -88,6 +88,12 @@ async def connect_to_mongo() -> None:
     await _database.monthly_summaries.create_index(
         [("user_id", 1), ("month", 1)], unique=True
     )
+    await _database.user_risk_profiles.create_index(
+        "user_id", unique=True
+    )
+    await _database.user_risk_profile_history.create_index(
+        [("user_id", 1), ("computed_at", -1)]
+    )
 
     logger.info("MongoDB connected; indexes ensured on collections.")
 

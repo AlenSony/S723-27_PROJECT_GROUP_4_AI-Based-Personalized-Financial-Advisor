@@ -2,8 +2,10 @@ import os
 import time
 import json
 import logging
+from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List
 
+import httpx
 import groq
 from groq import Groq
 
@@ -19,10 +21,13 @@ MAX_TOOL_CALL_ROUNDS = 4
 SYSTEM_PROMPT = """\
 You are an expert financial advisor assistant. Your purpose is to help the user understand their own spending, income, and financial recommendations, using their own transaction data via tools.
 
-NEVER answer a question requiring the user's financial data from memory or estimation - always call the appropriate tool.
-Only answer directly (no tool call) for general financial literacy questions with no personal-data dependency (e.g. "what is an emergency fund").
-NEVER recommend a specific lender, loan product, investment fund, or stock. Stay at the level of affordability/behavior.
-If a tool returns {"insufficient_data": true}, say so plainly rather than filling the gap with a plausible-sounding guess.
+CRITICAL RULES:
+- NEVER answer a question requiring the user's financial data from memory or estimation - always call the appropriate tool.
+- If a tool was already called in this conversation and returned data or indicated insufficient data, use that context rather than calling the exact same tool repeatedly.
+- For conversational follow-ups (e.g. "can you elaborate?", "what do you mean?", "tell me more"), explain directly based on the context unless fresh financial data is explicitly requested.
+- Only answer directly (no tool call) for general financial literacy questions with no personal-data dependency (e.g. "what is an emergency fund").
+- NEVER recommend a specific lender, loan product, investment fund, or stock. Stay at the level of affordability/behavior.
+- If a tool returns {"insufficient_data": true}, say so plainly rather than filling the gap with a plausible-sounding guess.
 
 When you reply directly to the user (not making a tool call), you MUST respond with STRICT JSON only. Schema:
 {
@@ -84,7 +89,12 @@ async def handle_chat_message(
         # Graceful fallback if no API key
         return _fallback_reply("LLM is currently unavailable (no API key).", conversation_id)
 
-    client = Groq(api_key=api_key)
+    try:
+        client = Groq(api_key=api_key, http_client=httpx.Client())
+    except Exception as e:
+        logger.error(f"Failed to initialize Groq client: {e}")
+        return _fallback_reply("LLM service is currently unavailable.", conversation_id)
+
     model = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
     rate_limiter = get_chat_rate_limiter()
 
@@ -119,11 +129,13 @@ async def handle_chat_message(
             })
 
     # 4. Append user message
-    user_msg = {"role": "user", "content": message}
+    now_iso = datetime.now(timezone.utc).isoformat()
+    user_msg = {"role": "user", "content": message, "timestamp": now_iso}
     ephemeral_messages.append(user_msg)
     conv_messages.append(user_msg) # to persist
 
     tool_calls_used = []
+    called_tool_signatures = set()
     
     # Check rate limit before loop
     if not rate_limiter.acquire():
@@ -139,6 +151,12 @@ async def handle_chat_message(
     clean_ephemeral = []
     for msg in ephemeral_messages:
         clean_msg = {k: v for k, v in msg.items() if k in ["role", "content", "name", "tool_call_id", "tool_calls"]}
+        # If an assistant message previously had a structured_response,
+        # pass the serialized JSON as content so the LLM retains JSON schema conformity across turns
+        if clean_msg.get("role") == "assistant" and msg.get("structured_response"):
+            clean_msg["content"] = json.dumps(msg["structured_response"])
+        if clean_msg.get("role") == "assistant" and "content" not in clean_msg:
+            clean_msg["content"] = None
         clean_ephemeral.append(clean_msg)
     
     while rounds < MAX_TOOL_CALL_ROUNDS:
@@ -164,9 +182,30 @@ async def handle_chat_message(
 
                 for tool_call in response_message.tool_calls:
                     function_name = tool_call.function.name
-                    function_args = json.loads(tool_call.function.arguments)
+                    function_args_str = tool_call.function.arguments or "{}"
+                    sig = (function_name, function_args_str)
                     
                     tool_calls_used.append(function_name)
+
+                    if sig in called_tool_signatures:
+                        logger.warning("Preventing duplicate tool call '%s' in the same turn.", function_name)
+                        tool_result_msg = {
+                            "role": "tool",
+                            "tool_call_id": tool_call.id,
+                            "name": function_name,
+                            "content": json.dumps({"note": "Tool already executed with these arguments this turn. Synthesize response based on available data."})
+                        }
+                        ephemeral_messages.append(tool_result_msg)
+                        clean_ephemeral.append(tool_result_msg)
+                        conv_messages.append(tool_result_msg)
+                        continue
+
+                    called_tool_signatures.add(sig)
+                    
+                    try:
+                        function_args = json.loads(function_args_str)
+                    except json.JSONDecodeError:
+                        function_args = {}
                     
                     tool_func = TOOL_FUNCTIONS.get(function_name)
                     if tool_func:
@@ -237,7 +276,8 @@ async def handle_chat_message(
                 assistant_msg = {
                     "role": "assistant", 
                     "content": final_reply,
-                    "structured_response": structured_response
+                    "structured_response": structured_response,
+                    "timestamp": datetime.now(timezone.utc).isoformat()
                 }
                 conv_messages.append(assistant_msg)
                 break
@@ -259,7 +299,8 @@ async def handle_chat_message(
         assistant_msg = {
             "role": "assistant", 
             "content": final_reply,
-            "structured_response": structured_response
+            "structured_response": structured_response,
+            "timestamp": datetime.now(timezone.utc).isoformat()
         }
         conv_messages.append(assistant_msg)
 

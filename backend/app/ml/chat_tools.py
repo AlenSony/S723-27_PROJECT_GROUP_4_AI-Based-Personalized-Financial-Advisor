@@ -1,9 +1,11 @@
+from datetime import datetime
 import logging
 from typing import Optional, Dict, Any, List
 import inspect
 
 from app.db.monthly_summaries_repository import get_monthly_summaries
 from app.db.transactions_repository import get_user_transactions
+from app.db.risk_profile_repository import get_current_risk_profile
 from app.ml.income_detection import build_monthly_report
 from app.agents.loan_based_recommendation_agent.loan_affordability import (
     assess_loan_affordability,
@@ -226,6 +228,49 @@ GET_MAX_SAFE_LOAN_SCHEMA = {
     }
 }
 
+
+# ---------------------------------------------------------------------------
+# Tool: get_risk_profile
+# ---------------------------------------------------------------------------
+
+async def get_risk_profile(user_id: str) -> dict:
+    """Fetch the user's current risk assessment profile (tolerance, capacity, final category)."""
+    profile = await get_current_risk_profile(user_id)
+    if not profile:
+        return {
+            "insufficient_data": True,
+            "reason": "No risk profile found for this user. The user has not completed the risk assessment questionnaire.",
+        }
+
+    next_due = profile.get("next_reassessment_due")
+    next_due_str = next_due.isoformat() if isinstance(next_due, datetime) else str(next_due) if next_due else None
+
+    return {
+        "final_category": profile.get("final_category"),
+        "tolerance_category": profile.get("tolerance_category"),
+        "tolerance_score": profile.get("tolerance_score"),
+        "capacity_category": profile.get("capacity_category"),
+        "factor_breakdown": profile.get("factor_breakdown", {}),
+        "mismatch": profile.get("mismatch", False),
+        "used_tolerance_only": profile.get("used_tolerance_only", False),
+        "next_reassessment_due": next_due_str,
+    }
+
+GET_RISK_PROFILE_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "get_risk_profile",
+        "description": "Fetch the user's current personalized risk assessment profile (risk tolerance, financial risk capacity, final category, and mismatch).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "user_id": {"type": "string"}
+            },
+            "required": ["user_id"]
+        }
+    }
+}
+
 # ---------------------------------------------------------------------------
 # Registry
 # ---------------------------------------------------------------------------
@@ -236,6 +281,7 @@ TOOL_FUNCTIONS = {
     "get_category_trend": get_category_trend,
     "assess_loan_affordability_tool": assess_loan_affordability_tool,
     "get_max_safe_loan": get_max_safe_loan,
+    "get_risk_profile": get_risk_profile,
 }
 
 # The LLM-facing schemas (with user_id stripped out)
@@ -244,4 +290,6 @@ TOOL_SCHEMAS = [
     strip_user_id_from_schema(GET_CATEGORY_TREND_SCHEMA),
     strip_user_id_from_schema(ASSESS_LOAN_AFFORDABILITY_SCHEMA),
     strip_user_id_from_schema(GET_MAX_SAFE_LOAN_SCHEMA),
+    strip_user_id_from_schema(GET_RISK_PROFILE_SCHEMA),
 ]
+
