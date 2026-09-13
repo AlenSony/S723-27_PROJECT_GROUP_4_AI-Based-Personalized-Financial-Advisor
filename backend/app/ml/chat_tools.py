@@ -7,6 +7,7 @@ from app.db.monthly_summaries_repository import get_monthly_summaries
 from app.db.transactions_repository import get_user_transactions
 from app.db.risk_profile_repository import get_current_risk_profile
 from app.ml.income_detection import build_monthly_report
+from app.ml.risk_framing import get_loan_verdict_framing
 from app.agents.loan_based_recommendation_agent.loan_affordability import (
     assess_loan_affordability,
     max_safe_loan_amount
@@ -166,6 +167,17 @@ async def assess_loan_affordability_tool(
         essential_expense=financials["essential_expense"],
     )
     result["hypothetical_emi_calculated"] = emi
+
+    # ── Risk-aware framing (narration layer only) ────────────────────────
+    risk_category = None
+    try:
+        profile = await get_current_risk_profile(user_id)
+        if profile:
+            risk_category = profile.get("final_category")
+    except Exception:
+        logger.debug("Could not fetch risk profile for chat framing; using default")
+    result["framing"] = get_loan_verdict_framing(result["verdict"], risk_category)
+
     return result
 
 ASSESS_LOAN_AFFORDABILITY_SCHEMA = {

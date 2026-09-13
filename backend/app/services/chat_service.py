@@ -38,6 +38,8 @@ When you reply directly to the user (not making a tool call), you MUST respond w
   "disclaimer_required": boolean (true if reply touches loan affordability, investment behavior, or any topic where the 'not a loan offer / not licensed advice' framing applies),
   "insufficient_data_note": "string or null (populate ONLY when a called tool returned 'insufficient_data': true)"
 }
+
+If a tool result includes a 'framing' field, follow its framing_hint for tone, but never let it change the actual verdict or numbers you report.
 """
 
 _JSON_RETRY_MESSAGE = (

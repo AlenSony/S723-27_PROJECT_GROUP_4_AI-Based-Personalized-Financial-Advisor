@@ -193,3 +193,112 @@ class TestWithData:
             headers=user_with_data,
         )
         assert resp.status_code == 422
+
+    def test_assess_includes_framing_field(self, client, user_with_data):
+        """POST /assess response includes a correctly-populated framing field."""
+        resp = client.post(
+            "/loan-recommendation/assess",
+            json={"loan_amount": 300_000, "annual_interest_rate": 10.0, "tenure_months": 36},
+            headers=user_with_data,
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+
+        assert "framing" in data
+        framing = data["framing"]
+        assert "framing_hint" in framing
+        assert "risk_category_used" in framing
+        assert "risk_profile_available" in framing
+        assert isinstance(framing["framing_hint"], str)
+        assert len(framing["framing_hint"]) > 0
+
+    def test_assess_framing_without_risk_profile(self, client, user_with_data):
+        """User with no risk profile gets valid response with
+        risk_profile_available=false (not an error)."""
+        resp = client.post(
+            "/loan-recommendation/assess",
+            json={"loan_amount": 300_000, "annual_interest_rate": 10.0, "tenure_months": 36},
+            headers=user_with_data,
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+
+        framing = data["framing"]
+        assert framing["risk_profile_available"] is False
+        assert framing["risk_category_used"] == "Moderate"  # DEFAULT fallback
+
+
+# ── With risk profile ───────────────────────────────────────────────────────
+
+@pytest.fixture
+def user_with_data_and_profile(client, auth_headers, mongo_db):
+    """Insert synthetic monthly summaries AND a risk profile for the user."""
+    import asyncio
+    from bson import ObjectId
+    from datetime import datetime, timezone
+
+    resp = client.get("/auth/me", headers=auth_headers)
+    user_id = ObjectId(resp.json()["id"])
+
+    now = datetime.now(tz=timezone.utc)
+
+    # Insert monthly summaries (same as user_with_data)
+    summaries = []
+    for month in ["2026-03", "2026-04", "2026-05", "2026-06"]:
+        summaries.append({
+            "user_id": user_id,
+            "month": month,
+            "is_partial_month": False,
+            "total_income": 75_000.0,
+            "salary_income": 65_000.0,
+            "other_income": 10_000.0,
+            "total_essential": 20_000.0,
+            "total_discretionary": 15_000.0,
+            "total_savings": 5_000.0,
+            "total_recurring_obligation": 8_000.0,
+            "total_social_transfer": 5_000.0,
+            "total_unclassified_cash": 0.0,
+            "total_unclassified": 0.0,
+            "net": 55_000.0,
+            "savings_rate": 6.7,
+            "recomputed_at": now,
+        })
+
+    # Insert risk profile
+    risk_profile = {
+        "user_id": user_id,
+        "final_category": "Conservative",
+        "tolerance_category": "Conservative",
+        "tolerance_score": 8,
+        "capacity_category": "Moderate",
+        "computed_at": now,
+    }
+
+    async def insert():
+        await mongo_db.monthly_summaries.insert_many(summaries)
+        await mongo_db.user_risk_profiles.insert_one(risk_profile)
+
+    asyncio.run(insert())
+    return auth_headers
+
+
+class TestWithRiskProfile:
+    """Test framing when a user has a stored risk profile."""
+
+    def test_assess_framing_with_profile(self, client, user_with_data_and_profile):
+        """User WITH a stored risk profile gets risk_profile_available=true
+        and the category-appropriate framing_hint."""
+        resp = client.post(
+            "/loan-recommendation/assess",
+            json={"loan_amount": 300_000, "annual_interest_rate": 10.0, "tenure_months": 36},
+            headers=user_with_data_and_profile,
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+
+        framing = data["framing"]
+        assert framing["risk_profile_available"] is True
+        assert framing["risk_category_used"] == "Conservative"
+        assert isinstance(framing["framing_hint"], str)
+        assert len(framing["framing_hint"]) > 0
+

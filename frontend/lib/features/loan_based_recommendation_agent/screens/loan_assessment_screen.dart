@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/theme/category_colors.dart';
@@ -305,6 +306,11 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
               icon: icon,
               color: priorityColor,
             ),
+            // ── Framing hint (subordinate tonal context) ──────────────
+            if (result.framing != null) ...[
+              const SizedBox(height: 12),
+              _buildFramingHint(result.framing!),
+            ],
             const SizedBox(height: 24),
             _buildEvidenceExpansion(result.evidence!),
             const SizedBox(height: 24),
@@ -515,6 +521,93 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  /// Renders the framing hint as subordinate supporting text below the
+  /// verdict card, plus an optional prompt to complete the risk profile.
+  Widget _buildFramingHint(dynamic framing) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Framing hint — visually subordinate (smaller, muted)
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color: Colors.grey.shade50,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.grey.shade200, width: 1),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                Icons.tune_rounded,
+                size: 16,
+                color: Colors.grey.shade400,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  framing.framingHint,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: Colors.grey.shade600,
+                    height: 1.5,
+                    fontWeight: FontWeight.w400,
+                    fontStyle: FontStyle.italic,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        // Risk profile prompt — only when profile not available
+        if (framing.riskProfileAvailable == false) ...[
+          const SizedBox(height: 10),
+          InkWell(
+            onTap: () => context.push('/risk-questionnaire'),
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              decoration: BoxDecoration(
+                color: AppColors.accent.withOpacity(0.06),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: AppColors.accent.withOpacity(0.2),
+                  width: 1,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.person_outline_rounded,
+                    size: 18,
+                    color: AppColors.accent,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Complete your risk profile for more personalized guidance',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: AppColors.accent,
+                        fontWeight: FontWeight.w600,
+                        height: 1.3,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 20,
+                    color: AppColors.accent,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

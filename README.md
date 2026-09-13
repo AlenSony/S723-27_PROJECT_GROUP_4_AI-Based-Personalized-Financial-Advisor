@@ -111,4 +111,21 @@ Monthly summaries and payee classifications are **cached and updated incremental
 - **Frontend**: auth, upload, dashboard, and chat UI are built or in progress against these backend contracts.
 - **Still to build**: the recommendation waterfall itself, the Anomaly Detector, the Market Monitor (lowest priority of the original agent list).
 
+### 7. Risk-aware framing
+
+The risk assessment module produces a `final_category` (Conservative / Moderate / Aggressive) for each user. This category feeds into a **framing layer** (`app/ml/risk_framing.py`) that controls the *tone* of verdicts — never the verdict itself. Every framing hint is a deterministic table lookup, not something an LLM decides at narration time, preserving the same auditability property as the rest of the system: if a user reads a cautious-toned message, that tone is traceable to a specific table entry.
+
+**The asymmetry rule** — a deliberate design choice documented in the code and enforced by tests:
+
+| Verdict | Risk category effect on framing |
+|---|---|
+| `recommended` | **None** — all three categories produce the same neutral "looks affordable" framing. The math already gave a clear positive answer; risk appetite shouldn't add false enthusiasm or unnecessary hedging. |
+| `consider_with_caution` | **Meaningful** — this is the genuinely ambiguous verdict (FOIR between 40–50%). Conservative users hear more caution and buffer-building advice; Aggressive users hear a less alarmed tone acknowledging they may be comfortable with tighter margins; Moderate users get balanced language. |
+| `not_recommended` | **None** — all three categories produce the same firm "not advisable" framing. A hard "no" from the FOIR math is not a risk-tolerance matter; softening it for aggressive users would be irresponsible. |
+| `insufficient_data` | **None** — framing is fixed ("not enough data") regardless of risk category, because risk-based tone is meaningless when there's no verdict to frame. |
+
+**Default when unassessed**: if a user has never completed the risk questionnaire, framing defaults to `Moderate` (`DEFAULT_RISK_CATEGORY_WHEN_UNASSESSED`). Rationale: Conservative would add unnecessary alarm to borderline verdicts for users who might well turn out to be Moderate or Aggressive once assessed; Aggressive would downplay caution for users who might be Conservative. Moderate produces the most balanced, least presumptuous framing until real data is available. The response also includes `risk_profile_available: false` so the frontend can prompt (but never block) the user to complete the questionnaire.
+
+**Surplus allocation framing stub**: `get_surplus_allocation_framing()` in `risk_framing.py` is a fully tested, ready-to-use function for the not-yet-built recommendation engine (`app/ml/recommendation_engine.py`). It follows the same return shape as the loan verdict framing, and its intended call site is the surplus-allocation waterfall step, which will use it to adjust the *tone* of allocation suggestions (e.g. emphasize emergency fund for Conservative, growth language for Aggressive) without ever naming specific products. Nothing invokes this function yet — it exists so the recommendation engine has a defined, tested contract to call when it's built.
+
 If you're picking up work on this project, the single most useful habit to carry forward: **whenever you add a new capability, ask "should the LLM decide this, or should there be a deterministic function it calls?"** Every time this project has gotten that right, the result has been something we can test, trust, and defend. Every bug we've found has come from a place where a pattern-match or a piece of text didn't behave the way we assumed — never from the deterministic logic being wrong once it was written correctly.

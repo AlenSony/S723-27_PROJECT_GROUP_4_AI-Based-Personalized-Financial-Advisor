@@ -28,6 +28,11 @@ from app.agents.loan_based_recommendation_agent.loan_affordability import (
     ILLUSTRATIVE_ANNUAL_RATE,
     ILLUSTRATIVE_TENURES,
 )
+from app.ml.risk_framing import get_loan_verdict_framing
+
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 router = APIRouter(prefix="/loan-recommendation", tags=["loan-recommendation"])
@@ -60,6 +65,16 @@ class EvidenceOut(BaseModel):
     disposable_income_after_loan: float
 
 
+class FramingOut(BaseModel):
+    """Risk-aware tonal framing for a loan verdict.
+
+    This is a narration hint — it controls HOW a verdict is
+    communicated, never WHAT the verdict is."""
+    framing_hint: str
+    risk_category_used: str
+    risk_profile_available: bool
+
+
 class LoanAssessResponse(BaseModel):
     emi: float
     foir: Optional[float] = None
@@ -67,6 +82,7 @@ class LoanAssessResponse(BaseModel):
     verdict: str
     evidence: EvidenceOut
     disclaimer: str
+    framing: Optional[FramingOut] = None
 
 
 class CapacityScenario(BaseModel):
@@ -197,6 +213,21 @@ async def assess_loan(
         essential_expense=financials["essential_expense"],
     )
 
+    # ── Risk-aware framing (narration layer only) ────────────────────────
+    # Fetch the user's risk profile to determine framing tone.
+    # If no profile exists, get_loan_verdict_framing handles the fallback.
+    risk_category = None
+    try:
+        from app.db.risk_profile_repository import get_current_risk_profile
+        profile = await get_current_risk_profile(current_user.id)
+        if profile:
+            risk_category = profile.get("final_category")
+    except Exception:
+        logger.debug("Could not fetch risk profile for framing; using default")
+
+    framing_result = get_loan_verdict_framing(result["verdict"], risk_category)
+    framing = FramingOut(**framing_result)
+
     return LoanAssessResponse(
         emi=emi,
         foir=result["foir"],
@@ -204,6 +235,7 @@ async def assess_loan(
         verdict=result["verdict"],
         evidence=EvidenceOut(**result["evidence"]),
         disclaimer=DISCLAIMER,
+        framing=framing,
     )
 
 
