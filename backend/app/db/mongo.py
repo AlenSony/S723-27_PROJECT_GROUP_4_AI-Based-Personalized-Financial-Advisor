@@ -95,6 +95,14 @@ async def connect_to_mongo() -> None:
         [("user_id", 1), ("computed_at", -1)]
     )
 
+    # ── Spending Analysis Indexes ──
+    await _database.spending_analysis.create_index(
+        [("user_id", 1), ("month", 1)], unique=True
+    )
+    await _database.user_budget_caps.create_index(
+        [("user_id", 1), ("category", 1)], unique=True
+    )
+
     logger.info("MongoDB connected; indexes ensured on collections.")
 
 
