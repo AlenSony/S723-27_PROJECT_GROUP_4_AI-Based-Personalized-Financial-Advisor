@@ -28,7 +28,7 @@ async def create_conversation(
     initial_messages: List[Dict[str, Any]]
 ) -> str:
     """Creates a new conversation document, returns its id."""
-    if isinstance(user_id, str):
+    if isinstance(user_id, str) and ObjectId.is_valid(user_id):
         user_id = ObjectId(user_id)
 
     db = get_database()
@@ -55,7 +55,7 @@ async def append_messages(
     new_messages: List[Dict[str, Any]]
 ) -> Dict[str, Any]:
     """Appends to the messages array and updates last_message_at."""
-    if isinstance(user_id, str):
+    if isinstance(user_id, str) and ObjectId.is_valid(user_id):
         user_id = ObjectId(user_id)
 
     db = get_database()
@@ -80,10 +80,11 @@ async def get_conversation(
 ) -> Optional[Dict[str, Any]]:
     """Returns the conversation ONLY if it belongs to the requesting user_id.
 
-    By default, FILTER OUT "system" and "tool" role messages from the response,
-    as they are backend-internal and must not leak into the displayed conversation.
+    By default, FILTER OUT "system", "tool", and intermediate assistant tool-call
+    messages from the response, as they are backend-internal and must not leak into
+    the displayed conversation.
     """
-    if isinstance(user_id, str):
+    if isinstance(user_id, str) and ObjectId.is_valid(user_id):
         user_id = ObjectId(user_id)
 
     db = get_database()
@@ -96,10 +97,16 @@ async def get_conversation(
         return None
 
     if not include_internal_messages and "messages" in conv:
-        filtered_messages = [
-            m for m in conv["messages"]
-            if m.get("role") in ("user", "assistant")
-        ]
+        filtered_messages = []
+        for m in conv["messages"]:
+            role = m.get("role")
+            if role == "user":
+                filtered_messages.append(m)
+            elif role == "assistant":
+                # Filter out pure tool-call requests with empty or no content
+                content = m.get("content")
+                if (content and content.strip()) or m.get("structured_response"):
+                    filtered_messages.append(m)
         conv["messages"] = filtered_messages
 
     return conv

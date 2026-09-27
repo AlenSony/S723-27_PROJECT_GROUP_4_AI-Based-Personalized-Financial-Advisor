@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../core/utils/currency_format.dart';
 import '../providers/loan_recommendation_provider.dart';
 
 class LoanCapacitySummary extends ConsumerWidget {
@@ -51,7 +52,7 @@ class LoanCapacitySummary extends ConsumerWidget {
                   children: [
                     const TextSpan(text: 'Based on your income and fixed obligations, you could safely take on an EMI of up to '),
                     TextSpan(
-                      text: '₹${targetScenario.maxSafeEmi.toStringAsFixed(0)}',
+                      text: formatINR(targetScenario.maxSafeEmi),
                       style: const TextStyle(fontWeight: FontWeight.bold, color: AppColors.primary),
                     ),
                     const TextSpan(text: '.\n\nAt an illustrative rate of '),
@@ -61,7 +62,7 @@ class LoanCapacitySummary extends ConsumerWidget {
                     ),
                     TextSpan(text: ' over ${targetScenario.tenureMonths} months, this equals a safe loan amount of '),
                     TextSpan(
-                      text: '₹${targetScenario.maxSafePrincipal.toStringAsFixed(0)}',
+                      text: formatINR(targetScenario.maxSafePrincipal),
                       style: const TextStyle(fontWeight: FontWeight.bold, color: AppColors.primary),
                     ),
                     const TextSpan(text: '.'),

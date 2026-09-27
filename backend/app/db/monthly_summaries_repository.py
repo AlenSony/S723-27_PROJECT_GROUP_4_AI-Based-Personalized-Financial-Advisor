@@ -3,7 +3,7 @@ from pymongo import UpdateOne
 from bson import ObjectId
 
 from app.db.mongo import get_database
-from app.ml.financial_planning import compute_monthly_summary
+from app.ml.financial_planning import classify_transfer_payees, compute_monthly_summary
 
 
 async def recompute_monthly_summaries(user_id: ObjectId | str, affected_months: set[str]) -> None:
@@ -45,14 +45,23 @@ async def recompute_monthly_summaries(user_id: ObjectId | str, affected_months: 
     for partial_doc in existing_partial:
         affected_months.add(partial_doc["month"])
 
+    # 2. Pre-compute transfer payee labels from ALL user transactions so
+    #    cross-month recurring payees are correctly classified even when
+    #    recomputing a single month's summary.
+    all_txn_cursor = db.transactions.find({"user_id": user_id})
+    all_txns = await all_txn_cursor.to_list(length=None)
+    all_transfer_txns = [t for t in all_txns if t.get("category") == "Transfer"]
+    transfer_labels = classify_transfer_payees(all_transfer_txns)
+
     operations = []
     for month in affected_months:
-        # Fetch all transactions for this month
-        cursor = db.transactions.find({
-            "user_id": user_id,
-            "date": {"$regex": f"^{month}"}
-        })
-        month_txns = await cursor.to_list(length=None)
+        # Filter to just this month's transactions from the pre-fetched list.
+        month_txns = [
+            t for t in all_txns
+            if isinstance(t.get("date", ""), str)
+            and len(t["date"]) >= 7
+            and t["date"][:7] == month
+        ]
         
         # If a month somehow lost all transactions, we delete its summary
         if not month_txns:
@@ -62,7 +71,12 @@ async def recompute_monthly_summaries(user_id: ObjectId | str, affected_months: 
         # run compute_monthly_summary which expects a list of dicts.
         # it returns a list of dictionaries with month aggregates. 
         # Since we just pass one month's txns, it returns a 1-item list.
-        summary_res = compute_monthly_summary(month_txns)
+        # Pass pre-computed transfer labels so classification uses the
+        # full history, not just this month's data.
+        summary_res = compute_monthly_summary(
+            month_txns,
+            transfer_payee_labels=transfer_labels,
+        )
         if not summary_res:
             continue
             

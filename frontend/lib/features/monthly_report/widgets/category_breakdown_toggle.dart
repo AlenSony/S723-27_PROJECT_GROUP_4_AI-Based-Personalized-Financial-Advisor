@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/theme/category_colors.dart';
+import '../../../core/utils/currency_format.dart';
 import '../models/monthly_report_model.dart';
 
 class CategoryBreakdownToggle extends StatelessWidget {
@@ -74,7 +75,7 @@ class CategoryBreakdownToggle extends StatelessWidget {
                       ),
                       const SizedBox(width: 8),
                       Text(
-                        '₹${e.value.toStringAsFixed(0)}',
+                        formatINR(e.value),
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                               fontWeight: FontWeight.bold,
                             ),

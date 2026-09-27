@@ -128,6 +128,7 @@ def bucket_for_transaction(
 
 def compute_monthly_summary(
     transactions: list[dict],
+    transfer_payee_labels: dict[str, str] | None = None,
 ) -> list[dict]:
     """Compute per-calendar-month financial summaries.
 
@@ -139,6 +140,14 @@ def compute_monthly_summary(
         ``category`` (str), ``amount`` (float, always positive),
         ``is_expense`` (bool — True for debit, False for credit),
         ``payee_id`` (str).
+    transfer_payee_labels : dict[str, str] | None
+        Pre-computed transfer payee classifications (output of
+        ``classify_transfer_payees``).  When provided, this is used
+        directly instead of re-classifying from *transactions* alone.
+        Callers that only pass a single month's transactions (e.g.
+        ``recompute_monthly_summaries``) should pre-compute labels
+        from the full transaction history to avoid under-counting
+        cross-month recurring payees.
 
     Returns
     -------
@@ -147,9 +156,12 @@ def compute_monthly_summary(
         ``month`` (YYYY-MM), ``is_partial_month`` (bool), and bucket
         totals / savings rate.
     """
-    # First, classify transfer payees across the full transaction set.
-    transfer_txns = [t for t in transactions if t.get("category") == "Transfer"]
-    transfer_labels = classify_transfer_payees(transfer_txns)
+    # Classify transfer payees — use pre-computed labels when available.
+    if transfer_payee_labels is None:
+        transfer_txns = [t for t in transactions if t.get("category") == "Transfer"]
+        transfer_labels = classify_transfer_payees(transfer_txns)
+    else:
+        transfer_labels = transfer_payee_labels
 
     # Group transactions by calendar month.
     months: dict[str, list[dict]] = defaultdict(list)
@@ -176,7 +188,8 @@ def compute_monthly_summary(
 
         # Initialize bucket totals.
         total_income = 0.0
-        total_savings = 0.0
+        total_savings_debit = 0.0   # new investments (money out)
+        total_savings_credit = 0.0  # redemptions (money back)
         total_essential = 0.0
         total_discretionary = 0.0
         total_recurring_obligation = 0.0
@@ -202,19 +215,57 @@ def compute_monthly_summary(
                     # treat as social transfer.
                     total_social_transfer += amount
             elif bucket == "Savings":
-                total_savings += amount
+                # Debits = new investments; credits = redemptions/returns.
+                if is_expense:
+                    total_savings_debit += amount
+                else:
+                    total_savings_credit += amount
             elif bucket == "Essential":
-                total_essential += amount
+                # Debits = spending; credits = refunds/reversals.
+                if is_expense:
+                    total_essential += amount
+                else:
+                    total_essential -= amount
             elif bucket == "Discretionary":
-                total_discretionary += amount
+                if is_expense:
+                    total_discretionary += amount
+                else:
+                    total_discretionary -= amount
             elif bucket == "Recurring Obligation (Transfer)":
-                total_recurring_obligation += amount
+                # Debits = payments to obligation payee;
+                # credits = refunds/returns from that payee.
+                if is_expense:
+                    total_recurring_obligation += amount
+                else:
+                    total_recurring_obligation -= amount
             elif bucket == "Social/Discretionary (Transfer)":
-                total_social_transfer += amount
+                if is_expense:
+                    total_social_transfer += amount
+                else:
+                    total_social_transfer -= amount
             elif bucket == "Unclassified Cash":
-                total_unclassified_cash += amount
+                if is_expense:
+                    total_unclassified_cash += amount
+                else:
+                    total_unclassified_cash -= amount
             elif bucket == "Unclassified":
-                total_unclassified += amount
+                if is_expense:
+                    total_unclassified += amount
+                else:
+                    total_unclassified -= amount
+
+        # Floor buckets at 0 — a negative total means credits exceeded
+        # debits (e.g. net refund month), which shouldn't reduce other
+        # buckets or produce negative expense totals.
+        total_essential = max(total_essential, 0.0)
+        total_discretionary = max(total_discretionary, 0.0)
+        total_recurring_obligation = max(total_recurring_obligation, 0.0)
+        total_social_transfer = max(total_social_transfer, 0.0)
+        total_unclassified_cash = max(total_unclassified_cash, 0.0)
+        total_unclassified = max(total_unclassified, 0.0)
+
+        # Net savings = new investments minus redemptions, floored at 0.
+        total_savings = max(total_savings_debit - total_savings_credit, 0.0)
 
         # Net expense = everything that isn't Income or Savings.
         net_expense = (

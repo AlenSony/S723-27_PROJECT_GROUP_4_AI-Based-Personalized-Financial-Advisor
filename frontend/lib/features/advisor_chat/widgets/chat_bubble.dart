@@ -238,12 +238,69 @@ class _ChatBubbleState extends State<ChatBubble> {
                       ],
                     ),
                   ),
+                  if (message.followUpQuestions.isNotEmpty &&
+                      widget.onSuggestionTap != null) ...[
+                    const SizedBox(height: 8),
+                    _buildFollowUpQuestions(message.followUpQuestions),
+                  ],
                 ],
               ),
             ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildFollowUpQuestions(List<String> questions) {
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: questions.map((q) {
+        return InkWell(
+          onTap: () => widget.onSuggestionTap!(q),
+          borderRadius: BorderRadius.circular(14),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: AppColors.primary.withOpacity(0.28),
+                width: 1.2,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: AppColors.primary.withOpacity(0.04),
+                  blurRadius: 6,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.subdirectory_arrow_right_rounded,
+                  size: 14,
+                  color: AppColors.primary,
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    q,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      }).toList(),
     );
   }
 

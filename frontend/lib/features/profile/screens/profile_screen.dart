@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../loan_based_recommendation_agent/widgets/loan_capacity_summary.dart';
+import '../../risk_profile/widgets/risk_profile_summary_card.dart';
 import '../providers/profile_provider.dart';
 import '../widgets/cumulative_analysis_view.dart';
 import '../widgets/upload_history_list.dart';
@@ -29,7 +30,7 @@ class ProfileScreen extends ConsumerWidget {
     }
 
     // Trigger initial load once authenticated and data hasn't been fetched yet
-    if (!profileState.isLoading && profileState.history.isEmpty && profileState.errorMessage == null) {
+    if (!profileState.hasFetched && !profileState.isLoading) {
       Future.microtask(() => profileNotifier.refresh());
     }
 
@@ -303,7 +304,7 @@ class ProfileScreen extends ConsumerWidget {
                   cumulativeMonthly: profileState.cumulativeMonthly,
                   overlappingMonthsCount: profileState.overlappingMonthsCount,
                 )
-              else if (!profileState.isLoading && profileState.history.isEmpty)
+              else if (profileState.hasFetched && !profileState.isLoading && profileState.history.isEmpty)
                 Container(
                   padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 24),
                   decoration: BoxDecoration(
@@ -396,6 +397,11 @@ class ProfileScreen extends ConsumerWidget {
                 )
               else
                 UploadHistoryList(history: profileState.history),
+
+              const SizedBox(height: 32),
+
+              // ── Risk Profile Summary ───────────────────────────────────────
+              const RiskProfileSummaryCard(),
 
               const SizedBox(height: 32),
 
