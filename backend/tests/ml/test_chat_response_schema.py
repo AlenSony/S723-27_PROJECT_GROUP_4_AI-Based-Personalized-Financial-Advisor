@@ -5,7 +5,7 @@ def test_validate_chat_response_valid():
     parsed = {
         "summary": "Here is your summary.",
         "key_figures": [
-            {"label": "Total Savings", "value": "$1000", "source_tool": "get_savings"}
+            {"label": "Total Savings", "value": "₹1,000", "source_tool": "get_savings"}
         ],
         "suggested_actions": ["Save more"],
         "follow_up_questions": ["What is an emergency fund?"],
@@ -27,8 +27,8 @@ def test_validate_chat_response_drops_hallucinated_figures():
     parsed = {
         "summary": "Here is your summary.",
         "key_figures": [
-            {"label": "Real Data", "value": "$1000", "source_tool": "real_tool"},
-            {"label": "Fake Data", "value": "$5000", "source_tool": "fake_tool"}
+            {"label": "Real Data", "value": "₹1,000", "source_tool": "real_tool"},
+            {"label": "Fake Data", "value": "₹5,000", "source_tool": "fake_tool"}
         ]
     }
     tool_calls_used = ["real_tool"]

@@ -1,5 +1,6 @@
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import '../../../core/utils/currency_format.dart';
 import '../models/monthly_report_model.dart';
 
 class IncomeExpenditureChart extends StatelessWidget {
@@ -47,7 +48,7 @@ class IncomeExpenditureChart extends StatelessWidget {
                 final title = isIncome ? 'Income' : 'Expenditure';
                 
                 return BarTooltipItem(
-                  '$title\n₹${value.toStringAsFixed(0)}',
+                  '$title\n${formatINR(value)}',
                   TextStyle(
                     color: colorScheme.onSurface,
                     fontWeight: FontWeight.bold,

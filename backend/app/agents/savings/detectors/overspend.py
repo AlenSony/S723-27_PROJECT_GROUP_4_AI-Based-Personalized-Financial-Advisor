@@ -13,6 +13,8 @@ Pure function — no DB or LLM calls.
 
 from __future__ import annotations
 
+from app.utils.currency import format_inr
+
 import logging
 from typing import Any
 
@@ -154,7 +156,7 @@ def detect_overspend(
             confidence=confidence,
             ease=0.4,  # behaviour change is harder than cancelling a sub
             evidence=evidence_ids,
-            action=f"Reduce {category} spending to your {months_used}-month average of ₹{baseline_mean:,.0f}",
+            action=f"Reduce {category} spending to your {months_used}-month average of {format_inr(baseline_mean, include_decimals=False)}",
             meta={
                 "current_spend": round(current_spend, 2),
                 "baseline_mean": round(baseline_mean, 2),

@@ -8,6 +8,7 @@ import 'package:intl/intl.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/theme/category_colors.dart';
+import '../../../core/utils/currency_format.dart';
 import '../../statement_upload/providers/statement_upload_provider.dart';
 import 'partial_month_badge.dart';
 
@@ -20,7 +21,6 @@ class MonthDetailCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final colorScheme = Theme.of(context).colorScheme;
-    final currencyFormat = NumberFormat.currency(symbol: '₹', decimalDigits: 0);
 
     // Parse YYYY-MM into a readable label.
     final monthLabel = _formatMonthLabel(summary.month);
@@ -57,19 +57,19 @@ class MonthDetailCard extends StatelessWidget {
               children: [
                 _MiniStat(
                   label: 'Income',
-                  value: currencyFormat.format(summary.totalIncome),
+                  value: formatINR(summary.totalIncome),
                   color: AppColors.income,
                 ),
                 const SizedBox(width: 16),
                 _MiniStat(
                   label: 'Expense',
-                  value: currencyFormat.format(summary.netExpense),
+                  value: formatINR(summary.netExpense),
                   color: AppColors.expense,
                 ),
                 const SizedBox(width: 16),
                 _MiniStat(
                   label: 'Savings',
-                  value: currencyFormat.format(summary.totalSavings),
+                  value: formatINR(summary.totalSavings),
                   color: CategoryColors.forBucket('Savings'),
                 ),
                 const Spacer(),
@@ -113,15 +113,14 @@ class MonthDetailCard extends StatelessWidget {
               ),
 
             // Bucket breakdown table.
-            ..._buildBucketRows(context, currencyFormat),
+            ..._buildBucketRows(context),
           ],
         ),
       ),
     );
   }
 
-  List<Widget> _buildBucketRows(
-      BuildContext context, NumberFormat currencyFormat) {
+  List<Widget> _buildBucketRows(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final netExpense = summary.netExpense;
 
@@ -161,7 +160,7 @@ class MonthDetailCard extends StatelessWidget {
               ),
             ),
             Text(
-              currencyFormat.format(b.amount),
+              formatINR(b.amount),
               style: textTheme.bodyMedium?.copyWith(
                 fontWeight: FontWeight.w600,
                 fontFeatures: AppColors.tabularFigures,

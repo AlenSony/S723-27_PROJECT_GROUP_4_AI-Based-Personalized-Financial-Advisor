@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../core/utils/currency_format.dart';
 import '../providers/financial_summary_provider.dart';
 import '../widgets/month_detail_card.dart';
 import '../widgets/monthly_bar_chart.dart';
@@ -84,10 +85,7 @@ class FinancialSummaryScreen extends ConsumerWidget {
                   Expanded(
                     child: _HeadlineStat(
                       label: 'Avg. Income',
-                      value: NumberFormat.currency(
-                        symbol: '₹',
-                        decimalDigits: 0,
-                      ).format(avgIncome),
+                      value: formatINR(avgIncome),
                       color: AppColors.income,
                       badgeText: 'Net',
                       // Passing the raw color so we can create a tinted background inside

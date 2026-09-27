@@ -14,6 +14,8 @@ Pure function — no DB or LLM calls.
 
 from __future__ import annotations
 
+from app.utils.currency import format_inr
+
 import logging
 from typing import Any
 
@@ -110,13 +112,13 @@ def detect_idle_cash(
     opp = Opportunity(
         type="idle_cash",
         category="Cash Management",
-        title=f"~₹{excess:,.0f} sitting idle could earn ₹{monthly_gain:,.0f}/mo",
+        title=f"~{format_inr(excess, include_decimals=False)} sitting idle could earn {format_inr(monthly_gain, include_decimals=False)}/mo",
         monthly_saving=monthly_gain,
         confidence=0.60,
         ease=0.6,
         evidence=[],  # no single transaction
         action=(
-            f"Move ≈₹{excess:,.0f} excess to an FD, liquid fund, or sweep-in "
+            f"Move ≈{format_inr(excess, include_decimals=False)} excess to an FD, liquid fund, or sweep-in "
             f"account ({cfg.rate_label}: {cfg.assumed_fd_rate_annual_pct}% p.a.)"
         ),
         meta={

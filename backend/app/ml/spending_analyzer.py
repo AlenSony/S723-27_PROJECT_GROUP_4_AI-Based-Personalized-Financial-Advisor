@@ -28,6 +28,8 @@ from collections import defaultdict
 from statistics import mean, pstdev
 from typing import Any, Optional
 
+from app.utils.currency import format_inr
+
 logger = logging.getLogger(__name__)
 
 
@@ -314,8 +316,8 @@ def detect_overspending(
             "severity": severity,
             "percent_change": percent_change,
             "reason": (
-                f"Spent ₹{current_spend:,.2f} which exceeds your budget cap "
-                f"of ₹{budget_cap:,.2f} by {over_cap_pct * 100:.1f}%"
+                f"Spent {format_inr(current_spend)} which exceeds your budget cap "
+                f"of {format_inr(budget_cap)} by {over_cap_pct * 100:.1f}%"
             ),
             "rule_used": "budget_cap",
         }

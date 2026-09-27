@@ -10,6 +10,8 @@ Pure function — no DB or LLM calls.
 
 from __future__ import annotations
 
+from app.utils.currency import format_inr
+
 import logging
 from collections import defaultdict
 from statistics import mean
@@ -92,7 +94,7 @@ def detect_leakage(
             action=(
                 f"Reducing {category} by {int(cfg.reduction_pct * 100)}% "
                 f"(~{freq * cfg.reduction_pct:.0f} fewer orders) "
-                f"could save ₹{estimated_saving:,.0f}/mo"
+                f"could save {format_inr(estimated_saving, include_decimals=False)}/mo"
             ),
             meta={
                 "total_spend": round(total, 2),

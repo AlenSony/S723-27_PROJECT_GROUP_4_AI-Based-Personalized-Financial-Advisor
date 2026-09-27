@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/theme/category_colors.dart';
+import '../../../core/utils/currency_format.dart';
 import '../providers/loan_recommendation_provider.dart';
 
 class LoanAssessmentScreen extends ConsumerStatefulWidget {
@@ -301,7 +302,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
           children: [
             _buildInfoCard(
               title: title,
-              content: 'Your estimated EMI is ₹${result.emi.toStringAsFixed(0)}.\n\n'
+              content: 'Your estimated EMI is ${formatINR(result.emi)}.\n\n'
                   'Based on your reliable income and existing obligations, this loan is $title.',
               icon: icon,
               color: priorityColor,
@@ -511,7 +512,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
             ),
           ),
           Text(
-            '₹${value.toStringAsFixed(0)}',
+            formatINR(value),
             style: TextStyle(
               fontSize: 15,
               fontWeight: isBold ? FontWeight.w800 : FontWeight.w600,

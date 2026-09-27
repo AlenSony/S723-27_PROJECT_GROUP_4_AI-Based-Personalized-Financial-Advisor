@@ -4,6 +4,7 @@ import '../providers/monthly_report_provider.dart';
 import '../widgets/income_expenditure_chart.dart';
 import '../widgets/category_breakdown_toggle.dart';
 
+import '../../../core/utils/currency_format.dart';
 import '../models/monthly_report_model.dart';
 
 class MonthlyReportScreen extends ConsumerStatefulWidget {
@@ -152,8 +153,8 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          _buildStatColumn('Avg Income', '₹${avgIncome.toStringAsFixed(0)}', const Color(0xFF27AE60)),
-                          _buildStatColumn('Avg Spend', '₹${avgExpenditure.toStringAsFixed(0)}', const Color(0xFFFF6B6B)),
+                          _buildStatColumn('Avg Income', formatINR(avgIncome), const Color(0xFF27AE60)),
+                          _buildStatColumn('Avg Spend', formatINR(avgExpenditure), const Color(0xFFFF6B6B)),
                           _buildTrendColumn(trend),
                         ],
                       ),
@@ -274,7 +275,7 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
                               ),
                               const SizedBox(width: 4),
                               Text(
-                                '₹${selectedMonthData.net.abs().toStringAsFixed(2)}',
+                                formatINR(selectedMonthData.net.abs()),
                                 style: TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.w800,
@@ -330,7 +331,7 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
                         const SizedBox(width: 16),
                         Expanded(
                           child: Text(
-                            'We noticed a recurring payment averaging ₹${e.value.avgAmount.toStringAsFixed(0)} that looks like regular income.',
+                            'We noticed a recurring payment averaging ${formatINR(e.value.avgAmount)} that looks like regular income.',
                             style: TextStyle(
                               fontSize: 14,
                               color: Colors.grey.shade700,

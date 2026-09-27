@@ -30,7 +30,7 @@ class ProfileScreen extends ConsumerWidget {
     }
 
     // Trigger initial load once authenticated and data hasn't been fetched yet
-    if (!profileState.isLoading && profileState.history.isEmpty && profileState.errorMessage == null) {
+    if (!profileState.hasFetched && !profileState.isLoading) {
       Future.microtask(() => profileNotifier.refresh());
     }
 
@@ -304,7 +304,7 @@ class ProfileScreen extends ConsumerWidget {
                   cumulativeMonthly: profileState.cumulativeMonthly,
                   overlappingMonthsCount: profileState.overlappingMonthsCount,
                 )
-              else if (!profileState.isLoading && profileState.history.isEmpty)
+              else if (profileState.hasFetched && !profileState.isLoading && profileState.history.isEmpty)
                 Container(
                   padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 24),
                   decoration: BoxDecoration(

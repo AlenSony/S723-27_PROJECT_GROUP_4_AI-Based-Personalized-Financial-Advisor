@@ -172,4 +172,38 @@ void main() {
       findsNothing,
     );
   });
+
+  test('RiskProfile.fromJson correctly handles floating point tolerance_score (e.g. 41.18)', () {
+    final json = {
+      'user_id': 'user_123',
+      'tolerance_responses': {'q1': 'opt_a'},
+      'questionnaire_version': 'v1',
+      'tolerance_raw_score': 27,
+      'tolerance_score': 41.18,
+      'tolerance_category': 'Moderate',
+      'capacity_score': 55.5,
+      'capacity_category': 'Moderate',
+      'factor_breakdown': {
+        'income_stability': 'Moderate',
+        'debt_burden': 'Moderate',
+        'emergency_fund': 'Conservative',
+        'disposable_income': 'Moderate',
+      },
+      'evidence': {},
+      'final_risk_score': 48.34,
+      'final_category': 'Moderate',
+      'mismatch': false,
+      'used_tolerance_only': false,
+      'llm_explanation': 'Your risk profile is Moderate.',
+      'computed_at': '2026-09-27T10:00:00.000Z',
+      'next_reassessment_due': '2027-03-27T10:00:00.000Z',
+    };
+
+    final profile = RiskProfile.fromJson(json);
+    expect(profile.toleranceScore, 41.18);
+    expect(profile.toleranceRawScore, 27);
+    expect(profile.capacityScore, 55.5);
+    expect(profile.finalRiskScore, 48.34);
+    expect(profile.llmExplanation, 'Your risk profile is Moderate.');
+  });
 }

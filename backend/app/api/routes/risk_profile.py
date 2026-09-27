@@ -65,18 +65,35 @@ class FactorBreakdownOut(BaseModel):
     disposable_income: str
 
 
+class FactorScoresOut(BaseModel):
+    income_stability: Optional[float] = None
+    expense_ratio: Optional[float] = None
+    savings_buffer: Optional[float] = None
+    debt_ratio: Optional[float] = None
+
+
 class RiskProfileOut(BaseModel):
     user_id: PyObjectId
     tolerance_responses: Dict[str, str]
     questionnaire_version: str
-    tolerance_score: int
+    # Tolerance scores
+    tolerance_raw_score: int
+    tolerance_score: float
     tolerance_category: str
+    # Capacity scores
+    capacity_score: Optional[float] = None
     capacity_category: str
+    factor_scores: FactorScoresOut
     factor_breakdown: FactorBreakdownOut
     evidence: Dict[str, Any]
+    # Blended result
+    final_risk_score: float
     final_category: str
     mismatch: bool
     used_tolerance_only: bool
+    # LLM explanation
+    llm_explanation: str
+    # Timestamps
     computed_at: datetime
     next_reassessment_due: datetime
 
@@ -188,7 +205,7 @@ async def assess_risk_profile(
 ) -> RiskProfileOut:
     """
     Validates tolerance responses, gathers user financials, computes capacity
-    and tolerance, reconciles them conservatively, and persists the result.
+    and tolerance, blends them, generates an LLM explanation, and persists.
     """
     # 1. Validate questionnaire input
     try:
@@ -203,7 +220,7 @@ async def assess_risk_profile(
     summaries = await get_monthly_summaries(current_user.id)
     financial_inputs = _extract_financial_inputs(summaries)
 
-    # 3. Pure orchestration
+    # 3. Pure orchestration (includes LLM explanation generation)
     profile_dict = build_risk_profile(
         user_id=str(current_user.id),
         tolerance_responses=body.tolerance_responses,

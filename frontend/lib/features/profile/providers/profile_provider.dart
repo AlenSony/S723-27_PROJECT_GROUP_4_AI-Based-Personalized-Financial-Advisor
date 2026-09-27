@@ -35,6 +35,7 @@ class HistoryItem {
 class ProfileState {
   final bool isLoading;
   final bool isAggregating;
+  final bool hasFetched;
   final List<HistoryItem> history;
   final String? errorMessage;
   final List<MonthlyIncomeExpense> cumulativeMonthly;
@@ -43,6 +44,7 @@ class ProfileState {
   ProfileState({
     this.isLoading = false,
     this.isAggregating = false,
+    this.hasFetched = false,
     this.history = const [],
     this.errorMessage,
     this.cumulativeMonthly = const [],
@@ -52,6 +54,7 @@ class ProfileState {
   ProfileState copyWith({
     bool? isLoading,
     bool? isAggregating,
+    bool? hasFetched,
     List<HistoryItem>? history,
     String? errorMessage,
     List<MonthlyIncomeExpense>? cumulativeMonthly,
@@ -60,6 +63,7 @@ class ProfileState {
     return ProfileState(
       isLoading: isLoading ?? this.isLoading,
       isAggregating: isAggregating ?? this.isAggregating,
+      hasFetched: hasFetched ?? this.hasFetched,
       history: history ?? this.history,
       errorMessage: errorMessage ?? this.errorMessage,
       cumulativeMonthly: cumulativeMonthly ?? this.cumulativeMonthly,
@@ -88,7 +92,7 @@ class ProfileNotifier extends StateNotifier<ProfileState> {
           .map((e) => HistoryItem.fromJson(e as Map<String, dynamic>))
           .toList();
           
-      state = state.copyWith(isLoading: false, history: items, isAggregating: true);
+      state = state.copyWith(isLoading: false, hasFetched: true, history: items, isAggregating: true);
       
       // Fetch results for completed jobs to build cumulative analysis
       await _aggregateResults(items);
@@ -97,6 +101,7 @@ class ProfileNotifier extends StateNotifier<ProfileState> {
       state = state.copyWith(
         isLoading: false, 
         isAggregating: false,
+        hasFetched: true,
         errorMessage: 'Failed to load profile data: $e',
       );
     }

@@ -11,6 +11,8 @@ Pure function — no DB or LLM calls.
 
 from __future__ import annotations
 
+from app.utils.currency import format_inr
+
 import logging
 import re
 from collections import defaultdict
@@ -107,7 +109,7 @@ def detect_fees(
     opp = Opportunity(
         type="fee",
         category="Bank Charges & Fees",
-        title=f"₹{total_fees:,.0f} in avoidable fees this month",
+        title=f"{format_inr(total_fees, include_decimals=False)} in avoidable fees this month",
         monthly_saving=round(total_fees, 2),
         confidence=0.95,
         ease=0.8,

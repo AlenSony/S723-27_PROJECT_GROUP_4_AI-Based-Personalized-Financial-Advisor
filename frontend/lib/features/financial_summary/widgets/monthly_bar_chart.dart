@@ -14,6 +14,7 @@ import 'package:intl/intl.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/theme/category_colors.dart';
+import '../../../core/utils/currency_format.dart';
 import '../../statement_upload/providers/statement_upload_provider.dart';
 import 'partial_month_badge.dart';
 
@@ -99,7 +100,7 @@ class MonthlyBarChart extends StatelessWidget {
                     getTooltipItem: (group, groupIndex, rod, rodIndex) {
                       final m = months[group.x];
                       final label = _shortMonth(m.month);
-                      final value = NumberFormat.compact().format(rod.toY - rod.fromY);
+                      final value = formatINRCompact(rod.toY - rod.fromY, includeSymbol: false);
                       final bucketName = rodIndex == 0
                           ? 'Income'
                           : rodIndex == 1
@@ -282,9 +283,7 @@ class MonthlyBarChart extends StatelessWidget {
   }
 
   String _formatCompact(double value) {
-    if (value >= 100000) return '${(value / 100000).toStringAsFixed(1)}L';
-    if (value >= 1000) return '${(value / 1000).toStringAsFixed(0)}K';
-    return value.toStringAsFixed(0);
+    return formatINRCompact(value, includeSymbol: false);
   }
 }
 

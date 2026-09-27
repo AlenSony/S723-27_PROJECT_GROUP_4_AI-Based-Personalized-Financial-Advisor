@@ -402,7 +402,7 @@ class _RiskProfileSummaryCardState extends ConsumerState<RiskProfileSummaryCard>
                         ),
                       ),
                       Text(
-                        'Score: ${profile.toleranceScore}',
+                        'Score: ${profile.toleranceScore % 1 == 0 ? profile.toleranceScore.toInt() : profile.toleranceScore.toStringAsFixed(1)}',
                         style: TextStyle(
                           fontSize: 11,
                           color: Colors.grey.shade600,
