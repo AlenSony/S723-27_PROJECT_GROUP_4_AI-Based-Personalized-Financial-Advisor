@@ -94,7 +94,7 @@ def get_known_categories() -> List[str]:
     response validation should use, so the category list and the rules
     never drift out of sync.
     """
-    cats = list({cat for _, cat, _ in RULES})
+    cats = list({cat for _, cat, _, _ in RULES})
     for extra in _EXTRA_CATEGORIES:
         if extra not in cats:
             cats.append(extra)
@@ -272,16 +272,13 @@ class GroqFallbackProvider:
         if not api_key:
             raise ValueError("GROQ_API_KEY environment variable is missing or empty.")
             
-        self.model = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
-        
         try:
             rpd_limit = int(os.environ.get("GROQ_DAILY_LIMIT", "13000"))
         except ValueError:
             rpd_limit = 13000
             
-        # Groq free tier typical RPM for versatile model is ~30. Using 29 as safety.
+        # Application-level rate limiter (separate from Groq's API rate limits)
         self.rate_limiter = RateLimiter(rpm_limit=29, rpd_limit=rpd_limit)
-        self.client = Groq(api_key=api_key)
         self.quota_warned = False
         
     def categorize(
@@ -310,99 +307,56 @@ class GroqFallbackProvider:
             pattern_summary=pattern_summary,
         )
         
-        retries = 0
-        max_retries = 2
-        
-        while retries <= max_retries:
-            start_time = time.time()
+        start_time = time.time()
+        try:
+            from app.services.llm_gateway import call_llm_with_fallback, LLMGatewayError
+            
+            response, used_model = call_llm_with_fallback(
+                messages=messages,
+                response_format={"type": "json_object"},
+                temperature=0.0,
+            )
+            
+            latency = time.time() - start_time
+            logger.info(f"Groq LLM categorization succeeded via '{used_model}' in {latency:.2f}s")
+            
+            content = response.choices[0].message.content
+            if not content:
+                raise ValueError("Empty response from model")
+
+            # -- Attempt JSON parse; retry once on failure ----------------
             try:
-                response = self.client.chat.completions.create(
-                    model=self.model,
-                    messages=messages,
-                    response_format={"type": "json_object"},
-                    temperature=0.0
-                )
-                
-                latency = time.time() - start_time
-                logger.info(f"Groq LLM call succeeded in {latency:.2f}s")
-                
-                content = response.choices[0].message.content
-                if not content:
-                    raise ValueError("Empty response from model")
-
-                # -- Attempt JSON parse; retry once on failure ----------------
+                parsed = json.loads(content)
+            except json.JSONDecodeError:
+                logger.warning("LLM response was not valid JSON, attempting one retry.")
+                # Append a correction message and make one more call
+                messages.append({"role": "assistant", "content": content})
+                messages.append({"role": "user", "content": _JSON_RETRY_MESSAGE})
                 try:
-                    parsed = json.loads(content)
-                except json.JSONDecodeError:
-                    logger.warning("LLM response was not valid JSON, attempting one retry.")
-                    # Append a correction message and make one more call
-                    messages.append({"role": "assistant", "content": content})
-                    messages.append({"role": "user", "content": _JSON_RETRY_MESSAGE})
-                    try:
-                        retry_response = self.client.chat.completions.create(
-                            model=self.model,
-                            messages=messages,
-                            response_format={"type": "json_object"},
-                            temperature=0.0,
-                        )
-                        retry_content = retry_response.choices[0].message.content
-                        if not retry_content:
-                            raise ValueError("Empty retry response from model")
-                        parsed = json.loads(retry_content)
-                    except (json.JSONDecodeError, ValueError, Exception) as retry_err:
-                        logger.error("JSON retry also failed: %s", retry_err)
-                        return {
-                            "category": "Uncategorized",
-                            "reasoning": "llm_parse_error",
-                            "confidence": 0.0,
-                            "expense_pattern": "insufficient_data",
-                        }
+                    retry_response, _ = call_llm_with_fallback(
+                        messages=messages,
+                        response_format={"type": "json_object"},
+                        temperature=0.0,
+                    )
+                    retry_content = retry_response.choices[0].message.content
+                    if not retry_content:
+                        raise ValueError("Empty retry response from model")
+                    parsed = json.loads(retry_content)
+                except (json.JSONDecodeError, ValueError, LLMGatewayError, Exception) as retry_err:
+                    logger.error("JSON retry also failed: %s", retry_err)
+                    return {
+                        "category": "Uncategorized",
+                        "reasoning": "llm_parse_error",
+                        "confidence": 0.0,
+                        "expense_pattern": "insufficient_data",
+                    }
 
-                return _validate_response(parsed, known_categories)
-                
-            except groq.RateLimitError as e:
-                # Catch 429
-                latency = time.time() - start_time
-                if retries < max_retries:
-                    retry_after = 1.0 * (2 ** retries) # Default exponential backoff
-                    
-                    if e.response is not None:
-                        # Try to get retry-after header
-                        header_val = e.response.headers.get("retry-after")
-                        if header_val:
-                            try:
-                                retry_after = float(header_val)
-                            except ValueError:
-                                pass
-                                
-                    logger.info(f"Groq RateLimitError ({latency:.2f}s). Retrying in {retry_after}s...")
-                    time.sleep(retry_after)
-                    retries += 1
-                else:
-                    logger.error(f"Groq RateLimitError ({latency:.2f}s) after max retries.")
-                    return {"category": "Uncategorized", "reasoning": "llm_error", "confidence": 0.0, "expense_pattern": "one_off"}
-                    
-            except groq.InternalServerError as e:
-                # Catch 503
-                latency = time.time() - start_time
-                if retries < max_retries:
-                    retry_after = 1.0 * (2 ** retries)
-                    logger.info(f"Groq InternalServerError ({latency:.2f}s). Retrying in {retry_after}s...")
-                    time.sleep(retry_after)
-                    retries += 1
-                else:
-                    logger.error(f"Groq InternalServerError ({latency:.2f}s) after max retries.")
-                    return {"category": "Uncategorized", "reasoning": "llm_error", "confidence": 0.0, "expense_pattern": "one_off"}
-
-            except groq.APIConnectionError as e:
-                latency = time.time() - start_time
-                logger.error(f"Groq APIConnectionError ({latency:.2f}s): {e}")
-                return {"category": "Uncategorized", "reasoning": "llm_error", "confidence": 0.0, "expense_pattern": "one_off"}
-                
-            except Exception as e:
-                latency = time.time() - start_time
-                logger.error(f"Groq LLM error ({latency:.2f}s): {e}")
-                return {"category": "Uncategorized", "reasoning": "llm_error", "confidence": 0.0, "expense_pattern": "one_off"}
+            return _validate_response(parsed, known_categories)
+            
+        except Exception as e:
+            latency = time.time() - start_time
+            logger.error(f"Groq LLM categorization error ({latency:.2f}s): {e}")
+            return {"category": "Uncategorized", "reasoning": "llm_error", "confidence": 0.0, "expense_pattern": "one_off"}
 
 def get_llm_fallback_provider() -> LLMFallbackProvider:
     provider_name = os.environ.get("LLM_PROVIDER", "").lower()
@@ -411,3 +365,4 @@ def get_llm_fallback_provider() -> LLMFallbackProvider:
         return GroqFallbackProvider()
     else:
         raise NotImplementedError(f"LLM Provider '{provider_name}' is not supported.")
+

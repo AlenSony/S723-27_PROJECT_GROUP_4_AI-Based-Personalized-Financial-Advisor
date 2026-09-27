@@ -206,7 +206,7 @@ ASSESS_LOAN_AFFORDABILITY_SCHEMA = {
 # Tool: get_max_safe_loan
 # ---------------------------------------------------------------------------
 
-async def get_max_safe_loan(user_id: str, annual_interest_rate: float, tenure_months: int) -> dict:
+async def get_max_safe_loan(user_id: str, annual_interest_rate: float, tenure_months: int, target_foir: Optional[float] = None) -> dict:
     """Compute the maximum loan principal that keeps the user's FOIR at a safe level."""
     summaries = await get_monthly_summaries(user_id)
     financials = _extract_user_financials(summaries)
@@ -223,6 +223,7 @@ async def get_max_safe_loan(user_id: str, annual_interest_rate: float, tenure_mo
         essential_expense=financials["essential_expense"],
         annual_interest_rate=annual_interest_rate,
         tenure_months=tenure_months,
+        target_foir=target_foir,
     )
     return result
 
@@ -235,10 +236,96 @@ GET_MAX_SAFE_LOAN_SCHEMA = {
             "type": "object",
             "properties": {
                 "user_id": {"type": "string"},
-                "annual_interest_rate": {"type": "number", "description": "Annual interest rate as a percentage (e.g. 10.0)"},
-                "tenure_months": {"type": "integer", "description": "Loan tenure in months"}
+                "annual_interest_rate": {"type": "number", "description": "Annual interest rate as a percentage (e.g., 10.5 for 10.5%)"},
+                "tenure_months": {"type": "integer", "description": "Loan tenure in months (e.g., 3 years -> 36)"},
+                "target_foir": {"type": "number", "description": "Optional target Fixed Obligation to Income Ratio (FOIR) as a decimal (e.g., 40% -> 0.40). Use ONLY if the user explicitly specifies a FOIR override."}
             },
             "required": ["user_id", "annual_interest_rate", "tenure_months"]
+        }
+    }
+}
+
+
+# ---------------------------------------------------------------------------
+# Tool: get_loan_schemes_tool
+# ---------------------------------------------------------------------------
+
+async def get_loan_schemes_tool(user_id: str, loan_type: str, loan_amount: float, tenure_months: int) -> dict:
+    """Get ranked real-world loan scheme recommendations based on user eligibility."""
+    summaries = await get_monthly_summaries(user_id)
+    financials = _extract_user_financials(summaries)
+    
+    if financials["complete_month_count"] < 3:
+        return {"insufficient_data": True, "reason": "Need at least 3 complete months of data for loan recommendations."}
+        
+    from app.db.mongo import get_database
+    from app.agents.loan_based_recommendation_agent.loan_affordability import compute_emi
+    db = get_database()
+    cursor = db.loan_schemes.find({"loan_type": loan_type.lower()})
+    schemes = await cursor.to_list(length=100)
+    
+    valid_schemes = []
+    last_verified = "Unknown"
+    for s in schemes:
+        if s.get("min_income_monthly") is not None and financials["monthly_reliable_income"] < float(s["min_income_monthly"]):
+            continue
+        if s.get("loan_amount_min") is not None and loan_amount < float(s["loan_amount_min"]):
+            continue
+        if s.get("loan_amount_max") is not None and loan_amount > float(s["loan_amount_max"]):
+            continue
+        if s.get("tenure_min_months") is not None and tenure_months < int(s["tenure_min_months"]):
+            continue
+        if s.get("tenure_max_months") is not None and tenure_months > int(s["tenure_max_months"]):
+            continue
+            
+        rate = s.get("interest_rate_min") or s.get("interest_rate_max") or 10.0
+        emi = compute_emi(loan_amount, float(rate), tenure_months)
+        
+        if "last_verified_date" in s and s["last_verified_date"]:
+            last_verified = s["last_verified_date"]
+            
+        valid_schemes.append({
+            "institution": s.get("institution", "Unknown"),
+            "product_name": s.get("product_name", "Unknown"),
+            "interest_rate": float(rate),
+            "interest_rate_min": s.get("interest_rate_min"),
+            "interest_rate_max": s.get("interest_rate_max"),
+            "rate_type": s.get("rate_type", "floating"),
+            "processing_fee": s.get("processing_fee"),
+            "min_credit_score": s.get("min_credit_score"),
+            "min_income_monthly": s.get("min_income_monthly"),
+            "prepayment_charges": s.get("prepayment_charges"),
+            "source_url": s.get("source_url"),
+            "last_verified_date": s.get("last_verified_date"),
+            "emi": round(emi, 2),
+            "total_cost": round(emi * tenure_months, 2),
+            "special_features": s.get("special_features", [])
+        })
+        
+    valid_schemes.sort(key=lambda x: x["total_cost"])
+    top_schemes = valid_schemes[:5]
+    
+    disclaimer = f"Loan comparisons below are based on publicly available scheme data as of {last_verified} and are for informational purposes — always verify final rates and terms directly with the lender before applying."
+    
+    return {
+        "recommended_schemes": top_schemes,
+        "disclaimer": disclaimer
+    }
+
+GET_LOAN_SCHEMES_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "get_loan_schemes_tool",
+        "description": "Get real bank/NBFC loan scheme recommendations tailored to the user's eligibility and requested loan amount/tenure. Call this AFTER checking FOIR/capacity if the loan is affordable.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "user_id": {"type": "string"},
+                "loan_type": {"type": "string", "description": "Type of loan, e.g., 'personal', 'home', 'gold'"},
+                "loan_amount": {"type": "number"},
+                "tenure_months": {"type": "integer"}
+            },
+            "required": ["user_id", "loan_type", "loan_amount", "tenure_months"]
         }
     }
 }
@@ -499,6 +586,9 @@ async def get_category_transactions(
                 "is_expense": txn.get("is_expense", True),
             })
 
+        if len(matched) >= limit:
+            break
+            
     if not matched:
         return {
             "insufficient_data": True,
@@ -575,6 +665,7 @@ TOOL_FUNCTIONS = {
     "get_category_trend": get_category_trend,
     "assess_loan_affordability_tool": assess_loan_affordability_tool,
     "get_max_safe_loan": get_max_safe_loan,
+    "get_loan_schemes_tool": get_loan_schemes_tool,
     "get_risk_profile": get_risk_profile,
     "get_spending_analysis": get_spending_analysis,
     "get_category_transactions": get_category_transactions,
@@ -586,6 +677,7 @@ TOOL_SCHEMAS = [
     strip_user_id_from_schema(GET_CATEGORY_TREND_SCHEMA),
     strip_user_id_from_schema(ASSESS_LOAN_AFFORDABILITY_SCHEMA),
     strip_user_id_from_schema(GET_MAX_SAFE_LOAN_SCHEMA),
+    strip_user_id_from_schema(GET_LOAN_SCHEMES_SCHEMA),
     strip_user_id_from_schema(GET_RISK_PROFILE_SCHEMA),
     strip_user_id_from_schema(GET_SPENDING_ANALYSIS_SCHEMA),
     strip_user_id_from_schema(GET_CATEGORY_TRANSACTIONS_SCHEMA),

@@ -19,6 +19,7 @@ dependencies:
   fl_chart: ^0.69.0           # Bar / line charts for financial summary
   flutter_secure_storage: ^10.3.1
   http: ^1.6.0
+  url_launcher: ^6.3.2
 
 dev_dependencies:
   flutter_test:

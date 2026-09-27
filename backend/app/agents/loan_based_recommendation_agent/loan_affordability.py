@@ -26,6 +26,8 @@ TODO: Once a Risk Profiler agent exists (app/ml/risk_profiler.py), wire
       affordability level.
 """
 
+from typing import Optional
+
 # ── Named threshold constants ────────────────────────────────────────────────
 # These reflect Indian lending industry norms for FOIR-based assessment.
 # They are NOT fixed regulatory limits — adjust as real-world practice evolves.
@@ -215,6 +217,7 @@ def max_safe_loan_amount(
     essential_expense: float,
     annual_interest_rate: float,
     tenure_months: int,
+    target_foir: Optional[float] = None,
 ) -> dict:
     """Compute the maximum loan principal that keeps FOIR at or below
     the FOIR_CAUTION_THRESHOLD (the 'recommended' boundary — the safer
@@ -260,7 +263,8 @@ def max_safe_loan_amount(
         }
 
     # Maximum total obligations (including new EMI) at the safe threshold
-    max_total_obligations = monthly_reliable_income * FOIR_CAUTION_THRESHOLD
+    limit = target_foir if target_foir is not None else FOIR_CAUTION_THRESHOLD
+    max_total_obligations = monthly_reliable_income * limit
 
     # Room for a new EMI
     max_new_emi = max_total_obligations - existing_fixed_obligations

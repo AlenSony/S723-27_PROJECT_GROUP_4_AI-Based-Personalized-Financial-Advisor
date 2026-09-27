@@ -45,6 +45,7 @@ class StructuredResponseModel(BaseModel):
     follow_up_questions: List[str] = Field(default_factory=list)
     disclaimer_required: bool = True
     insufficient_data_note: Optional[str] = None
+    schemes: Optional[List[Dict[str, Any]]] = None
 
 class ChatMessageResponse(BaseModel):
     conversation_id: str

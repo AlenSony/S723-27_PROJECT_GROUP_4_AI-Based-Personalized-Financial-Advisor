@@ -43,7 +43,7 @@ version under which they were scored."""
 # The normalize_tolerance_score() function maps [13, 47] → [0, 100].
 
 RAW_SCORE_MIN = 13
-RAW_SCORE_MAX = 47
+RAW_SCORE_MAX = 51
 
 
 # ── Question definitions ────────────────────────────────────────────────────

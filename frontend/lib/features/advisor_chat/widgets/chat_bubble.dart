@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../models/chat_message.dart';
+import 'loan_scheme_card.dart';
 
 class ChatBubble extends StatefulWidget {
   const ChatBubble({
@@ -235,6 +236,11 @@ class _ChatBubbleState extends State<ChatBubble> {
                                 : null,
                           ),
                         ],
+                        if (message.structuredResponse?['schemes'] != null)
+                          ...((message.structuredResponse!['schemes'] as List)
+                              .take(5)
+                              .map((scheme) =>
+                                  LoanSchemeCard(scheme: scheme as Map<String, dynamic>))),
                       ],
                     ),
                   ),

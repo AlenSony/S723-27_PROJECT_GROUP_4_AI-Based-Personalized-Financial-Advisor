@@ -14,7 +14,7 @@ hypotheticals — it never recommends specific lenders, products, or rates.
 
 from typing import Optional, List
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
 from app.core.security import get_current_user
@@ -106,6 +106,34 @@ class InsufficientDataResponse(BaseModel):
     disclaimer: str
     complete_months_found: int
     required_months: int = MIN_COMPLETE_MONTHS
+
+class SchemeRecommendationRequest(BaseModel):
+    loan_type: str = Field(..., description="Type of loan, e.g., 'home', 'personal', 'gold'")
+    loan_amount: float = Field(..., gt=0)
+    tenure_months: int = Field(..., gt=0)
+
+class RecommendedScheme(BaseModel):
+    institution: str
+    product_name: str
+    interest_rate: float
+    interest_rate_min: Optional[float] = None
+    interest_rate_max: Optional[float] = None
+    rate_type: Optional[str] = "floating"
+    processing_fee: Optional[str] = None
+    min_credit_score: Optional[int] = None
+    min_income_monthly: Optional[float] = None
+    prepayment_charges: Optional[str] = None
+    emi: float
+    total_cost: float
+    special_features: List[str] = []
+    source_url: Optional[str] = None
+    last_verified_date: Optional[str] = None
+    reason_for_recommendation: Optional[str] = None
+
+class SchemeRecommendationResponse(BaseModel):
+    schemes: List[RecommendedScheme]
+    synthesis: str
+    disclaimer: str
 
 
 # ── Helper: extract user financial data from monthly summaries ───────────────
@@ -287,4 +315,200 @@ async def get_loan_capacity(
     return LoanCapacityResponse(
         scenarios=scenarios,
         disclaimer=DISCLAIMER,
+    )
+
+@router.post(
+    "/schemes",
+    response_model=SchemeRecommendationResponse | InsufficientDataResponse,
+    summary="Get ranked loan scheme recommendations based on financials"
+)
+async def get_loan_schemes(
+    body: SchemeRecommendationRequest,
+    current_user: UserOut = Depends(get_current_user),
+):
+    """Filter, rank, and synthesize real-world loan schemes deterministically."""
+    from app.db.mongo import get_database
+    from app.agents.loan_based_recommendation_agent.scheme_synthesis import synthesize_loan_schemes
+
+    summaries = await get_monthly_summaries(current_user.id)
+    financials = _extract_user_financials(summaries)
+
+    if financials["complete_month_count"] < MIN_COMPLETE_MONTHS:
+        return InsufficientDataResponse(
+            message=(
+                f"You need at least {MIN_COMPLETE_MONTHS} complete months of "
+                f"financial data to get loan recommendations. "
+                f"You currently have {financials['complete_month_count']}."
+            ),
+            disclaimer=DISCLAIMER,
+            complete_months_found=financials["complete_month_count"],
+        )
+
+    db = get_database()
+    query_type = body.loan_type.lower()
+    mongo_query = (
+        {"loan_type": {"$in": ["vehicle_four_wheeler", "vehicle_two_wheeler", "car"]}}
+        if query_type in ["car", "vehicle", "auto", "vehicle_four_wheeler"]
+        else {"loan_type": query_type}
+    )
+    cursor = db.loan_schemes.find(mongo_query)
+    schemes = await cursor.to_list(length=100)
+
+    # 1. Filter and Calculate
+    valid_schemes = []
+    for s in schemes:
+        # Check income eligibility
+        if s.get("min_income_monthly") is not None:
+            if financials["monthly_reliable_income"] < float(s["min_income_monthly"]):
+                continue
+                
+        # Check loan amount limits
+        if s.get("loan_amount_min") is not None and body.loan_amount < float(s["loan_amount_min"]):
+            continue
+        if s.get("loan_amount_max") is not None and body.loan_amount > float(s["loan_amount_max"]):
+            continue
+
+        # Check tenure limits
+        if s.get("tenure_min_months") is not None and body.tenure_months < int(s["tenure_min_months"]):
+            continue
+        if s.get("tenure_max_months") is not None and body.tenure_months > int(s["tenure_max_months"]):
+            continue
+
+        rate = s.get("interest_rate_min") or s.get("interest_rate_max") or 10.0
+        
+        emi = compute_emi(body.loan_amount, float(rate), body.tenure_months)
+        total_cost = emi * body.tenure_months
+
+        valid_schemes.append({
+            "institution": s.get("institution", "Unknown"),
+            "product_name": s.get("product_name", "Unknown"),
+            "interest_rate": float(rate),
+            "emi": emi,
+            "total_cost": total_cost,
+            "special_features": s.get("special_features", []),
+            "source_url": s.get("source_url")
+        })
+
+    # 2. Rank deterministically (by lowest total cost)
+    valid_schemes.sort(key=lambda x: x["total_cost"])
+
+    # Cap to top 5
+    top_schemes = valid_schemes[:5]
+
+    # 3. Synthesize with LLM
+    from app.db.risk_profile_repository import get_current_risk_profile
+    profile = await get_current_risk_profile(current_user.id)
+    risk_category = profile.get("final_category", "Unknown") if profile else "Unknown"
+
+    synthesis, updated_schemes = synthesize_loan_schemes(
+        schemes=top_schemes,
+        risk_profile=risk_category,
+        monthly_income=financials.get("monthly_reliable_income", 0.0),
+        existing_emi=financials.get("existing_fixed_obligations", 0.0),
+        loan_purpose=body.loan_type
+    )
+
+    recommended_schemes = [RecommendedScheme(**s) for s in updated_schemes]
+    
+    last_verified = "Unknown"
+    for s in schemes:
+        if "last_verified_date" in s and s["last_verified_date"]:
+            last_verified = s["last_verified_date"]
+            break
+            
+    dynamic_disclaimer = f"Loan comparisons below are based on publicly available scheme data as of {last_verified} and are for informational purposes — always verify final rates and terms directly with the lender before applying."
+
+    return SchemeRecommendationResponse(
+        schemes=recommended_schemes,
+        synthesis=synthesis,
+        disclaimer=dynamic_disclaimer
+    )
+
+@router.get(
+    "/all-schemes",
+    response_model=SchemeRecommendationResponse | InsufficientDataResponse,
+    summary="Get all applicable loan schemes"
+)
+async def get_all_loan_schemes(
+    loan_type: str = Query(..., description="Type of loan, e.g., 'home', 'personal', 'gold'"),
+    loan_amount: float = Query(..., gt=0),
+    tenure_months: int = Query(..., gt=0),
+    current_user: UserOut = Depends(get_current_user),
+):
+    """Filter and calculate EMI for all real-world loan schemes without LLM synthesis."""
+    from app.db.mongo import get_database
+
+    summaries = await get_monthly_summaries(current_user.id)
+    financials = _extract_user_financials(summaries)
+
+    if financials["complete_month_count"] < MIN_COMPLETE_MONTHS:
+        return InsufficientDataResponse(
+            message=(
+                f"You need at least {MIN_COMPLETE_MONTHS} complete months of "
+                f"financial data to get loan recommendations. "
+                f"You currently have {financials['complete_month_count']}."
+            ),
+            disclaimer=DISCLAIMER,
+            complete_months_found=financials["complete_month_count"],
+        )
+
+    db = get_database()
+    query_type = loan_type.lower()
+    mongo_query = (
+        {"loan_type": {"$in": ["vehicle_four_wheeler", "vehicle_two_wheeler", "car"]}}
+        if query_type in ["car", "vehicle", "auto", "vehicle_four_wheeler"]
+        else {"loan_type": query_type}
+    )
+    cursor = db.loan_schemes.find(mongo_query)
+    schemes = await cursor.to_list(length=100)
+
+    valid_schemes = []
+    for s in schemes:
+        if s.get("min_income_monthly") is not None:
+            if financials["monthly_reliable_income"] < float(s["min_income_monthly"]):
+                continue
+                
+        if s.get("loan_amount_min") is not None and loan_amount < float(s["loan_amount_min"]):
+            continue
+        if s.get("loan_amount_max") is not None and loan_amount > float(s["loan_amount_max"]):
+            continue
+
+        if s.get("tenure_min_months") is not None and tenure_months < int(s["tenure_min_months"]):
+            continue
+        if s.get("tenure_max_months") is not None and tenure_months > int(s["tenure_max_months"]):
+            continue
+
+        rate = s.get("interest_rate_min") or s.get("interest_rate_max") or 10.0
+        
+        emi = compute_emi(loan_amount, float(rate), tenure_months)
+        total_cost = emi * tenure_months
+
+        valid_schemes.append({
+            "institution": s.get("institution", "Unknown"),
+            "product_name": s.get("product_name", "Unknown"),
+            "interest_rate": float(rate),
+            "emi": emi,
+            "total_cost": total_cost,
+            "special_features": s.get("special_features", []),
+            "source_url": s.get("source_url"),
+            "reason_for_recommendation": None
+        })
+
+    # Sort deterministically by lowest total cost
+    valid_schemes.sort(key=lambda x: x["total_cost"])
+
+    recommended_schemes = [RecommendedScheme(**s) for s in valid_schemes]
+    
+    last_verified = "Unknown"
+    for s in schemes:
+        if "last_verified_date" in s and s["last_verified_date"]:
+            last_verified = s["last_verified_date"]
+            break
+            
+    dynamic_disclaimer = f"Loan catalog based on publicly available scheme data as of {last_verified} and is for informational purposes — always verify final rates and terms directly with the lender before applying."
+
+    return SchemeRecommendationResponse(
+        schemes=recommended_schemes,
+        synthesis="Browse all available loan options below.",
+        disclaimer=dynamic_disclaimer
     )

@@ -12,12 +12,19 @@ from bson import ObjectId
 
 
 VALID_RESPONSES = {
-    "age_bracket": "under_30",
-    "time_horizon": "over_10_years",
-    "dependents": "none",
-    "market_drop_reaction": "buy_more",
-    "primary_goal": "maximize_growth",
-    "investment_experience": "experienced",
+    "gl01_guaranteed_vs_gamble": "equal_chance_5000",
+    "gl02_risk_comfort": "totally_comfortable",
+    "gl03_investment_experience": "very_experienced",
+    "gl04_risk_vs_return": "above_avg_risk_above_avg_return",
+    "gl05_investment_knowledge": "extensive",
+    "gl06_portfolio_loss_reaction": "buy_more",
+    "gl07_income_stability": "very_stable",
+    "gl08_time_horizon": "over_10_years",
+    "gl09_insurance_coverage": "more_than_adequate",
+    "gl10_emergency_fund": "over_6_months",
+    "gl11_borrow_to_invest": "strongly_agree",
+    "gl12_speculative_investments": "frequently",
+    "gl13_life_stage": "early_career_no_dependents",
 }
 
 
@@ -30,7 +37,7 @@ class TestQuestionnaireEndpoint:
         data = resp.json()
         assert "version" in data
         assert "questions" in data
-        assert len(data["questions"]) == 6
+        assert len(data["questions"]) == 13
 
         q = data["questions"][0]
         assert "id" in q
@@ -66,7 +73,7 @@ class TestAuthRequired:
 class TestValidation:
     def test_assess_rejects_incomplete_responses(self, client, auth_headers):
         incomplete = dict(VALID_RESPONSES)
-        del incomplete["primary_goal"]
+        del incomplete["gl01_guaranteed_vs_gamble"]
 
         resp = client.post(
             "/risk-profile/assess",
@@ -74,17 +81,17 @@ class TestValidation:
             headers=auth_headers,
         )
         assert resp.status_code == 400
-        assert "primary_goal" in resp.json()["detail"]
+        assert "gl01_guaranteed_vs_gamble" in resp.json()["detail"]
 
     def test_assess_rejects_invalid_option(self, client, auth_headers):
-        invalid = dict(VALID_RESPONSES, age_bracket="under_10")
+        invalid = dict(VALID_RESPONSES, gl01_guaranteed_vs_gamble="magic_option")
         resp = client.post(
             "/risk-profile/assess",
             json={"tolerance_responses": invalid},
             headers=auth_headers,
         )
         assert resp.status_code == 400
-        assert "age_bracket" in resp.json()["detail"]
+        assert "gl01_guaranteed_vs_gamble" in resp.json()["detail"]
 
 
 # ── Insufficient Data (New User with No Statements) ───────────────────────────
@@ -164,12 +171,19 @@ class TestUserWithFinancialHistory:
     def test_assess_computes_both_scores(self, client, user_with_financial_history):
         # Conservative tolerance questionnaire answers
         cons_responses = {
-            "age_bracket": "over_60",
-            "time_horizon": "under_2_years",
-            "dependents": "three_or_more",
-            "market_drop_reaction": "sell_everything",
-            "primary_goal": "preserve_capital",
-            "investment_experience": "none",
+            "gl01_guaranteed_vs_gamble": "sure_1000",
+            "gl02_risk_comfort": "not_comfortable",
+            "gl03_investment_experience": "not_at_all",
+            "gl04_risk_vs_return": "least_risk_least_return",
+            "gl05_investment_knowledge": "nothing",
+            "gl06_portfolio_loss_reaction": "sell_all",
+            "gl07_income_stability": "very_unstable",
+            "gl08_time_horizon": "under_1_year",
+            "gl09_insurance_coverage": "none",
+            "gl10_emergency_fund": "none",
+            "gl11_borrow_to_invest": "strongly_disagree",
+            "gl12_speculative_investments": "never",
+            "gl13_life_stage": "near_retirement_dependents",
         }
         resp = client.post(
             "/risk-profile/assess",
@@ -181,7 +195,7 @@ class TestUserWithFinancialHistory:
         assert data["tolerance_category"] == "Conservative"
         # User has high savings (total 120k / 25k = 4.8 months -> Moderate), low debt (10k / 80k = 12.5% -> Aggressive), stable income
         assert data["capacity_category"] in ("Moderate", "Aggressive")
-        # Reconciliation: more conservative wins -> Conservative!
-        assert data["final_category"] == "Conservative"
+        # Reconciliation: 50/50 blend between 0 (Conservative) and high capacity -> Moderate
+        assert data["final_category"] == "Moderate"
         assert data["mismatch"] is True
         assert data["used_tolerance_only"] is False

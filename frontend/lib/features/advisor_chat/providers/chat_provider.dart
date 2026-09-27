@@ -82,9 +82,8 @@ class ChatNotifier extends StateNotifier<ChatState> {
 
   /// System intro message shown at the start of every new conversation.
   static const _introContent =
-      'I can help explain your spending patterns and recommendations. '
-      'I don\'t provide specific investment or loan product advice — '
-      'for that, please consult a licensed advisor.';
+      'I can help explain your spending patterns and recommend loan schemes '
+      'based on your financial history.';
 
 
   /// Initialize chat state. Called when the chat screen opens.

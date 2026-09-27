@@ -49,3 +49,110 @@ final loanCapacityProvider = FutureProvider.autoDispose<LoanCapacityResponse?>((
     throw Exception('Failed to load loan capacity');
   }
 });
+
+class RecommendedScheme {
+  final String institution;
+  final String productName;
+  final double interestRate;
+  final double emi;
+  final double totalCost;
+  final List<String> specialFeatures;
+  final String? sourceUrl;
+  final String reasonForRecommendation;
+
+  RecommendedScheme({
+    required this.institution,
+    required this.productName,
+    required this.interestRate,
+    required this.emi,
+    required this.totalCost,
+    required this.specialFeatures,
+    this.sourceUrl,
+    required this.reasonForRecommendation,
+  });
+
+  factory RecommendedScheme.fromJson(Map<String, dynamic> json) {
+    return RecommendedScheme(
+      institution: json['institution'] as String? ?? 'Unknown',
+      productName: json['product_name'] as String? ?? 'Unknown',
+      interestRate: (json['interest_rate'] as num?)?.toDouble() ?? 0.0,
+      emi: (json['emi'] as num?)?.toDouble() ?? 0.0,
+      totalCost: (json['total_cost'] as num?)?.toDouble() ?? 0.0,
+      specialFeatures: (json['special_features'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [],
+      sourceUrl: json['source_url'] as String?,
+      reasonForRecommendation: json['reason_for_recommendation'] as String? ?? '',
+    );
+  }
+}
+
+class SchemeRecommendationResponse {
+  final List<RecommendedScheme> schemes;
+  final String synthesis;
+  final String disclaimer;
+
+  SchemeRecommendationResponse({
+    required this.schemes,
+    required this.synthesis,
+    required this.disclaimer,
+  });
+
+  factory SchemeRecommendationResponse.fromJson(Map<String, dynamic> json) {
+    return SchemeRecommendationResponse(
+      schemes: (json['schemes'] as List<dynamic>?)
+              ?.map((e) => RecommendedScheme.fromJson(e as Map<String, dynamic>))
+              .toList() ??
+          const [],
+      synthesis: json['synthesis'] as String? ?? '',
+      disclaimer: json['disclaimer'] as String? ?? '',
+    );
+  }
+}
+
+final schemeRecommendationProvider = FutureProvider.autoDispose.family<SchemeRecommendationResponse?, Map<String, dynamic>>((ref, params) async {
+  final authState = ref.watch(authProvider);
+  final token = authState is AuthAuthenticated ? authState.token : null;
+  if (token == null) return null;
+
+  final url = Uri.parse('${ApiEndpoints.baseUrl}/loan-recommendation/schemes');
+  final response = await http.post(
+    url,
+    headers: {
+      'Authorization': 'Bearer $token',
+      'Content-Type': 'application/json',
+    },
+    body: json.encode(params),
+  );
+
+  if (response.statusCode == 200) {
+    return SchemeRecommendationResponse.fromJson(json.decode(response.body));
+  } else if (response.statusCode == 422) {
+    throw Exception('Invalid parameters for scheme recommendation.');
+  } else {
+    throw Exception('Failed to load recommended schemes');
+  }
+});
+
+final allSchemesProvider = FutureProvider.autoDispose.family<SchemeRecommendationResponse?, Map<String, dynamic>>((ref, params) async {
+  final authState = ref.watch(authProvider);
+  final token = authState is AuthAuthenticated ? authState.token : null;
+  if (token == null) return null;
+
+  final query = params.entries.map((e) => '${e.key}=${e.value}').join('&');
+  final url = Uri.parse('${ApiEndpoints.baseUrl}/loan-recommendation/all-schemes?$query');
+  
+  final response = await http.get(
+    url,
+    headers: {
+      'Authorization': 'Bearer $token',
+      'Content-Type': 'application/json',
+    },
+  );
+
+  if (response.statusCode == 200) {
+    return SchemeRecommendationResponse.fromJson(json.decode(response.body));
+  } else if (response.statusCode == 422) {
+    throw Exception('Invalid parameters for all schemes.');
+  } else {
+    throw Exception('Failed to load all schemes');
+  }
+});

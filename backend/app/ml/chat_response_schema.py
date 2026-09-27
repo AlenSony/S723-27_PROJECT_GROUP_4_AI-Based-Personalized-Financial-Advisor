@@ -15,6 +15,7 @@ class ChatResponseStructure(TypedDict):
     follow_up_questions: List[str]
     disclaimer_required: bool
     insufficient_data_note: Optional[str]
+    schemes: Optional[List[Dict[str, Any]]]
 
 def get_minimal_safe_structure(reason: str = "I couldn't process that clearly - could you rephrase?") -> ChatResponseStructure:
     """Returns a minimal safe structure when parsing fails."""
@@ -24,7 +25,8 @@ def get_minimal_safe_structure(reason: str = "I couldn't process that clearly - 
         "suggested_actions": [],
         "follow_up_questions": [],
         "disclaimer_required": False,
-        "insufficient_data_note": None
+        "insufficient_data_note": None,
+        "schemes": None
     }
 
 def validate_chat_response(
@@ -95,5 +97,6 @@ def validate_chat_response(
         "suggested_actions": valid_actions,
         "follow_up_questions": valid_questions,
         "disclaimer_required": disclaimer_required,
-        "insufficient_data_note": insufficient_data_note
+        "insufficient_data_note": insufficient_data_note,
+        "schemes": parsed.get("schemes")
     }

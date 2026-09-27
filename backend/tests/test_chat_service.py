@@ -1,9 +1,14 @@
 import json
 import pytest
-from unittest.mock import AsyncMock, MagicMock
-from groq import RateLimitError
+from unittest.mock import AsyncMock, MagicMock, patch
+from app.services.llm_gateway import LLMGatewayError
 
 from app.services.chat_service import handle_chat_message, MAX_TOOL_CALL_ROUNDS
+
+
+def _wrap_as_gateway_response(mock_response, model_id="llama-3.3-70b-versatile"):
+    """Wrap a mock response to return as a (response, model_id) tuple like the gateway."""
+    return (mock_response, model_id)
 
 
 @pytest.fixture
@@ -21,21 +26,23 @@ def mock_chat_deps(monkeypatch):
     monkeypatch.setattr("app.services.chat_service.get_chat_rate_limiter", lambda: limiter)
     monkeypatch.setenv("GROQ_API_KEY", "test_key")
     
-    mock_client = MagicMock()
-    monkeypatch.setattr("app.services.chat_service.Groq", lambda **kwargs: mock_client)
+    # Mock the gateway's call_llm_with_fallback instead of the Groq client directly
+    mock_llm_call = MagicMock()
+    monkeypatch.setattr("app.services.chat_service.call_llm_with_fallback", mock_llm_call)
     
     return {
         "get_conv": mock_get,
         "create_conv": mock_create,
         "append_msg": mock_append,
         "limiter": limiter,
-        "client": mock_client,
+        "llm_call": mock_llm_call,
     }
+
 
 
 @pytest.mark.anyio
 async def test_direct_reply(mock_chat_deps):
-    mock_client = mock_chat_deps["client"]
+    mock_llm_call = mock_chat_deps["llm_call"]
     
     # Setup mock Groq response (no tool calls, returns strict JSON)
     mock_message = MagicMock()
@@ -55,7 +62,7 @@ async def test_direct_reply(mock_chat_deps):
     mock_response = MagicMock()
     mock_response.choices = [mock_choice]
     
-    mock_client.chat.completions.create.return_value = mock_response
+    mock_llm_call.return_value = _wrap_as_gateway_response(mock_response)
 
     result = await handle_chat_message("user123", "Hi", None, None)
     
@@ -66,7 +73,7 @@ async def test_direct_reply(mock_chat_deps):
 
 @pytest.mark.anyio
 async def test_single_tool_call(mock_chat_deps, monkeypatch):
-    mock_client = mock_chat_deps["client"]
+    mock_llm_call = mock_chat_deps["llm_call"]
     
     mock_tool = AsyncMock(return_value={"monthly": []})
     monkeypatch.setitem(
@@ -112,7 +119,10 @@ async def test_single_tool_call(mock_chat_deps, monkeypatch):
     mock_response_2 = MagicMock()
     mock_response_2.choices = [mock_choice_2]
     
-    mock_client.chat.completions.create.side_effect = [mock_response_1, mock_response_2]
+    mock_llm_call.side_effect = [
+        _wrap_as_gateway_response(mock_response_1),
+        _wrap_as_gateway_response(mock_response_2),
+    ]
     
     result = await handle_chat_message("user123", "Get summary", None, None)
     
@@ -123,7 +133,7 @@ async def test_single_tool_call(mock_chat_deps, monkeypatch):
 
 @pytest.mark.anyio
 async def test_loop_cap(mock_chat_deps, monkeypatch):
-    mock_client = mock_chat_deps["client"]
+    mock_llm_call = mock_chat_deps["llm_call"]
     
     from app.services import chat_service
     mock_tool = AsyncMock(return_value={"monthly": []})
@@ -151,18 +161,21 @@ async def test_loop_cap(mock_chat_deps, monkeypatch):
         return resp
     
     # Return different tool calls up to MAX_TOOL_CALL_ROUNDS
-    mock_client.chat.completions.create.side_effect = [make_tool_call_response(i) for i in range(MAX_TOOL_CALL_ROUNDS + 1)]
+    mock_llm_call.side_effect = [
+        _wrap_as_gateway_response(make_tool_call_response(i))
+        for i in range(MAX_TOOL_CALL_ROUNDS + 1)
+    ]
     
     result = await handle_chat_message("user123", "Loop me", None, None)
     
     # Should exit after MAX_TOOL_CALL_ROUNDS with fallback
     assert result["reply"] == "I'm having trouble answering that - could you rephrase?"
-    assert mock_client.chat.completions.create.call_count == MAX_TOOL_CALL_ROUNDS
+    assert mock_llm_call.call_count == MAX_TOOL_CALL_ROUNDS
 
 
 @pytest.mark.anyio
 async def test_context_injection(mock_chat_deps, monkeypatch):
-    mock_client = mock_chat_deps["client"]
+    mock_llm_call = mock_chat_deps["llm_call"]
     monkeypatch.setattr("app.services.chat_service._get_recommendation_evidence", lambda rec_id: {"some_data": 123})
     
     mock_message = MagicMock()
@@ -180,13 +193,13 @@ async def test_context_injection(mock_chat_deps, monkeypatch):
     mock_response = MagicMock()
     mock_response.choices = [mock_choice]
     
-    mock_client.chat.completions.create.return_value = mock_response
+    mock_llm_call.return_value = _wrap_as_gateway_response(mock_response)
     
     await handle_chat_message("user123", "Hi", None, {"recommendation_id": "rec-1"})
     
-    # Verify the ephemeral messages sent to Groq included the context
-    call_args = mock_client.chat.completions.create.call_args[1]
-    messages = call_args["messages"]
+    # Verify the ephemeral messages sent to the gateway included the context
+    call_kwargs = mock_llm_call.call_args
+    messages = call_kwargs.kwargs.get("messages") or call_kwargs[1].get("messages")
     
     assert "Context for this turn" in messages[1]["content"]
     assert "rec-1" in messages[1]["content"]
@@ -194,20 +207,19 @@ async def test_context_injection(mock_chat_deps, monkeypatch):
 
 @pytest.mark.anyio
 async def test_rate_limit_error_handling(mock_chat_deps):
-    mock_client = mock_chat_deps["client"]
-    mock_client.chat.completions.create.side_effect = RateLimitError(
-        message="Rate limited", response=MagicMock(), body={}
-    )
+    """When the LLM gateway exhausts all models, chat_service returns a friendly error."""
+    mock_llm_call = mock_chat_deps["llm_call"]
+    mock_llm_call.side_effect = LLMGatewayError("All models failed", errors=[])
     
     result = await handle_chat_message("user123", "Hi", None, None)
     
-    assert "rate limit" in result["reply"].lower()
+    assert "trouble connecting" in result["reply"].lower()
 
 
 @pytest.mark.anyio
 async def test_multi_turn_history_persistence(mock_chat_deps):
     """Test that turn 2 with existing conversation_id properly appends to existing messages."""
-    mock_client = mock_chat_deps["client"]
+    mock_llm_call = mock_chat_deps["llm_call"]
     mock_get = mock_chat_deps["get_conv"]
     mock_append = mock_chat_deps["append_msg"]
     
@@ -248,7 +260,7 @@ async def test_multi_turn_history_persistence(mock_chat_deps):
     mock_choice = MagicMock()
     mock_choice.message = mock_message
     mock_response = MagicMock(choices=[mock_choice])
-    mock_client.chat.completions.create.return_value = mock_response
+    mock_llm_call.return_value = _wrap_as_gateway_response(mock_response)
     
     result = await handle_chat_message("user123", "Turn 2 prompt", conversation_id="conv_existing", context=None)
     
@@ -269,7 +281,7 @@ async def test_multi_turn_history_persistence(mock_chat_deps):
 
 @pytest.mark.anyio
 async def test_handle_chat_message_drops_hallucinated_figures(mock_chat_deps, monkeypatch):
-    mock_client = mock_chat_deps["client"]
+    mock_llm_call = mock_chat_deps["llm_call"]
     from app.services import chat_service
     mock_tool = AsyncMock(return_value={"monthly": []})
     monkeypatch.setitem(chat_service.TOOL_FUNCTIONS, "get_monthly_summary", mock_tool)
@@ -300,9 +312,9 @@ async def test_handle_chat_message_drops_hallucinated_figures(mock_chat_deps, mo
     }
     text_msg.content = json.dumps(structured_content)
     
-    mock_client.chat.completions.create.side_effect = [
-        MagicMock(choices=[MagicMock(message=tool_call_msg)]),
-        MagicMock(choices=[MagicMock(message=text_msg)])
+    mock_llm_call.side_effect = [
+        _wrap_as_gateway_response(MagicMock(choices=[MagicMock(message=tool_call_msg)])),
+        _wrap_as_gateway_response(MagicMock(choices=[MagicMock(message=text_msg)])),
     ]
     
     result = await handle_chat_message("user123", "Hello", None, None)
@@ -311,4 +323,5 @@ async def test_handle_chat_message_drops_hallucinated_figures(mock_chat_deps, mo
     structured_response = result["structured_response"]
     assert len(structured_response["key_figures"]) == 1
     assert structured_response["key_figures"][0]["source_tool"] == "get_monthly_summary"
+
 

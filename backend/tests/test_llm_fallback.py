@@ -270,12 +270,13 @@ class TestValidateResponse:
 # ---------------------------------------------------------------------------
 
 class TestGroqFallbackCategorize:
+    """Tests for GroqFallbackProvider.categorize with mocked LLM gateway."""
+
     def test_successful_categorization(self, provider, known_categories):
-        with patch.object(
-            provider.client.chat.completions,
-            "create",
-            return_value=create_mock_response(),
-        ) as mock_create:
+        with patch(
+            "app.services.llm_gateway.call_llm_with_fallback",
+            return_value=(create_mock_response(), "openai/gpt-oss-120b"),
+        ) as mock_call:
             res = provider.categorize(
                 description="Swiggy Order",
                 memo=None,
@@ -286,13 +287,12 @@ class TestGroqFallbackCategorize:
             assert res["confidence"] == 0.9
             assert res["reasoning"] == "test"
             assert res["expense_pattern"] == "daily_routine"
-            mock_create.assert_called_once()
+            mock_call.assert_called_once()
 
     def test_invalid_category_fallback(self, provider, known_categories):
-        with patch.object(
-            provider.client.chat.completions,
-            "create",
-            return_value=create_mock_response(category="AlienCategory"),
+        with patch(
+            "app.services.llm_gateway.call_llm_with_fallback",
+            return_value=(create_mock_response(category="AlienCategory"), "test-model"),
         ):
             res = provider.categorize(
                 description="Swiggy Order",
@@ -310,11 +310,10 @@ class TestGroqFallbackCategorize:
             "Time-of-day distribution: evening accounts for 65% of payments.\n"
             "Amount consistency: low variance, average amount 250.00 INR."
         )
-        with patch.object(
-            provider.client.chat.completions,
-            "create",
-            return_value=create_mock_response(),
-        ) as mock_create:
+        with patch(
+            "app.services.llm_gateway.call_llm_with_fallback",
+            return_value=(create_mock_response(), "test-model"),
+        ) as mock_call:
             provider.categorize(
                 description="UPI/ravi@okaxis",
                 memo=None,
@@ -322,7 +321,7 @@ class TestGroqFallbackCategorize:
                 known_categories=known_categories,
                 pattern_summary=pattern,
             )
-            sent_messages = mock_create.call_args[1].get("messages") or mock_create.call_args[0][0]
+            sent_messages = mock_call.call_args[1].get("messages") or mock_call.call_args[0][0]
             # The user message is the last message
             user_msg = sent_messages[-1]["content"]
             assert "## Payee history" in user_msg
@@ -330,11 +329,10 @@ class TestGroqFallbackCategorize:
 
     def test_prompt_includes_insufficient_data_when_no_profile(self, provider, known_categories):
         """When pattern_summary is None, the exact insufficient data string must appear."""
-        with patch.object(
-            provider.client.chat.completions,
-            "create",
-            return_value=create_mock_response(),
-        ) as mock_create:
+        with patch(
+            "app.services.llm_gateway.call_llm_with_fallback",
+            return_value=(create_mock_response(), "test-model"),
+        ) as mock_call:
             provider.categorize(
                 description="UPI/ravi@okaxis",
                 memo=None,
@@ -342,7 +340,7 @@ class TestGroqFallbackCategorize:
                 known_categories=known_categories,
                 pattern_summary=None,
             )
-            sent_messages = mock_create.call_args[1].get("messages") or mock_create.call_args[0][0]
+            sent_messages = mock_call.call_args[1].get("messages") or mock_call.call_args[0][0]
             user_msg = sent_messages[-1]["content"]
             assert _INSUFFICIENT_DATA_STRING in user_msg
 
@@ -351,11 +349,13 @@ class TestGroqFallbackCategorize:
         bad_resp_1 = create_raw_mock_response("{ malformed json")
         bad_resp_2 = create_raw_mock_response("still not json {{{")
 
-        with patch.object(
-            provider.client.chat.completions,
-            "create",
-            side_effect=[bad_resp_1, bad_resp_2],
-        ) as mock_create:
+        with patch(
+            "app.services.llm_gateway.call_llm_with_fallback",
+            side_effect=[
+                (bad_resp_1, "test-model"),
+                (bad_resp_2, "test-model"),
+            ],
+        ) as mock_call:
             res = provider.categorize(
                 description="Swiggy Order",
                 memo=None,
@@ -363,7 +363,7 @@ class TestGroqFallbackCategorize:
                 known_categories=known_categories,
             )
             # Exactly 2 API calls: original + 1 JSON retry
-            assert mock_create.call_count == 2
+            assert mock_call.call_count == 2
             assert res["category"] == "Uncategorized"
             assert res["reasoning"] == "llm_parse_error"
             assert res["expense_pattern"] == "insufficient_data"
@@ -379,26 +379,27 @@ class TestGroqFallbackCategorize:
             expense_pattern="daily_routine",
         )
 
-        with patch.object(
-            provider.client.chat.completions,
-            "create",
-            side_effect=[bad_resp, good_resp],
-        ) as mock_create:
+        with patch(
+            "app.services.llm_gateway.call_llm_with_fallback",
+            side_effect=[
+                (bad_resp, "test-model"),
+                (good_resp, "test-model"),
+            ],
+        ) as mock_call:
             res = provider.categorize(
                 description="Swiggy Order",
                 memo=None,
                 few_shot_examples=[],
                 known_categories=known_categories,
             )
-            assert mock_create.call_count == 2
+            assert mock_call.call_count == 2
             assert res["category"] == "Food & Delivery"
             assert res["reasoning"] == "retry success"
 
     def test_invalid_expense_pattern_defaults(self, provider, known_categories):
-        with patch.object(
-            provider.client.chat.completions,
-            "create",
-            return_value=create_mock_response(expense_pattern="bogus"),
+        with patch(
+            "app.services.llm_gateway.call_llm_with_fallback",
+            return_value=(create_mock_response(expense_pattern="bogus"), "test-model"),
         ):
             res = provider.categorize(
                 description="Test",
@@ -410,10 +411,9 @@ class TestGroqFallbackCategorize:
 
     def test_all_valid_expense_patterns_accepted(self, provider, known_categories):
         for pattern in VALID_EXPENSE_PATTERNS:
-            with patch.object(
-                provider.client.chat.completions,
-                "create",
-                return_value=create_mock_response(expense_pattern=pattern),
+            with patch(
+                "app.services.llm_gateway.call_llm_with_fallback",
+                return_value=(create_mock_response(expense_pattern=pattern), "test-model"),
             ):
                 res = provider.categorize(
                     description="Test",
@@ -425,10 +425,9 @@ class TestGroqFallbackCategorize:
 
     def test_reasoning_truncated_in_full_flow(self, provider, known_categories):
         long_reason = "X" * 500
-        with patch.object(
-            provider.client.chat.completions,
-            "create",
-            return_value=create_mock_response(reasoning=long_reason),
+        with patch(
+            "app.services.llm_gateway.call_llm_with_fallback",
+            return_value=(create_mock_response(reasoning=long_reason), "test-model"),
         ):
             res = provider.categorize(
                 description="Test",
@@ -439,10 +438,9 @@ class TestGroqFallbackCategorize:
             assert len(res["reasoning"]) == 300
 
     def test_confidence_clamped_in_full_flow(self, provider, known_categories):
-        with patch.object(
-            provider.client.chat.completions,
-            "create",
-            return_value=create_mock_response(confidence=2.5),
+        with patch(
+            "app.services.llm_gateway.call_llm_with_fallback",
+            return_value=(create_mock_response(confidence=2.5), "test-model"),
         ):
             res = provider.categorize(
                 description="Test",
@@ -453,48 +451,43 @@ class TestGroqFallbackCategorize:
             assert res["confidence"] == 1.0
 
     def test_network_timeout_error(self, provider, known_categories):
-        with patch.object(
-            provider.client.chat.completions,
-            "create",
-            side_effect=groq.APIConnectionError(request=Mock()),
+        """Gateway exceptions are caught and return graceful fallback."""
+        from app.services.llm_gateway import LLMGatewayError
+        with patch(
+            "app.services.llm_gateway.call_llm_with_fallback",
+            side_effect=LLMGatewayError("All models failed"),
         ):
             res = provider.categorize("Test", None, [], known_categories)
             assert res["category"] == "Uncategorized"
             assert res["reasoning"] == "llm_error"
 
-    @patch("time.sleep")  # Don't actually sleep in tests
-    def test_rate_limit_retry(self, mock_sleep, provider, known_categories):
-        # First call throws RateLimitError, second call succeeds
-        mock_rate_limit_err = groq.RateLimitError(
-            "Rate limit",
-            response=Mock(headers={"retry-after": "1.0"}),
-            body={},
-        )
-        with patch.object(
-            provider.client.chat.completions,
-            "create",
-            side_effect=[mock_rate_limit_err, create_mock_response()],
+    def test_rate_limit_handled_by_gateway(self, provider, known_categories):
+        """Rate limits are now handled by the gateway transparently.
+        If the gateway succeeds via fallback, the categorizer gets the result."""
+        with patch(
+            "app.services.llm_gateway.call_llm_with_fallback",
+            return_value=(create_mock_response(), "openai/gpt-oss-20b"),
         ):
             res = provider.categorize("Test", None, [], known_categories)
             assert res["category"] == "Food & Delivery"
-            mock_sleep.assert_called_once_with(1.0)
 
     def test_daily_quota_limit(self, provider, known_categories):
         provider.rate_limiter = RateLimiter(rpm_limit=100, rpd_limit=0)  # Exhausted
-        with patch.object(
-            provider.client.chat.completions, "create"
-        ) as mock_create:
+        with patch(
+            "app.services.llm_gateway.call_llm_with_fallback",
+        ) as mock_call:
             res = provider.categorize("Test", None, [], known_categories)
             assert res["category"] == "Uncategorized"
             assert res["reasoning"] == "rate_limit_reached"
-            mock_create.assert_not_called()
+            mock_call.assert_not_called()
 
     def test_rpm_limit(self, provider, known_categories):
         provider.rate_limiter = RateLimiter(rpm_limit=0, rpd_limit=100)  # Exhausted
-        with patch.object(
-            provider.client.chat.completions, "create"
-        ) as mock_create:
+        with patch(
+            "app.services.llm_gateway.call_llm_with_fallback",
+        ) as mock_call:
             res = provider.categorize("Test", None, [], known_categories)
             assert res["category"] == "Uncategorized"
             assert res["reasoning"] == "rate_limit_reached"
-            mock_create.assert_not_called()
+            mock_call.assert_not_called()
+

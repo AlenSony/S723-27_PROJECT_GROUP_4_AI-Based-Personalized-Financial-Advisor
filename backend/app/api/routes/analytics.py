@@ -83,6 +83,19 @@ class BudgetCapDeleteRequest(BaseModel):
     category: str = Field(..., description="Category name to remove cap for")
 
 
+class SankeyNode(BaseModel):
+    id: str
+
+class SankeyLink(BaseModel):
+    source: str
+    target: str
+    value: float
+
+class SankeyResponse(BaseModel):
+    nodes: List[SankeyNode]
+    links: List[SankeyLink]
+
+
 # ── Helper: Build monthly history ────────────────────────────────────────────
 
 def _build_monthly_history(
@@ -258,3 +271,188 @@ async def remove_budget_cap(
             detail=f"No budget cap found for category '{body.category}'",
         )
     return {"detail": f"Budget cap for '{body.category}' removed"}
+@router.get(
+    "/sankey",
+    response_model=SankeyResponse,
+    summary="Get Sankey cashflow data for a specific month",
+)
+async def get_sankey(
+    month: Optional[str] = Query(
+        None,
+        description="Month to analyze in YYYY-MM format. Defaults to current month.",
+        pattern=r"^\d{4}-\d{2}$",
+    ),
+    current_user: UserOut = Depends(get_current_user),
+) -> SankeyResponse:
+    from datetime import date as _date
+    from app.db.transactions_repository import get_sankey_data
+    
+    if month is None:
+        month = _date.today().strftime("%Y-%m")
+
+    user_id = str(current_user.id)
+    raw_data = await get_sankey_data(user_id, month)
+    
+    total_income = 0.0
+    total_expense = 0.0
+    
+    nodes_set = set()
+    links = []
+    
+    # We will aggregate all income into "Total Income" node, or individual source nodes?
+    # The prompt says: "Income sources (from transaction income tags ...) become source nodes."
+    # So each income category becomes a source node, and links directly to expenses? 
+    # Sankey normally flows: Source -> Total Income -> Expenses -> Surplus
+    # Let's link Income Sources -> "Income Pool". Then "Income Pool" -> Expense Categories.
+    # Actually, the prompt says:
+    # "Income sources become source nodes. Spending categories become intermediate nodes.
+    # Whatever is left over becomes a link into a Surplus/Deficit terminal node."
+    
+    # To keep it simple: 
+    # Source Node for all Income: we can just use the income categories, but if we link them 
+    # directly to expenses, we don't know which income pays for which expense. 
+    # Usually, we route all income to a central node, e.g. "Budget" or "Available Funds", 
+    # then from "Available Funds" to Expenses.
+    # Or, the user just wants: "Salary" -> "Rent". But wait, "Salary" to "Rent" means we assume 
+    # Salary pays for Rent. If there are multiple incomes, it's complex.
+    # Let's route all income to a central "Income" node, then from "Income" to all expenses.
+    # Then "Income" -> "Surplus".
+    
+    income_categories = []
+    expense_categories = []
+    
+    for row in raw_data["data"]:
+        cat = row["_id"]["category"]
+        is_expense = row["_id"]["is_expense"]
+        total = float(row["total"])
+        
+        if total <= 0:
+            continue
+            
+        if not is_expense:
+            total_income += total
+            income_categories.append((cat, total))
+        else:
+            total_expense += total
+            expense_categories.append((cat, total))
+            
+    nodes_set.add("Available Funds")
+    
+    for cat, total in income_categories:
+        nodes_set.add(cat)
+        links.append(SankeyLink(source=cat, target="Available Funds", value=total))
+        
+    for cat, total in expense_categories:
+        nodes_set.add(cat)
+        links.append(SankeyLink(source="Available Funds", target=cat, value=total))
+        
+    surplus = total_income - total_expense
+    if surplus > 0:
+        nodes_set.add("Surplus")
+        links.append(SankeyLink(source="Available Funds", target="Surplus", value=surplus))
+    elif surplus < 0:
+        nodes_set.add("Deficit")
+        # Deficit means expenses exceeded income. So funds came from Deficit to Available Funds?
+        # Or Available Funds -> Deficit? Usually, we link "Deficit" -> "Available Funds" to balance.
+        links.append(SankeyLink(source="Deficit", target="Available Funds", value=abs(surplus)))
+        
+    return SankeyResponse(
+        nodes=[SankeyNode(id=n) for n in nodes_set],
+        links=links
+    )
+
+
+from typing import Union
+
+class RunwayResponse(BaseModel):
+    monthly_burn_rate: float
+    cash_reserves: float
+    runway_months: Union[float, str, None] = None
+
+@router.get(
+    '/runway',
+    response_model=RunwayResponse,
+    summary='Calculate cash runway based on burn rate and reserves',
+)
+async def get_runway(
+    n_months: int = Query(3, ge=1, le=12, description='Number of months to average for burn rate'),
+    current_user: UserOut = Depends(get_current_user),
+):
+    from app.db.mongo import get_database
+    from bson import ObjectId
+    db = get_database()
+    
+    cursor = db.monthly_summaries.find(
+        {'user_id': ObjectId(current_user.id), 'is_partial_month': False}
+    ).sort('month', -1).limit(n_months)
+    summaries = await cursor.to_list(length=n_months)
+    
+    if not summaries:
+        cursor = db.monthly_summaries.find(
+            {'user_id': ObjectId(current_user.id)}
+        ).sort('month', -1).limit(n_months)
+        summaries = await cursor.to_list(length=n_months)
+        
+    total_net_outflow = 0.0
+    for s in summaries:
+        spend = s.get('net', 0.0) + s.get('total_savings', 0.0)
+        income = s.get('total_income', 0.0)
+        total_net_outflow += (spend - income)
+        
+    monthly_burn_rate = (total_net_outflow / len(summaries)) if summaries else 0.0
+    
+    cash_reserves = None
+    if getattr(current_user, 'current_balance_override', None) is not None:
+        cash_reserves = current_user.current_balance_override
+    else:
+        latest_stmt = await db.statements.find_one(
+            {'user_id': ObjectId(current_user.id), 'closing_balance': {'$ne': None}},
+            sort=[('created_at', -1)]
+        )
+        if latest_stmt and latest_stmt.get('closing_balance') is not None:
+            cash_reserves = latest_stmt['closing_balance']
+            
+    if monthly_burn_rate > 0 and cash_reserves is not None:
+        runway_months = round(cash_reserves / monthly_burn_rate, 1)
+    elif monthly_burn_rate <= 0:
+        runway_months = 'stable'
+    else:
+        runway_months = None
+        
+    return {
+        'monthly_burn_rate': round(monthly_burn_rate, 2),
+        'cash_reserves': round(cash_reserves, 2) if cash_reserves is not None else None,
+        'runway_months': runway_months
+    }
+
+
+class SpendTypeBreakdown(BaseModel):
+    discretionary: float
+    non_discretionary: float
+    total: float
+
+@router.get(
+    '/spend-type-breakdown',
+    response_model=SpendTypeBreakdown,
+    summary='Get discretionary vs non-discretionary spend for a month',
+)
+async def get_spend_type_breakdown(
+    month: Optional[str] = Query(None, pattern=r'^\d{4}-\d{2}$'),
+    current_user: UserOut = Depends(get_current_user),
+):
+    from app.db.transactions_repository import get_user_transactions
+    from datetime import date as _date
+    if month is None:
+        month = _date.today().strftime('%Y-%m')
+    all_txns = await get_user_transactions(str(current_user.id))
+    month_txns = [t for t in all_txns if t.get('date', '').startswith(month) and t.get('is_expense', True)]
+    disc = 0.0
+    non_disc = 0.0
+    for t in month_txns:
+        st = t.get('spend_type', '')
+        amt = abs(t.get('amount', 0.0))
+        if st == 'discretionary':
+            disc += amt
+        elif st == 'non_discretionary':
+            non_disc += amt
+    return {'discretionary': disc, 'non_discretionary': non_disc, 'total': disc + non_disc}

@@ -15,6 +15,7 @@ avoid leaking account existence.
 
 import logging
 from datetime import datetime, timezone
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
@@ -148,7 +149,39 @@ async def me(current_user: UserOut = Depends(get_current_user)):
     """Return the authenticated user's profile."""
     return current_user
 
+class UserUpdate(BaseModel):
+    name: Optional[str] = None
+    current_balance_override: Optional[float] = None
 
+@router.patch(
+    "/me",
+    response_model=UserOut,
+    summary="Update the current user's profile",
+)
+async def update_me(
+    payload: UserUpdate,
+    current_user: UserOut = Depends(get_current_user)
+):
+    """Update user profile fields."""
+    db = get_database()
+    update_data = {}
+    
+    if payload.name is not None:
+        update_data["name"] = payload.name
+        
+    # We allow explicit None to clear the override
+    if "current_balance_override" in payload.model_fields_set:
+        update_data["current_balance_override"] = payload.current_balance_override
+        
+    if update_data:
+        from bson import ObjectId
+        await db.users.update_one(
+            {"_id": ObjectId(current_user.id)},
+            {"$set": update_data}
+        )
+        
+    updated_doc = await db.users.find_one({"_id": ObjectId(current_user.id)})
+    return user_doc_to_out(updated_doc)
 # ── GET /auth/me/financial-overview ──────────────────────────────────────────
 
 

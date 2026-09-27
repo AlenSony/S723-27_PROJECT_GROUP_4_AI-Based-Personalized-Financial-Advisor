@@ -1,56 +1,50 @@
-// Main dashboard screen showing a summary of finances.
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
+import '../widgets/sankey_flow_widget.dart';
+import '../widgets/discretionary_spend_donut_widget.dart';
+import '../widgets/runway_burn_rate_widget.dart';
 
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-
     return Scaffold(
+      backgroundColor: Colors.grey.shade50,
       appBar: AppBar(
-        title: const Text('Financial Advisor'),
-        actions: [
-          Tooltip(
-            message: 'Upload statement',
-            child: IconButton(
-              icon: const Icon(Icons.upload_file_rounded),
-              onPressed: () => context.push('/statement-upload'),
-            ),
-          ),
-        ],
+        title: const Text('Dashboard'),
       ),
-      body: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.account_balance_wallet_rounded,
-              size: 72,
-              color: colorScheme.primary.withValues(alpha: 0.3),
-            ),
-            const SizedBox(height: 24),
-            Text(
-              'Your dashboard',
-              style: textTheme.headlineMedium,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Upload a bank statement to see your spending breakdown.',
-              style: textTheme.bodyMedium,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 32),
-            FilledButton.icon(
-              onPressed: () => context.push('/statement-upload'),
-              icon: const Icon(Icons.upload_file_rounded),
-              label: const Text('Upload statement'),
-            ),
-          ],
-        ),
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final isWide = constraints.maxWidth > 800;
+
+          if (isWide) {
+            return SingleChildScrollView(
+              child: Padding(
+                padding: const EdgeInsets.all(16.0),
+                child: Column(
+                  children: [
+                    const SankeyFlowWidget(),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Expanded(child: DiscretionarySpendDonutWidget()),
+                        const Expanded(child: RunwayBurnRateWidget()),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          } else {
+            return ListView(
+              children: const [
+                SankeyFlowWidget(),
+                DiscretionarySpendDonutWidget(),
+                RunwayBurnRateWidget(),
+              ],
+            );
+          }
+        },
       ),
     );
   }

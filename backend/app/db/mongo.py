@@ -103,6 +103,11 @@ async def connect_to_mongo() -> None:
         [("user_id", 1), ("category", 1)], unique=True
     )
 
+    # ── Loan Schemes Indexes ──
+    await _database.loan_schemes.create_index([("loan_type", 1)])
+    await _database.loan_schemes.create_index([("min_credit_score", 1)])
+    await _database.loan_schemes.create_index([("min_income_monthly", 1)])
+
     logger.info("MongoDB connected; indexes ensured on collections.")
 
 

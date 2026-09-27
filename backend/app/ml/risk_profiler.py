@@ -533,20 +533,11 @@ def generate_risk_explanation(
 
     user_prompt = "\n".join(context_parts)
 
-    # Try the LLM call
+    # Try the LLM call (with multi-model fallback)
     try:
-        import os
-        from groq import Groq
+        from app.services.llm_gateway import call_llm_with_fallback, LLMGatewayError
 
-        api_key = os.environ.get("GROQ_API_KEY")
-        if not api_key:
-            raise ValueError("GROQ_API_KEY not set")
-
-        client = Groq(api_key=api_key)
-        model = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
-
-        response = client.chat.completions.create(
-            model=model,
+        response, used_model = call_llm_with_fallback(
             messages=[
                 {"role": "system", "content": _EXPLANATION_SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},
@@ -557,9 +548,10 @@ def generate_risk_explanation(
 
         explanation = response.choices[0].message.content.strip()
         if explanation:
+            logger.info("Risk explanation generated via model '%s'", used_model)
             return explanation
 
-    except Exception as e:
+    except (LLMGatewayError, Exception) as e:
         logger.warning(
             "LLM explanation generation failed, using deterministic fallback: %s", e
         )

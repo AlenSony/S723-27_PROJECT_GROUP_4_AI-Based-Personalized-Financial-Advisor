@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/constants/app_colors.dart';
-import '../../../core/theme/category_colors.dart';
 import '../../../core/utils/currency_format.dart';
 import '../providers/loan_recommendation_provider.dart';
 

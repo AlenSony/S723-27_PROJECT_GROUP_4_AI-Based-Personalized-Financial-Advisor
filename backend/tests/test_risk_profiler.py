@@ -62,7 +62,7 @@ MIN_RESPONSES = {
     "gl13_life_stage": "near_retirement_dependents",      # 1
 }
 
-# Most aggressive possible answers: all max-point options → raw score = 47
+# Most aggressive possible answers: all max-point options → raw score = 51
 MAX_RESPONSES = {
     "gl01_guaranteed_vs_gamble": "equal_chance_5000",     # 3
     "gl02_risk_comfort": "totally_comfortable",           # 4
@@ -121,9 +121,9 @@ class TestScoreRiskTolerance:
         assert result["questionnaire_version"] == RISK_TOLERANCE_QUESTIONNAIRE_VERSION
 
     def test_highest_possible_score(self):
-        """All most-aggressive answers → raw=47, normalized=100.0, Aggressive."""
+        """All most-aggressive answers → raw=51, normalized=100.0, Aggressive."""
         result = score_risk_tolerance(MAX_RESPONSES)
-        assert result["raw_score"] == 47
+        assert result["raw_score"] == 51
         assert result["tolerance_score"] == 100.0
         assert result["tolerance_category"] == "Aggressive"
 
@@ -131,23 +131,23 @@ class TestScoreRiskTolerance:
         """Mixed 2s/3s → score falls in Moderate band (34–66)."""
         result = score_risk_tolerance(MID_RESPONSES)
         assert result["raw_score"] == 34
-        # normalized = (34 - 13) / (47 - 13) * 100 = 21/34 * 100 ≈ 61.76
+        # normalized = (34 - 13) / (51 - 13) * 100 = 21/38 * 100 ≈ 55.26
         assert 34 <= result["tolerance_score"] <= 66
         assert result["tolerance_category"] == "Moderate"
 
     def test_normalization_formula(self):
         """Verify the linear normalization produces expected values."""
         assert _normalize_tolerance_score(13) == 0.0
-        assert _normalize_tolerance_score(47) == 100.0
-        # Midpoint: (30 - 13)/(47 - 13)*100 = 17/34*100 = 50.0
-        assert _normalize_tolerance_score(30) == 50.0
+        assert _normalize_tolerance_score(51) == 100.0
+        # Midpoint: (32 - 13)/(51 - 13)*100 = 19/38*100 = 50.0
+        assert _normalize_tolerance_score(32) == 50.0
 
     def test_band_boundary_conservative_to_moderate(self):
         """Test the exact boundary between Conservative (≤33) and Moderate (34+)."""
         # Normalized score of 33 → Conservative
-        # raw_for_33 = 13 + 33/100 * 34 = 13 + 11.22 = 24.22 → raw 24
-        # normalized(24) = (24-13)/34*100 = 32.35 → Conservative
-        # normalized(25) = (25-13)/34*100 = 35.29 → Moderate
+        # raw_for_33 = 13 + 33/100 * 38 = 13 + 12.54 = 25.54 → raw 25
+        # normalized(25) = (25-13)/38*100 = 31.57 → Conservative
+        # normalized(26) = (26-13)/38*100 = 34.21 → Moderate
         assert score_to_category(33.0) == "Conservative"
         assert score_to_category(33.5) == "Moderate"  # 33.5 > 33
         assert score_to_category(34.0) == "Moderate"
@@ -626,28 +626,28 @@ class TestGenerateRiskExplanation:
 
 class TestGrableLyttonScoreBands:
     """
-    Based on the original Grable & Lytton scoring:
-    - Raw 13–24: Below-average risk tolerance (maps to Conservative via normalization)
-    - Raw 25–35: Average risk tolerance (maps to Moderate)
-    - Raw 36–47: Above-average risk tolerance (maps to Aggressive)
+    Based on the original Grable & Lytton scoring mapped to our 51 max:
+    - Raw 13–25: Below-average risk tolerance (maps to Conservative via normalization)
+    - Raw 26–38: Average risk tolerance (maps to Moderate)
+    - Raw 39–51: Above-average risk tolerance (maps to Aggressive)
     """
 
     def test_low_range_is_conservative(self):
-        """Raw 13-24 → normalized ≤ 32.35 → Conservative."""
-        for raw in [13, 18, 24]:
+        """Raw 13-25 → normalized ≤ 31.57 → Conservative."""
+        for raw in [13, 18, 25]:
             normalized = _normalize_tolerance_score(raw)
-            if raw <= 24:
-                # (24-13)/(47-13)*100 = 32.35 → Conservative
+            if raw <= 25:
+                # (25-13)/(51-13)*100 = 31.57 → Conservative
                 assert normalized <= 33.0, f"raw={raw}, normalized={normalized}"
 
     def test_mid_range_is_moderate(self):
-        """Raw 25-35 → normalized 35.29–64.71 → Moderate."""
-        for raw in [25, 30, 35]:
+        """Raw 26-38 → normalized 34.21–65.78 → Moderate."""
+        for raw in [26, 32, 38]:
             normalized = _normalize_tolerance_score(raw)
             assert 34 <= normalized <= 66, f"raw={raw}, normalized={normalized}"
 
     def test_high_range_is_aggressive(self):
-        """Raw 36-47 → normalized 67.65–100 → Aggressive."""
-        for raw in [36, 41, 47]:
+        """Raw 39-51 → normalized 68.42–100 → Aggressive."""
+        for raw in [39, 45, 51]:
             normalized = _normalize_tolerance_score(raw)
             assert normalized >= 67, f"raw={raw}, normalized={normalized}"
