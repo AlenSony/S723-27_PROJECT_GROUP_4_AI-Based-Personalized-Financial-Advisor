@@ -12,7 +12,7 @@ import groq
 from app.db.chat_repository import get_conversation, create_conversation, append_messages
 from app.ml.chat_tools import TOOL_FUNCTIONS, TOOL_SCHEMAS
 from app.ml.llm_fallback import RateLimiter
-from app.ml.chat_response_schema import validate_chat_response, get_minimal_safe_structure
+from app.ml.chat_response_schema import validate_chat_response, get_minimal_safe_structure, StructuredResponseModel
 from app.services.llm_gateway import call_llm_with_fallback, LLMGatewayError
 
 logger = logging.getLogger(__name__)
@@ -218,204 +218,156 @@ async def handle_chat_message(
             clean_msg["content"] = None
         clean_ephemeral.append(clean_msg)
     
-    while rounds < MAX_TOOL_CALL_ROUNDS:
-        rounds += 1
-        start_time = time.time()
-        
+    # --- Routing Check ---
+    needs_tools = False
+    if TOOL_SCHEMAS:
+        routing_messages = [
+            {"role": "system", "content": "You are a routing assistant. Does the user's message require looking up their personal financial data, transactions, or loan schemes? Reply ONLY with YES or NO."},
+            {"role": "user", "content": message}
+        ]
         try:
-            response, used_model = call_llm_with_fallback(
-                messages=clean_ephemeral,
-                tools=TOOL_SCHEMAS if TOOL_SCHEMAS else None,
-                tool_choice="auto",
-                temperature=0.2,
-                max_tokens=600,
-                preferred_model=preferred_model,
+            routing_resp, _ = call_llm_with_fallback(
+                messages=routing_messages,
+                max_tokens=10,
+                preferred_model="llama-3.1-8b-instant",
+                tools=None
             )
+            needs_tools = "yes" in routing_resp.choices[0].message.content.lower()
+        except Exception as e:
+            logger.warning(f"Routing check failed, assuming tools needed: {e}")
+            needs_tools = True
+    
+    # --- Tool Calling Loop ---
+    if needs_tools:
+        while rounds < MAX_TOOL_CALL_ROUNDS:
+            rounds += 1
             
-            response_message = response.choices[0].message
-            
-            if response_message.tool_calls:
-                # Append assistant's tool call request
-                ephemeral_messages.append(response_message.model_dump(exclude_none=True))
-                clean_ephemeral.append(response_message.model_dump(exclude_none=True))
-                conv_messages.append(response_message.model_dump(exclude_none=True)) # persist the tool call
+            try:
+                response, used_model = call_llm_with_fallback(
+                    messages=clean_ephemeral,
+                    tools=TOOL_SCHEMAS,
+                    tool_choice="auto",
+                    temperature=0.2,
+                    max_tokens=600,
+                    preferred_model=preferred_model,
+                )
+                
+                response_message = response.choices[0].message
+                
+                if response_message.tool_calls:
+                    # Append assistant's tool call request
+                    ephemeral_messages.append(response_message.model_dump(exclude_none=True))
+                    clean_ephemeral.append(response_message.model_dump(exclude_none=True))
+                    conv_messages.append(response_message.model_dump(exclude_none=True)) # persist the tool call
 
-                for tool_call in response_message.tool_calls:
-                    function_name = tool_call.function.name
-                    function_args_str = tool_call.function.arguments or "{}"
-                    sig = (function_name, function_args_str)
-                    
-                    logger.info(f"Invoking tool {function_name} with args {function_args_str}")
-                    
-                    tool_calls_used.append(function_name)
+                    for tool_call in response_message.tool_calls:
+                        function_name = tool_call.function.name
+                        function_args_str = tool_call.function.arguments or "{}"
+                        sig = (function_name, function_args_str)
+                        
+                        logger.info(f"Invoking tool {function_name} with args {function_args_str}")
+                        
+                        tool_calls_used.append(function_name)
 
-                    if sig in called_tool_signatures:
-                        logger.warning("Preventing duplicate tool call '%s' in the same turn.", function_name)
+                        if sig in called_tool_signatures:
+                            logger.warning("Preventing duplicate tool call '%s' in the same turn.", function_name)
+                            tool_result_msg = {
+                                "role": "tool",
+                                "tool_call_id": tool_call.id,
+                                "name": function_name,
+                                "content": json.dumps({"note": "Tool already executed with these arguments this turn. Synthesize response based on available data."})
+                            }
+                            ephemeral_messages.append(tool_result_msg)
+                            clean_ephemeral.append(tool_result_msg)
+                            conv_messages.append(tool_result_msg)
+                            continue
+
+                        called_tool_signatures.add(sig)
+                        
+                        try:
+                            function_args = json.loads(function_args_str)
+                        except json.JSONDecodeError:
+                            function_args = {}
+                        
+                        tool_func = TOOL_FUNCTIONS.get(function_name)
+                        if tool_func:
+                            # Inject user_id directly; do not trust LLM to provide it
+                            function_args["user_id"] = user_id
+                            try:
+                                # Handle both async and sync tools (though chat_tools are async)
+                                result = await tool_func(**function_args)
+                                if function_name == "get_loan_schemes_tool" and isinstance(result, dict) and "recommended_schemes" in result:
+                                    matched_schemes_for_ui = result["recommended_schemes"]
+                            except Exception as e:
+                                logger.error(f"Error executing tool {function_name}: {e}")
+                                result = {"error": str(e)}
+                        else:
+                            result = {"error": f"Tool '{function_name}' not found."}
+                            
                         tool_result_msg = {
                             "role": "tool",
                             "tool_call_id": tool_call.id,
                             "name": function_name,
-                            "content": json.dumps({"note": "Tool already executed with these arguments this turn. Synthesize response based on available data."})
+                            "content": json.dumps(result, default=str)
                         }
                         ephemeral_messages.append(tool_result_msg)
                         clean_ephemeral.append(tool_result_msg)
                         conv_messages.append(tool_result_msg)
-                        continue
-
-                    called_tool_signatures.add(sig)
-                    
-                    try:
-                        function_args = json.loads(function_args_str)
-                    except json.JSONDecodeError:
-                        function_args = {}
-                    
-                    tool_func = TOOL_FUNCTIONS.get(function_name)
-                    if tool_func:
-                        # Inject user_id directly; do not trust LLM to provide it
-                        function_args["user_id"] = user_id
-                        try:
-                            # Handle both async and sync tools (though chat_tools are async)
-                            result = await tool_func(**function_args)
-                            if function_name == "get_loan_schemes_tool" and isinstance(result, dict) and "recommended_schemes" in result:
-                                matched_schemes_for_ui = result["recommended_schemes"]
-                        except Exception as e:
-                            logger.error(f"Error executing tool {function_name}: {e}")
-                            result = {"error": str(e)}
-                    else:
-                        result = {"error": f"Tool '{function_name}' not found."}
                         
-                    tool_result_msg = {
-                        "role": "tool",
-                        "tool_call_id": tool_call.id,
-                        "name": function_name,
-                        "content": json.dumps(result, default=str)
-                    }
-                    ephemeral_messages.append(tool_result_msg)
-                    clean_ephemeral.append(tool_result_msg)
-                    conv_messages.append(tool_result_msg)
-                    
-                # Continue loop after providing tool results
-                continue
-                
-            else:
-                # Direct text reply in JSON format
-                final_reply_content = response_message.content
-                if not final_reply_content:
-                    final_reply_content = "{}"
-                
-                try:
-                    parsed = json.loads(final_reply_content)
-                except json.JSONDecodeError:
-                    logger.warning("LLM response was not valid JSON, attempting one retry.")
-                    # Append a correction message and make one more call
-                    ephemeral_messages.append({"role": "assistant", "content": final_reply_content})
-                    ephemeral_messages.append({"role": "user", "content": _JSON_RETRY_MESSAGE})
-                    clean_ephemeral.append({"role": "assistant", "content": final_reply_content})
-                    clean_ephemeral.append({"role": "user", "content": _JSON_RETRY_MESSAGE})
-                    try:
-                        retry_response, _ = call_llm_with_fallback(
-                            messages=clean_ephemeral,
-                            tools=None,
-                            temperature=0.2,
-                            max_tokens=600,
-                            response_format={"type": "json_object"},
-                            preferred_model=used_model,
-                        )
-                        retry_content = retry_response.choices[0].message.content
-                        if not retry_content:
-                            retry_content = "{}"
-                        parsed = json.loads(retry_content)
-                    except (json.JSONDecodeError, ValueError, LLMGatewayError, Exception) as retry_err:
-                        logger.error("JSON retry also failed: %s", retry_err)
-                        parsed = get_minimal_safe_structure()
-                
-                # Validation and mapping
-                if matched_schemes_for_ui is not None:
-                    parsed["schemes"] = matched_schemes_for_ui
-                structured_response = validate_chat_response(parsed, tool_calls_used)
-                
-                # Construct flattened reply
-                final_reply = structured_response["summary"]
-                if structured_response["suggested_actions"]:
-                    final_reply += "\n\nConsider: " + ", ".join(structured_response["suggested_actions"])
-                
-                assistant_msg = {
-                    "role": "assistant", 
-                    "content": final_reply,
-                    "structured_response": structured_response,
-                    "timestamp": datetime.now(timezone.utc).isoformat()
-                }
-                conv_messages.append(assistant_msg)
-                break
-        
-        except LLMGatewayError:
-            logger.error("All LLM models exhausted during chat.")
-            return _fallback_reply("I'm having trouble connecting to my language model right now. Please try again in a moment.", conversation_id)
-        except groq.BadRequestError as e:
-            logger.error(f"Groq BadRequestError: {e}")
-            is_tool_error = False
-            failed_gen = ""
-            if getattr(e, 'error', None) and isinstance(e.error, dict) and e.error.get('error', {}).get('code') == 'tool_use_failed':
-                is_tool_error = True
-                failed_gen = e.error.get('error', {}).get('failed_generation', '')
-                
-            if is_tool_error and failed_gen:
-                func_name, func_args = _rescue_tool_call(failed_gen)
-                if func_name:
-                    logger.info(f"Rescued tool call: {func_name} with args {func_args}")
-                    fake_tool_id = "call_" + str(uuid.uuid4())[:8]
-                    fake_request = {
-                        "role": "assistant",
-                        "content": None,
-                        "tool_calls": [{
-                            "id": fake_tool_id,
-                            "type": "function",
-                            "function": {
-                                "name": func_name,
-                                "arguments": json.dumps(func_args)
-                            }
-                        }]
-                    }
-                    ephemeral_messages.append(fake_request)
-                    clean_ephemeral.append(fake_request)
-                    conv_messages.append({
-                        "role": "assistant",
-                        "content": None,
-                        "timestamp": datetime.now(timezone.utc).isoformat()
-                    })
-                    
-                    tool_func = TOOL_FUNCTIONS.get(func_name)
-                    if tool_func:
-                        func_args["user_id"] = user_id
-                        try:
-                            result = await tool_func(**func_args)
-                        except Exception as e_func:
-                            logger.error(f"Error executing rescued tool {func_name}: {e_func}")
-                            result = {"error": str(e_func)}
-                    else:
-                        result = {"error": f"Tool '{func_name}' not found."}
-                        
-                    tool_result_msg = {
-                        "role": "tool",
-                        "tool_call_id": fake_tool_id,
-                        "name": func_name,
-                        "content": json.dumps(result, default=str)
-                    }
-                    ephemeral_messages.append(tool_result_msg)
-                    clean_ephemeral.append(tool_result_msg)
-                    conv_messages.append(tool_result_msg)
+                    # Continue loop after providing tool results
                     continue
+                    
+                else:
+                    # Model chose not to call tools anymore.
+                    if response_message.content:
+                        clean_ephemeral.append({"role": "assistant", "content": response_message.content})
+                    break
+                    
+            except groq.BadRequestError as e:
+                logger.error(f"Groq BadRequestError in tool loop: {e}")
+                break
+            except Exception as e:
+                logger.error(f"Unexpected error in tool loop: {e}")
+                break
+    # --- Final Structured Answer Generation ---
+    try:
+        schema = StructuredResponseModel.model_json_schema()
+        response_format = {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "advisor_response",
+                "strict": True,
+                "schema": schema
+            }
+        }
+        
+        response, used_model = call_llm_with_fallback(
+            messages=clean_ephemeral,
+            tools=None, # DO NOT pass tools here to avoid hallucinated tool calls
+            temperature=0.2,
+            max_tokens=800,
+            preferred_model=preferred_model,
+            response_format=response_format
+        )
+        
+        final_reply_content = response.choices[0].message.content
+        if not final_reply_content:
+            final_reply_content = "{}"
             
-            return _fallback_reply("I couldn't process that tool request — could you confirm the exact details or amounts you have in mind?", conversation_id)
-        except Exception as e:
-            import traceback
-            logger.error(f"Unexpected error in chat loop: {e}")
-            logger.error(traceback.format_exc())
-            return _fallback_reply("An unexpected error occurred. Please try again later.", conversation_id)
-
-    if rounds >= MAX_TOOL_CALL_ROUNDS and not final_reply:
-        structured_response = get_minimal_safe_structure("I'm having trouble answering that - could you rephrase?")
+        try:
+            parsed = json.loads(final_reply_content)
+        except json.JSONDecodeError:
+            parsed = get_minimal_safe_structure()
+            
+        if matched_schemes_for_ui is not None:
+            parsed["schemes"] = matched_schemes_for_ui
+            
+        structured_response = validate_chat_response(parsed, tool_calls_used)
+        
         final_reply = structured_response["summary"]
+        if structured_response["suggested_actions"]:
+            final_reply += "\n\nConsider: " + ", ".join(structured_response["suggested_actions"])
+            
         assistant_msg = {
             "role": "assistant", 
             "content": final_reply,
@@ -423,6 +375,15 @@ async def handle_chat_message(
             "timestamp": datetime.now(timezone.utc).isoformat()
         }
         conv_messages.append(assistant_msg)
+        
+    except LLMGatewayError:
+        logger.error("All LLM models exhausted during chat.")
+        return _fallback_reply("I'm having trouble right now. Please try again in a moment.", conversation_id)
+    except Exception as e:
+        import traceback
+        logger.error(f"Unexpected error in final generation: {e}")
+        logger.error(traceback.format_exc())
+        return _fallback_reply("An unexpected error occurred. Please try again later.", conversation_id)
 
     # 6. Persist to DB
     new_messages_to_persist = conv_messages[original_history_len:]
@@ -450,9 +411,20 @@ async def handle_chat_message(
 
 
 def _fallback_reply(message: str, conversation_id: Optional[str]) -> dict:
-    """Helper to return a graceful fallback response."""
+    """Helper to return a graceful fallback response with degraded structured_response."""
+    from app.ml.chat_response_schema import StructuredResponseModel
+    degraded = StructuredResponseModel(
+        summary=message,
+        key_figures=[],
+        suggested_actions=[],
+        follow_up_questions=[],
+        disclaimer_required=False,
+        insufficient_data_note="System is currently experiencing issues. Please try again shortly."
+    ).model_dump()
+    
     return {
         "conversation_id": conversation_id or "new_conv_failed",
         "reply": message,
-        "tool_calls_used": None
+        "tool_calls_used": None,
+        "structured_response": degraded
     }

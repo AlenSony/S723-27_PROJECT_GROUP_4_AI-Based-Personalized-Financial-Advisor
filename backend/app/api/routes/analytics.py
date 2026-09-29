@@ -362,11 +362,11 @@ async def get_sankey(
     )
 
 
-from typing import Union
+from typing import Union, Optional
 
 class RunwayResponse(BaseModel):
     monthly_burn_rate: float
-    cash_reserves: float
+    cash_reserves: Optional[float] = None
     runway_months: Union[float, str, None] = None
 
 @router.get(

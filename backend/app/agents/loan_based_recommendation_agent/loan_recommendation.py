@@ -430,9 +430,9 @@ async def get_loan_schemes(
     summary="Get all applicable loan schemes"
 )
 async def get_all_loan_schemes(
-    loan_type: str = Query(..., description="Type of loan, e.g., 'home', 'personal', 'gold'"),
-    loan_amount: float = Query(..., gt=0),
-    tenure_months: int = Query(..., gt=0),
+    loan_type: str = Query("all", description="Type of loan, e.g., 'home', 'personal', 'gold' or 'all'"),
+    loan_amount: Optional[float] = Query(None, gt=0),
+    tenure_months: Optional[int] = Query(None, gt=0),
     current_user: UserOut = Depends(get_current_user),
 ):
     """Filter and calculate EMI for all real-world loan schemes without LLM synthesis."""
@@ -441,47 +441,45 @@ async def get_all_loan_schemes(
     summaries = await get_monthly_summaries(current_user.id)
     financials = _extract_user_financials(summaries)
 
-    if financials["complete_month_count"] < MIN_COMPLETE_MONTHS:
-        return InsufficientDataResponse(
-            message=(
-                f"You need at least {MIN_COMPLETE_MONTHS} complete months of "
-                f"financial data to get loan recommendations. "
-                f"You currently have {financials['complete_month_count']}."
-            ),
-            disclaimer=DISCLAIMER,
-            complete_months_found=financials["complete_month_count"],
-        )
 
     db = get_database()
     query_type = loan_type.lower()
-    mongo_query = (
-        {"loan_type": {"$in": ["vehicle_four_wheeler", "vehicle_two_wheeler", "car"]}}
-        if query_type in ["car", "vehicle", "auto", "vehicle_four_wheeler"]
-        else {"loan_type": query_type}
-    )
+    if query_type == "all":
+        mongo_query = {}
+    else:
+        mongo_query = (
+            {"loan_type": {"$in": ["vehicle_four_wheeler", "vehicle_two_wheeler", "car"]}}
+            if query_type in ["car", "vehicle", "auto", "vehicle_four_wheeler"]
+            else {"loan_type": query_type}
+        )
     cursor = db.loan_schemes.find(mongo_query)
     schemes = await cursor.to_list(length=100)
 
     valid_schemes = []
+    has_sufficient_data = financials["complete_month_count"] >= MIN_COMPLETE_MONTHS
     for s in schemes:
-        if s.get("min_income_monthly") is not None:
+        if s.get("min_income_monthly") is not None and has_sufficient_data:
             if financials["monthly_reliable_income"] < float(s["min_income_monthly"]):
                 continue
                 
-        if s.get("loan_amount_min") is not None and loan_amount < float(s["loan_amount_min"]):
-            continue
-        if s.get("loan_amount_max") is not None and loan_amount > float(s["loan_amount_max"]):
-            continue
+        if loan_amount is not None:
+            if s.get("loan_amount_min") is not None and loan_amount < float(s["loan_amount_min"]):
+                continue
+            if s.get("loan_amount_max") is not None and loan_amount > float(s["loan_amount_max"]):
+                continue
 
-        if s.get("tenure_min_months") is not None and tenure_months < int(s["tenure_min_months"]):
-            continue
-        if s.get("tenure_max_months") is not None and tenure_months > int(s["tenure_max_months"]):
-            continue
+        if tenure_months is not None:
+            if s.get("tenure_min_months") is not None and tenure_months < int(s["tenure_min_months"]):
+                continue
+            if s.get("tenure_max_months") is not None and tenure_months > int(s["tenure_max_months"]):
+                continue
 
         rate = s.get("interest_rate_min") or s.get("interest_rate_max") or 10.0
         
-        emi = compute_emi(loan_amount, float(rate), tenure_months)
-        total_cost = emi * tenure_months
+        calc_amount = loan_amount if loan_amount is not None else 100000.0
+        calc_tenure = tenure_months if tenure_months is not None else 12
+        emi = compute_emi(calc_amount, float(rate), calc_tenure)
+        total_cost = emi * calc_tenure
 
         valid_schemes.append({
             "institution": s.get("institution", "Unknown"),

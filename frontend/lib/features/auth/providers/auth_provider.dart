@@ -99,6 +99,31 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
+  Future<void> updateProfile({String? name}) async {
+    try {
+      if (state is! AuthAuthenticated) return;
+      
+      final currentToken = (state as AuthAuthenticated).token;
+      
+      final updatedUser = await _apiClient.patch(
+        '/auth/me',
+        data: {
+          if (name != null) 'name': name,
+        },
+      );
+      
+      state = AuthAuthenticated(user: updatedUser, token: currentToken);
+    } catch (e) {
+      if (e is ApiException) {
+        state = AuthError(e.message);
+      } else {
+        state = const AuthError('Failed to update profile.');
+      }
+      // Reload current user to recover from error state
+      _initialize();
+    }
+  }
+
   Future<void> logout() async {
     await SecureStorage.deleteToken();
     state = const AuthUnauthenticated();

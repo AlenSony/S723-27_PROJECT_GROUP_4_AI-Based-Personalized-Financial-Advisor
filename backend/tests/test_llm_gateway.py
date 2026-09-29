@@ -104,6 +104,33 @@ def _make_api_status_error(status_code=413):
     return err
 
 
+def _make_tool_validation_error(failed_generation=None):
+    """Create a mock groq.APIStatusError representing a tool validation failure."""
+    import groq
+
+    response = MagicMock()
+    response.status_code = 400
+    response.headers = {}
+
+    err_dict = {
+        "message": "Tool call validation failed: attempted to call tool 'JSON' which was not in request.tools",
+        "type": "invalid_request_error",
+        "code": "tool_use_failed"
+    }
+    if failed_generation:
+        err_dict["failed_generation"] = failed_generation
+
+    body = {"error": err_dict}
+
+    err = groq.APIStatusError(
+        message="Tool call validation failed",
+        response=response,
+        body=body,
+    )
+    err.status_code = 400
+    return err
+
+
 def _make_internal_server_error():
     """Create a mock groq.InternalServerError."""
     import groq
@@ -155,7 +182,7 @@ def mock_groq_client():
 class TestModelFallbackConfig:
     def test_default_chain_has_expected_models(self):
         chain = get_fallback_chain()
-        assert len(chain) >= 3
+        assert len(chain) >= 2
         assert "openai/gpt-oss-120b" in chain
         assert "openai/gpt-oss-20b" in chain
 
@@ -176,7 +203,7 @@ class TestModelFallbackConfig:
         with patch.dict(os.environ, {"MODEL_FALLBACK_CHAIN": "not-json"}):
             chain = get_fallback_chain()
             # Should fall back to defaults
-            assert len(chain) >= 3
+            assert len(chain) >= 2
 
     def test_env_override_unknown_models_skipped(self):
         custom = '["openai/gpt-oss-120b", "nonexistent-model"]'
@@ -378,6 +405,54 @@ class TestFallbackOnServerError:
         )
 
         assert response.choices[0].message.content == "Recovered!"
+
+
+# ---------------------------------------------------------------------------
+# Test: Fallback on Tool Validation Error (400)
+# ---------------------------------------------------------------------------
+
+class TestFallbackOnToolValidationError:
+    def test_primary_400_tool_validation_secondary_succeeds(self, mock_groq_client):
+        """Primary model hallucinates tool call in JSON mode (400) without valid payload → falls back."""
+        validation_err = _make_tool_validation_error(failed_generation="not json")
+        success_resp = _make_fake_response("Tool Validation Fallback worked!")
+
+        mock_groq_client.chat.completions.create.side_effect = [
+            validation_err,
+            success_resp,
+        ]
+
+        response, model_id = call_llm_with_fallback(
+            SIMPLE_MESSAGES, preferred_model="llama-3.3-70b-versatile"
+        )
+
+        assert response.choices[0].message.content == "Tool Validation Fallback worked!"
+        assert mock_groq_client.chat.completions.create.call_count == 2
+
+    def test_primary_400_tool_validation_recovers(self, mock_groq_client):
+        """Primary model hallucinates tool call in JSON mode (400) with valid payload → recovers."""
+        payload = {
+            "name": "JSON",
+            "arguments": {
+                "summary": "Recovered summary!",
+                "key_figures": [],
+                "suggested_actions": [],
+                "follow_up_questions": [],
+                "disclaimer_required": False,
+                "insufficient_data_note": None
+            }
+        }
+        validation_err = _make_tool_validation_error(failed_generation=json.dumps(payload))
+        
+        mock_groq_client.chat.completions.create.side_effect = [validation_err]
+        
+        response, model_id = call_llm_with_fallback(
+            SIMPLE_MESSAGES, preferred_model="llama-3.3-70b-versatile"
+        )
+        
+        content = json.loads(response.choices[0].message.content)
+        assert content["summary"] == "Recovered summary!"
+        assert mock_groq_client.chat.completions.create.call_count == 1
 
 
 # ---------------------------------------------------------------------------

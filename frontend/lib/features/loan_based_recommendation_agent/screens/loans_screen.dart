@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/utils/currency_format.dart';
 import '../providers/loan_recommendation_provider.dart';
+import '../widgets/loan_capacity_summary.dart';
 
 class LoansScreen extends ConsumerStatefulWidget {
   const LoansScreen({super.key});
@@ -15,9 +16,9 @@ class LoansScreen extends ConsumerStatefulWidget {
 
 class _LoansScreenState extends ConsumerState<LoansScreen> {
   // Search parameters for available loans
-  String _selectedLoanType = 'personal';
-  double _selectedAmount = 200000;
-  final int _selectedTenure = 36;
+  String _selectedLoanType = 'all';
+  double? _selectedAmount;
+  int? _selectedTenure;
   String _selectedSort = 'rate'; // 'rate' or 'emi'
 
   @override
@@ -48,10 +49,12 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
               'Browse and compare loan products across verified banks and financial institutions.',
               style: TextStyle(fontSize: 14, color: Colors.grey.shade600, height: 1.4),
             ),
+            const SizedBox(height: 20),
+            const LoanCapacitySummary(),
+            const SizedBox(height: 24),
+            _buildSortControl(),
             const SizedBox(height: 16),
             _buildFilters(),
-            const SizedBox(height: 16),
-            _buildSortControl(),
             const SizedBox(height: 20),
             _buildLoansList(),
             const SizedBox(height: 32),
@@ -83,6 +86,7 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
                   color: AppColors.textPrimaryLight,
                 ),
                 items: const [
+                  DropdownMenuItem(value: 'all', child: Text('All Loans')),
                   DropdownMenuItem(value: 'personal', child: Text('Personal Loan')),
                   DropdownMenuItem(value: 'home', child: Text('Home Loan')),
                   DropdownMenuItem(value: 'car', child: Text('Car Loan')),
@@ -113,16 +117,17 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
                   color: AppColors.textPrimaryLight,
                 ),
                 items: [
-                  DropdownMenuItem(value: 50000, child: Text(formatINR(50000))),
-                  DropdownMenuItem(value: 100000, child: Text(formatINR(100000))),
-                  DropdownMenuItem(value: 200000, child: Text(formatINR(200000))),
-                  DropdownMenuItem(value: 500000, child: Text(formatINR(500000))),
-                  DropdownMenuItem(value: 1000000, child: Text(formatINR(1000000))),
-                  DropdownMenuItem(value: 2500000, child: Text(formatINR(2500000))),
-                  DropdownMenuItem(value: 5000000, child: Text(formatINR(5000000))),
+                  const DropdownMenuItem(value: null, child: Text('Any Amount')),
+                  DropdownMenuItem(value: 50000.0, child: Text(formatINR(50000))),
+                  DropdownMenuItem(value: 100000.0, child: Text(formatINR(100000))),
+                  DropdownMenuItem(value: 200000.0, child: Text(formatINR(200000))),
+                  DropdownMenuItem(value: 500000.0, child: Text(formatINR(500000))),
+                  DropdownMenuItem(value: 1000000.0, child: Text(formatINR(1000000))),
+                  DropdownMenuItem(value: 2500000.0, child: Text(formatINR(2500000))),
+                  DropdownMenuItem(value: 5000000.0, child: Text(formatINR(5000000))),
                 ],
                 onChanged: (val) {
-                  if (val != null) setState(() => _selectedAmount = val);
+                  setState(() => _selectedAmount = val);
                 },
               ),
             ),
@@ -155,14 +160,32 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
               child: DropdownButton<String>(
                 value: _selectedSort,
                 icon: const Icon(Icons.sort_rounded, size: 18),
+                dropdownColor: AppColors.primary,
                 style: const TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
-                  color: AppColors.primary,
+                  color: AppColors.primary, // For the selected item shown on the screen
                 ),
+                selectedItemBuilder: (BuildContext context) {
+                  return ['rate', 'emi'].map((String value) {
+                    return Container(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        value == 'rate' ? 'Rate (Low to High)' : 'EMI (Low to High)',
+                        style: const TextStyle(color: AppColors.primary),
+                      ),
+                    );
+                  }).toList();
+                },
                 items: const [
-                  DropdownMenuItem(value: 'rate', child: Text('Rate (Low to High)')),
-                  DropdownMenuItem(value: 'emi', child: Text('EMI (Low to High)')),
+                  DropdownMenuItem(
+                    value: 'rate', 
+                    child: Text('Rate (Low to High)', style: TextStyle(color: Colors.white)),
+                  ),
+                  DropdownMenuItem(
+                    value: 'emi', 
+                    child: Text('EMI (Low to High)', style: TextStyle(color: Colors.white)),
+                  ),
                 ],
                 onChanged: (val) {
                   if (val != null) setState(() => _selectedSort = val);
@@ -176,11 +199,16 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
   }
 
   Widget _buildLoansList() {
-    final asyncSchemes = ref.watch(allSchemesProvider({
-      'loan_type': _selectedLoanType,
-      'loan_amount': _selectedAmount,
-      'tenure_months': _selectedTenure,
-    }));
+    final List<String> queryParts = ['loan_type=$_selectedLoanType'];
+    if (_selectedAmount != null) {
+      queryParts.add('loan_amount=$_selectedAmount');
+    }
+    if (_selectedTenure != null) {
+      queryParts.add('tenure_months=$_selectedTenure');
+    }
+    final String query = queryParts.join('&');
+
+    final asyncSchemes = ref.watch(allSchemesProvider(query));
 
     return asyncSchemes.when(
       loading: () => const Center(

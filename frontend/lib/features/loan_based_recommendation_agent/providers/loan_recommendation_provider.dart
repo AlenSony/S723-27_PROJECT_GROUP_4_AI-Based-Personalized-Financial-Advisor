@@ -132,12 +132,11 @@ final schemeRecommendationProvider = FutureProvider.autoDispose.family<SchemeRec
   }
 });
 
-final allSchemesProvider = FutureProvider.autoDispose.family<SchemeRecommendationResponse?, Map<String, dynamic>>((ref, params) async {
+final allSchemesProvider = FutureProvider.autoDispose.family<SchemeRecommendationResponse?, String>((ref, query) async {
   final authState = ref.watch(authProvider);
   final token = authState is AuthAuthenticated ? authState.token : null;
   if (token == null) return null;
 
-  final query = params.entries.map((e) => '${e.key}=${e.value}').join('&');
   final url = Uri.parse('${ApiEndpoints.baseUrl}/loan-recommendation/all-schemes?$query');
   
   final response = await http.get(

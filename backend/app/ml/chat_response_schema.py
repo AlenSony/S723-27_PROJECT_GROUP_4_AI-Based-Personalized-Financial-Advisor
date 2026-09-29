@@ -1,7 +1,22 @@
 import logging
 from typing import TypedDict, List, Optional, Any, Dict
+from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
+
+class KeyFigureModel(BaseModel):
+    label: str
+    value: str
+    source_tool: str
+
+class StructuredResponseModel(BaseModel):
+    summary: str
+    key_figures: List[KeyFigureModel] = Field(default_factory=list)
+    suggested_actions: List[str] = Field(default_factory=list)
+    follow_up_questions: List[str] = Field(default_factory=list)
+    disclaimer_required: bool = True
+    insufficient_data_note: Optional[str] = None
+    schemes: Optional[List[Dict[str, Any]]] = None
 
 class KeyFigure(TypedDict):
     label: str

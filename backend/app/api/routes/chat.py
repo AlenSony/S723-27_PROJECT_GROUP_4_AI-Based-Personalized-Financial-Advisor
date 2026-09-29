@@ -33,19 +33,7 @@ class ChatMessageRequest(BaseModel):
     message: str
     context: Optional[ChatMessageContext] = None
 
-class KeyFigureModel(BaseModel):
-    label: str
-    value: str
-    source_tool: str
-
-class StructuredResponseModel(BaseModel):
-    summary: str
-    key_figures: List[KeyFigureModel] = Field(default_factory=list)
-    suggested_actions: List[str] = Field(default_factory=list)
-    follow_up_questions: List[str] = Field(default_factory=list)
-    disclaimer_required: bool = True
-    insufficient_data_note: Optional[str] = None
-    schemes: Optional[List[Dict[str, Any]]] = None
+from app.ml.chat_response_schema import StructuredResponseModel, KeyFigureModel
 
 class ChatMessageResponse(BaseModel):
     conversation_id: str

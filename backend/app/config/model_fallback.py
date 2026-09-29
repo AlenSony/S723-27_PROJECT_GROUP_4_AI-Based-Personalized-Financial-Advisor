@@ -29,15 +29,6 @@ MODEL_SPECS: Dict[str, Dict[str, Any]] = {
         "cooldown_seconds": 60,
         "description": "Primary — large OSS model via Groq",
     },
-    "qwen/qwen3.6-27b": {
-        "context_window": 32_768,
-        "max_output_tokens": 8_192,
-        "supports_tools": True,
-        "supports_json_mode": True,
-        "rate_limit_tier": "low",
-        "cooldown_seconds": 90,
-        "description": "Secondary — smaller context, fallback",
-    },
     "openai/gpt-oss-20b": {
         "context_window": 32_768,
         "max_output_tokens": 8_192,
@@ -55,7 +46,6 @@ MODEL_SPECS: Dict[str, Dict[str, Any]] = {
 
 _DEFAULT_CHAIN = [
     "openai/gpt-oss-120b",
-    "qwen/qwen3.6-27b",
     "openai/gpt-oss-20b",
 ]
 
