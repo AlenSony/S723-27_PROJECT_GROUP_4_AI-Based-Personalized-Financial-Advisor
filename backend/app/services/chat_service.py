@@ -8,16 +8,33 @@ import re
 from typing import Optional, Dict, Any, List
 
 import groq
+from groq import Groq
 
 from app.db.chat_repository import get_conversation, create_conversation, append_messages
+from app.db.transactions_repository import get_user_transactions
 from app.ml.chat_tools import TOOL_FUNCTIONS, TOOL_SCHEMAS
 from app.ml.llm_fallback import RateLimiter
 from app.ml.chat_response_schema import validate_chat_response, get_minimal_safe_structure, StructuredResponseModel
+from app.ml.intent_router import (
+    classify_intent,
+    extract_slots,
+    Intent,
+    ExtractedSlots,
+    get_latest_data_month,
+    get_available_months,
+    generate_suggestion_chips,
+    format_month_label,
+)
 from app.services.llm_gateway import call_llm_with_fallback, LLMGatewayError
 
 logger = logging.getLogger(__name__)
 
 MAX_TOOL_CALL_ROUNDS = 4
+
+_GREETING_RE = re.compile(
+    r"^\s*(hi|hello|hey|good\s+(morning|afternoon|evening)|thanks|thank\s+you|bye|goodbye)\s*[!.?]?\s*$",
+    re.IGNORECASE,
+)
 
 def _rescue_tool_call(failed_gen: str):
     func_match = re.search(r"<function=([^>]+)>", failed_gen)
@@ -200,7 +217,30 @@ async def handle_chat_message(
         logger.warning("Chat rate limit reached.")
         return _fallback_reply("You've reached today's chat limit - please try again tomorrow.", conversation_id)
 
-    # 5. Tool-calling loop
+    # 5. Intent Routing and Slot Extraction
+    try:
+        all_txns = await get_user_transactions(user_id)
+    except Exception as e:
+        logger.warning(f"Could not load transactions for intent routing: {e}")
+        all_txns = []
+
+    latest_data_month = get_latest_data_month(all_txns)
+    available_months = get_available_months(all_txns)
+
+    slots = extract_slots(message, latest_data_month=latest_data_month)
+
+    # Session context: if slots had no month and this is a follow-up, check conversation history
+    if not slots.months and not is_new:
+        for prev_m in reversed(conv_messages[:-1]):
+            if prev_m.get("role") == "assistant" and prev_m.get("structured_response"):
+                prev_text = prev_m.get("content", "")
+                prev_slots = extract_slots(prev_text, latest_data_month=latest_data_month)
+                if prev_slots.months:
+                    slots.months = prev_slots.months[:1]
+                    break
+
+    intent_res = classify_intent(message, slots)
+
     rounds = 0
     final_reply = ""
     matched_schemes_for_ui = None
@@ -218,24 +258,18 @@ async def handle_chat_message(
             clean_msg["content"] = None
         clean_ephemeral.append(clean_msg)
     
-    # --- Routing Check ---
-    needs_tools = False
-    if TOOL_SCHEMAS:
-        routing_messages = [
-            {"role": "system", "content": "You are a routing assistant. Does the user's message require looking up their personal financial data, transactions, or loan schemes? Reply ONLY with YES or NO."},
-            {"role": "user", "content": message}
-        ]
-        try:
-            routing_resp, _ = call_llm_with_fallback(
-                messages=routing_messages,
-                max_tokens=10,
-                preferred_model="llama-3.1-8b-instant",
-                tools=None
-            )
-            needs_tools = "yes" in routing_resp.choices[0].message.content.lower()
-        except Exception as e:
-            logger.warning(f"Routing check failed, assuming tools needed: {e}")
-            needs_tools = True
+    # Provide router guidance to the assistant context
+    if intent_res.intent != Intent.UNKNOWN:
+        router_guidance = (
+            f"[System Routing]: Identified user intent as '{intent_res.intent.value}' "
+            f"with months={slots.months}, category={slots.category}. "
+            f"User's latest data month with transactions is '{latest_data_month or 'none'}'. "
+            f"Available months: {available_months}."
+        )
+        clean_ephemeral.append({"role": "system", "content": router_guidance})
+
+    # Routing determination
+    needs_tools = bool(TOOL_SCHEMAS)
     
     # --- Tool Calling Loop ---
     if needs_tools:
@@ -329,61 +363,81 @@ async def handle_chat_message(
             except Exception as e:
                 logger.error(f"Unexpected error in tool loop: {e}")
                 break
+        else:
+            # Reached MAX_TOOL_CALL_ROUNDS without break
+            logger.warning("Reached MAX_TOOL_CALL_ROUNDS with active tool calls. Returning fallback.")
+            return _fallback_reply("I'm having trouble answering that - could you rephrase?", conversation_id)
+
     # --- Final Structured Answer Generation ---
-    try:
-        schema = StructuredResponseModel.model_json_schema()
-        response_format = {
-            "type": "json_schema",
-            "json_schema": {
-                "name": "advisor_response",
-                "strict": True,
-                "schema": schema
-            }
-        }
-        
-        response, used_model = call_llm_with_fallback(
-            messages=clean_ephemeral,
-            tools=None, # DO NOT pass tools here to avoid hallucinated tool calls
-            temperature=0.2,
-            max_tokens=800,
-            preferred_model=preferred_model,
-            response_format=response_format
-        )
-        
-        final_reply_content = response.choices[0].message.content
-        if not final_reply_content:
-            final_reply_content = "{}"
-            
+    final_reply_content = None
+    if rounds > 0 and 'response_message' in locals() and response_message.content:
         try:
-            parsed = json.loads(final_reply_content)
-        except json.JSONDecodeError:
-            parsed = get_minimal_safe_structure()
+            candidate = json.loads(response_message.content)
+            if isinstance(candidate, dict) and "summary" in candidate:
+                final_reply_content = response_message.content
+        except (json.JSONDecodeError, TypeError):
+            pass
+
+    if final_reply_content is None:
+        try:
+            schema = StructuredResponseModel.model_json_schema()
+            response_format = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "advisor_response",
+                    "strict": True,
+                    "schema": schema
+                }
+            }
             
-        if matched_schemes_for_ui is not None:
-            parsed["schemes"] = matched_schemes_for_ui
+            response, used_model = call_llm_with_fallback(
+                messages=clean_ephemeral,
+                tools=None, # DO NOT pass tools here to avoid hallucinated tool calls
+                temperature=0.2,
+                max_tokens=800,
+                preferred_model=preferred_model,
+                response_format=response_format
+            )
+            final_reply_content = response.choices[0].message.content or "{}"
+        except LLMGatewayError:
+            logger.error("All LLM models exhausted during chat.")
+            return _fallback_reply("I'm having trouble connecting right now. Please try again in a moment.", conversation_id)
+        except Exception as e:
+            import traceback
+            logger.error(f"Unexpected error in final generation: {e}")
+            logger.error(traceback.format_exc())
+            return _fallback_reply("An unexpected error occurred. Please try again later.", conversation_id)
+
+    try:
+        parsed = json.loads(final_reply_content)
+    except (json.JSONDecodeError, TypeError):
+        parsed = get_minimal_safe_structure()
             
-        structured_response = validate_chat_response(parsed, tool_calls_used)
+    if matched_schemes_for_ui is not None:
+        parsed["schemes"] = matched_schemes_for_ui
         
-        final_reply = structured_response["summary"]
-        if structured_response["suggested_actions"]:
-            final_reply += "\n\nConsider: " + ", ".join(structured_response["suggested_actions"])
-            
-        assistant_msg = {
-            "role": "assistant", 
-            "content": final_reply,
-            "structured_response": structured_response,
-            "timestamp": datetime.now(timezone.utc).isoformat()
-        }
-        conv_messages.append(assistant_msg)
+    structured_response = validate_chat_response(parsed, tool_calls_used)
+    
+    # Populate capability-aligned, data-grounded suggestion chips
+    chips = generate_suggestion_chips(
+        intent=intent_res.intent,
+        slots=slots,
+        available_months=available_months,
+    )
+    if chips:
+        structured_response["follow_up_questions"] = chips
+
+    final_reply = structured_response["summary"]
+    if structured_response["suggested_actions"]:
+        final_reply += "\n\nConsider: " + ", ".join(structured_response["suggested_actions"])
         
-    except LLMGatewayError:
-        logger.error("All LLM models exhausted during chat.")
-        return _fallback_reply("I'm having trouble right now. Please try again in a moment.", conversation_id)
-    except Exception as e:
-        import traceback
-        logger.error(f"Unexpected error in final generation: {e}")
-        logger.error(traceback.format_exc())
-        return _fallback_reply("An unexpected error occurred. Please try again later.", conversation_id)
+    assistant_msg = {
+        "role": "assistant", 
+        "content": final_reply,
+        "structured_response": structured_response,
+        "timestamp": datetime.now(timezone.utc).isoformat()
+    }
+    conv_messages.append(assistant_msg)
 
     # 6. Persist to DB
     new_messages_to_persist = conv_messages[original_history_len:]

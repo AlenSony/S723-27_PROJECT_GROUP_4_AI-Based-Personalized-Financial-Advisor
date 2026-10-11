@@ -44,6 +44,61 @@ def get_minimal_safe_structure(reason: str = "I couldn't process that clearly - 
         "schemes": None
     }
 
+
+def build_no_data_response(
+    month: Optional[str] = None,
+    latest_data_month: Optional[str] = None,
+    category: Optional[str] = None,
+    follow_ups: Optional[List[str]] = None,
+) -> ChatResponseStructure:
+    """Return a descriptive, helpful error structure when transactions are missing."""
+    from app.ml.intent_router import format_month_label
+
+    if category and month:
+        summary = (
+            f"I couldn't find any transactions for '{category}' in {format_month_label(month)}."
+        )
+    elif month and latest_data_month and month != latest_data_month:
+        summary = (
+            f"I don't have transaction data for {format_month_label(month)}. "
+            f"Your latest available data is from {format_month_label(latest_data_month)}."
+        )
+    elif month:
+        summary = f"No transaction data found for {format_month_label(month)}."
+    elif latest_data_month:
+        summary = f"Your latest available transaction data is from {format_month_label(latest_data_month)}."
+    else:
+        summary = "No transaction data found for your account yet."
+
+    note = "No transaction data available for the requested period."
+
+    return {
+        "summary": summary,
+        "key_figures": [],
+        "suggested_actions": [],
+        "follow_up_questions": follow_ups or [],
+        "disclaimer_required": False,
+        "insufficient_data_note": note,
+        "schemes": None,
+    }
+
+
+def build_clarification_response(
+    prompt: str,
+    follow_ups: Optional[List[str]] = None,
+) -> ChatResponseStructure:
+    """Return a response prompting the user to clarify with helpful suggestion chips."""
+    return {
+        "summary": prompt,
+        "key_figures": [],
+        "suggested_actions": [],
+        "follow_up_questions": follow_ups or [],
+        "disclaimer_required": False,
+        "insufficient_data_note": None,
+        "schemes": None,
+    }
+
+
 def validate_chat_response(
     parsed: Dict[str, Any],
     tool_calls_used: List[str]

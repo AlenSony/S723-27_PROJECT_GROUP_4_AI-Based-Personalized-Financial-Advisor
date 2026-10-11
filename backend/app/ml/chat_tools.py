@@ -374,50 +374,44 @@ GET_RISK_PROFILE_SCHEMA = {
 }
 
 # ---------------------------------------------------------------------------
-# Helper: Resolve relative month references
+# Helper: Resolve relative month references (data-aware)
 # ---------------------------------------------------------------------------
 
-def _resolve_month(month_ref: Optional[str]) -> str:
+def _resolve_month(
+    month_ref: Optional[str],
+    latest_data_month: Optional[str] = None,
+) -> str:
     """Resolve a month reference to a YYYY-MM string.
 
+    When *latest_data_month* is provided, relative phrases like
+    ``"right now"``, ``"this month"``, and ``None`` resolve against the
+    latest month that has transaction data — not the system clock.
+
     Supports:
-      - None / "this month" / "current" → current month
-      - "last month" / "previous" / "previous month" → previous month
+      - None / "this month" / "right now" → latest data month (or today)
+      - "last month" / "previous" → month before latest data month
       - "YYYY-MM" → passed through as-is
-      - "N months ago" → N months back from today
+      - "N months ago" → N months back from latest data month
+      - Named months ("June") → resolved via intent_router
     """
-    today = date.today()
-    current_month = today.strftime("%Y-%m")
+    from app.ml.intent_router import resolve_month_name
 
     if month_ref is None:
-        return current_month
+        if latest_data_month:
+            return latest_data_month
+        return date.today().strftime("%Y-%m")
 
-    normalized = month_ref.strip().lower()
+    # Delegate to the data-aware resolver
+    resolved = resolve_month_name(month_ref, latest_data_month)
+    if resolved:
+        return resolved
 
-    if normalized in ("", "this month", "current", "current month"):
-        return current_month
-
-    if normalized in ("last month", "previous", "previous month", "last"):
-        first_of_month = today.replace(day=1)
-        prev = first_of_month - timedelta(days=1)
-        return prev.strftime("%Y-%m")
-
-    # "N months ago" pattern
-    ago_match = re.match(r"(\d+)\s*months?\s*ago", normalized)
-    if ago_match:
-        n = int(ago_match.group(1))
-        target = today
-        for _ in range(n):
-            target = target.replace(day=1) - timedelta(days=1)
-        return target.strftime("%Y-%m")
-
-    # YYYY-MM format — pass through
-    if re.match(r"^\d{4}-\d{2}$", normalized):
-        return normalized
-
-    # Unrecognized — default to current month
-    logger.warning("Unrecognized month reference '%s', defaulting to current month.", month_ref)
-    return current_month
+    # Unrecognized — default to latest data month or current month
+    logger.warning(
+        "Unrecognized month reference '%s', defaulting to latest data month.",
+        month_ref,
+    )
+    return latest_data_month or date.today().strftime("%Y-%m")
 
 
 # ---------------------------------------------------------------------------
@@ -586,9 +580,6 @@ async def get_category_transactions(
                 "is_expense": txn.get("is_expense", True),
             })
 
-        if len(matched) >= limit:
-            break
-            
     if not matched:
         return {
             "insufficient_data": True,
@@ -656,6 +647,347 @@ GET_CATEGORY_TRANSACTIONS_SCHEMA = {
 
 
 # ---------------------------------------------------------------------------
+# Tool: compare_months_spending
+# ---------------------------------------------------------------------------
+
+async def compare_months_spending(
+    user_id: str,
+    month_a: str,
+    month_b: str,
+) -> dict:
+    """Compare spending between two months with per-category deltas.
+
+    Returns totals for both months, overall difference, and the top
+    categories that moved the most.
+    """
+    from app.ml.intent_router import get_latest_data_month, format_month_label
+
+    all_txns = await get_user_transactions(user_id)
+    if not all_txns:
+        return {"insufficient_data": True, "reason": "No transactions found."}
+
+    latest = get_latest_data_month(all_txns)
+    resolved_a = _resolve_month(month_a, latest)
+    resolved_b = _resolve_month(month_b, latest)
+
+    agg_a = aggregate_monthly(all_txns, resolved_a)
+    agg_b = aggregate_monthly(all_txns, resolved_b)
+
+    cats_a = agg_a.get("categories", {})
+    cats_b = agg_b.get("categories", {})
+
+    # Check for empty months
+    if not cats_a and not cats_b:
+        return {
+            "insufficient_data": True,
+            "reason": f"No transactions found for either {resolved_a} or {resolved_b}.",
+            "latest_data_month": latest,
+        }
+    if not cats_a:
+        return {
+            "insufficient_data": True,
+            "reason": f"No transactions found for {format_month_label(resolved_a)}. Latest data is {format_month_label(latest)}.",
+            "latest_data_month": latest,
+        }
+    if not cats_b:
+        return {
+            "insufficient_data": True,
+            "reason": f"No transactions found for {format_month_label(resolved_b)}. Latest data is {format_month_label(latest)}.",
+            "latest_data_month": latest,
+        }
+
+    total_a = sum(c["total_spent"] for c in cats_a.values())
+    total_b = sum(c["total_spent"] for c in cats_b.values())
+    overall_diff = round(total_b - total_a, 2)
+    overall_pct = round((overall_diff / total_a * 100), 1) if total_a > 0 else 0.0
+
+    all_categories = sorted(set(list(cats_a.keys()) + list(cats_b.keys())))
+    category_deltas = []
+    for cat in all_categories:
+        spent_a = cats_a.get(cat, {}).get("total_spent", 0.0)
+        spent_b = cats_b.get(cat, {}).get("total_spent", 0.0)
+        diff = round(spent_b - spent_a, 2)
+        pct = round((diff / spent_a * 100), 1) if spent_a > 0 else (100.0 if spent_b > 0 else 0.0)
+        category_deltas.append({
+            "category": cat,
+            f"spent_{resolved_a}": round(spent_a, 2),
+            f"spent_{resolved_b}": round(spent_b, 2),
+            "difference": diff,
+            "percent_change": pct,
+        })
+
+    # Sort by absolute difference descending
+    category_deltas.sort(key=lambda x: abs(x["difference"]), reverse=True)
+
+    return {
+        "month_a": resolved_a,
+        "month_b": resolved_b,
+        "total_a": round(total_a, 2),
+        "total_b": round(total_b, 2),
+        "overall_difference": overall_diff,
+        "overall_percent_change": overall_pct,
+        "top_movers": category_deltas[:5],
+        "all_categories": category_deltas,
+    }
+
+
+COMPARE_MONTHS_SPENDING_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "compare_months_spending",
+        "description": (
+            "Compare spending between two months. Returns totals for both "
+            "months, overall difference, and the top categories that changed "
+            "the most. Use for 'how does X compare to Y' or 'X vs Y' queries."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "user_id": {"type": "string"},
+                "month_a": {
+                    "type": "string",
+                    "description": "First month (earlier) in YYYY-MM format.",
+                },
+                "month_b": {
+                    "type": "string",
+                    "description": "Second month (later) in YYYY-MM format.",
+                },
+            },
+            "required": ["user_id", "month_a", "month_b"],
+        },
+    },
+}
+
+
+# ---------------------------------------------------------------------------
+# Tool: average_monthly_spending
+# ---------------------------------------------------------------------------
+
+async def average_monthly_spending(
+    user_id: str,
+    months: Optional[List[str]] = None,
+) -> dict:
+    """Compute average monthly spending across multiple months.
+
+    Returns per-month totals, per-category averages, and the overall
+    monthly average.
+    """
+    from app.ml.intent_router import get_latest_data_month, format_month_label
+
+    all_txns = await get_user_transactions(user_id)
+    if not all_txns:
+        return {"insufficient_data": True, "reason": "No transactions found."}
+
+    latest = get_latest_data_month(all_txns)
+
+    if not months:
+        # Default to last 3 months from latest data
+        if not latest:
+            return {"insufficient_data": True, "reason": "No transaction data available."}
+        resolved_months = []
+        cursor = latest
+        for _ in range(3):
+            resolved_months.append(cursor)
+            y, m = int(cursor[:4]), int(cursor[5:7])
+            m -= 1
+            if m == 0:
+                m = 12
+                y -= 1
+            cursor = f"{y}-{m:02d}"
+        resolved_months.reverse()
+    else:
+        resolved_months = [_resolve_month(m, latest) for m in months]
+
+    per_month = []
+    cat_totals: Dict[str, float] = {}
+    cat_counts: Dict[str, int] = {}
+    months_with_data = []
+
+    for m in resolved_months:
+        agg = aggregate_monthly(all_txns, m)
+        cats = agg.get("categories", {})
+        month_total = sum(c["total_spent"] for c in cats.values())
+
+        if not cats:
+            per_month.append({
+                "month": m,
+                "total_spent": 0.0,
+                "has_data": False,
+            })
+            continue
+
+        months_with_data.append(m)
+        per_month.append({
+            "month": m,
+            "total_spent": round(month_total, 2),
+            "has_data": True,
+            "category_count": len(cats),
+        })
+
+        for cat, data in cats.items():
+            cat_totals[cat] = cat_totals.get(cat, 0.0) + data["total_spent"]
+            cat_counts[cat] = cat_counts.get(cat, 0) + 1
+
+    if not months_with_data:
+        return {
+            "insufficient_data": True,
+            "reason": f"No transactions found for any of the requested months: {', '.join(resolved_months)}.",
+            "latest_data_month": latest,
+        }
+
+    grand_total = sum(p["total_spent"] for p in per_month)
+    avg_monthly = round(grand_total / len(months_with_data), 2)
+
+    cat_averages = []
+    for cat in sorted(cat_totals.keys()):
+        cat_averages.append({
+            "category": cat,
+            "total_across_months": round(cat_totals[cat], 2),
+            "average": round(cat_totals[cat] / cat_counts[cat], 2),
+            "months_present": cat_counts[cat],
+        })
+    cat_averages.sort(key=lambda x: x["total_across_months"], reverse=True)
+
+    return {
+        "months_requested": resolved_months,
+        "months_with_data": months_with_data,
+        "per_month": per_month,
+        "average_monthly_total": avg_monthly,
+        "grand_total": round(grand_total, 2),
+        "category_averages": cat_averages[:10],
+    }
+
+
+AVERAGE_MONTHLY_SPENDING_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "average_monthly_spending",
+        "description": (
+            "Compute average monthly spending across multiple months. Returns "
+            "per-month totals, category-level averages, and the overall monthly "
+            "average. Use for 'average spend across X months' queries."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "user_id": {"type": "string"},
+                "months": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": (
+                        "List of months in YYYY-MM format. "
+                        "If omitted, defaults to the latest 3 months with data."
+                    ),
+                },
+            },
+            "required": ["user_id"],
+        },
+    },
+}
+
+
+# ---------------------------------------------------------------------------
+# Tool: get_top_category_transactions
+# ---------------------------------------------------------------------------
+
+async def get_top_category_transactions(
+    user_id: str,
+    month: Optional[str] = None,
+    limit: int = 10,
+) -> dict:
+    """Find the top spending category for a month and return its transactions.
+
+    Eliminates the fragile two-hop LLM chain (spending_analysis → find top
+    category → category_transactions) by doing both steps deterministically.
+    """
+    from app.ml.intent_router import get_latest_data_month, format_month_label
+
+    all_txns = await get_user_transactions(user_id)
+    if not all_txns:
+        return {"insufficient_data": True, "reason": "No transactions found."}
+
+    latest = get_latest_data_month(all_txns)
+    target_month = _resolve_month(month, latest)
+
+    agg = aggregate_monthly(all_txns, target_month)
+    cats = agg.get("categories", {})
+
+    if not cats:
+        return {
+            "insufficient_data": True,
+            "reason": f"No transactions found for {format_month_label(target_month)}.",
+            "latest_data_month": latest,
+            "month": target_month,
+        }
+
+    # Find top spending category
+    top_cat = max(cats.keys(), key=lambda c: cats[c]["total_spent"])
+    top_spent = cats[top_cat]["total_spent"]
+
+    # Fetch individual transactions for that category
+    cat_lower = top_cat.lower()
+    matched = []
+    for txn in all_txns:
+        d = txn.get("date", "")
+        cat = txn.get("category", "")
+        if (
+            isinstance(d, str)
+            and len(d) >= 7
+            and d[:7] == target_month
+            and cat.lower() == cat_lower
+        ):
+            matched.append({
+                "date": d,
+                "description": txn.get("description", ""),
+                "amount": float(txn.get("amount", 0)),
+                "is_expense": txn.get("is_expense", True),
+            })
+
+    # Sort by amount descending
+    matched.sort(key=lambda t: t["amount"], reverse=True)
+    truncated = len(matched) > limit
+    displayed = matched[:limit]
+
+    return {
+        "month": target_month,
+        "top_category": top_cat,
+        "top_category_total": round(top_spent, 2),
+        "transaction_count": len(matched),
+        "showing": len(displayed),
+        "truncated": truncated,
+        "transactions": displayed,
+    }
+
+
+GET_TOP_CATEGORY_TRANSACTIONS_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "get_top_category_transactions",
+        "description": (
+            "Find the highest-spending category for a given month and return "
+            "its individual transactions sorted by amount. Use when the user "
+            "asks for transactions behind their top spending category."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "user_id": {"type": "string"},
+                "month": {
+                    "type": "string",
+                    "description": "Month in YYYY-MM format. Defaults to latest data month.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Max transactions to return (default 10).",
+                },
+            },
+            "required": ["user_id"],
+        },
+    },
+}
+
+
+# ---------------------------------------------------------------------------
 # Registry
 # ---------------------------------------------------------------------------
 
@@ -669,6 +1001,9 @@ TOOL_FUNCTIONS = {
     "get_risk_profile": get_risk_profile,
     "get_spending_analysis": get_spending_analysis,
     "get_category_transactions": get_category_transactions,
+    "compare_months_spending": compare_months_spending,
+    "average_monthly_spending": average_monthly_spending,
+    "get_top_category_transactions": get_top_category_transactions,
 }
 
 # The LLM-facing schemas (with user_id stripped out)
@@ -681,5 +1016,7 @@ TOOL_SCHEMAS = [
     strip_user_id_from_schema(GET_RISK_PROFILE_SCHEMA),
     strip_user_id_from_schema(GET_SPENDING_ANALYSIS_SCHEMA),
     strip_user_id_from_schema(GET_CATEGORY_TRANSACTIONS_SCHEMA),
+    strip_user_id_from_schema(COMPARE_MONTHS_SPENDING_SCHEMA),
+    strip_user_id_from_schema(AVERAGE_MONTHLY_SPENDING_SCHEMA),
+    strip_user_id_from_schema(GET_TOP_CATEGORY_TRANSACTIONS_SCHEMA),
 ]
-
