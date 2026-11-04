@@ -162,9 +162,9 @@
     "semantic_hash": "cef1bdfdbe5bb1637cecac2427a997a1"
   },
   "backend/app/api/routes/risk_profile.py": {
-    "mtime": 1793806551.871097,
-    "seen": 1793806865.1714134,
-    "ast_hash": "fc606da3c53227d3bcde55e85cace6bb",
+    "mtime": 1793807174.5916553,
+    "seen": 1793807259.2326558,
+    "ast_hash": "dd0cc1a24f4f3f84a56200e9631a14a6",
     "semantic_hash": ""
   },
   "backend/app/api/routes/statements.py": {
@@ -252,9 +252,9 @@
     "semantic_hash": "f8cc3c473f4e84cc788af232c6888c05"
   },
   "backend/app/db/risk_profile_repository.py": {
-    "mtime": 1793806551.8740988,
-    "seen": 1793806865.1714134,
-    "ast_hash": "cb95953e14004606279feb36e4f7e8c9",
+    "mtime": 1793807188.1894083,
+    "seen": 1793807259.2326558,
+    "ast_hash": "342b1a4921a1d077eb2dd8a04cc34179",
     "semantic_hash": ""
   },
   "backend/app/db/spending_analysis_repository.py": {
@@ -456,9 +456,9 @@
     "semantic_hash": "e46b55b82f9d50b5247ad36c65a0c27d"
   },
   "backend/app/ml/risk_profiler.py": {
-    "mtime": 1793806556.8502858,
-    "seen": 1793806865.1714134,
-    "ast_hash": "7fdfe756e5d9897e70f05b2c2aaa018e",
+    "mtime": 1793807166.1781814,
+    "seen": 1793807259.2326558,
+    "ast_hash": "58f83b37c4855a47692c755a955a34b0",
     "semantic_hash": ""
   },
   "backend/app/ml/risk_tolerance_config.py": {
@@ -1392,8 +1392,8 @@
     "semantic_hash": ""
   },
   "frontend/lib/features/risk_profile/screens/risk_questionnaire_screen.dart": {
-    "mtime": 1793806844.1462889,
-    "seen": 1793806865.172414,
+    "mtime": 1793806891.835024,
+    "seen": 1793807259.2326558,
     "ast_hash": "8fd9b52f66773443f8c5bcb9fd77d472",
     "semantic_hash": ""
   },

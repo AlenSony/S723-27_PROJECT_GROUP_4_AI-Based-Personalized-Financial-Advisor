@@ -1,7 +1,7 @@
 # Graph Report - financial-advisor  (2026-11-04)
 
 ## Corpus Check
-- 278 files · ~144,371 words
+- 278 files · ~144,378 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 62 file(s) not represented in the graph (top: (none) 10, .xcconfig 8, .xml 7)
 
@@ -198,10 +198,10 @@
 ## Surprising Connections (you probably didn't know these)
 - `_ocr_page()` --references--> `image`  [EXTRACTED]
   backend/app/parsing/layout_parser.py → docker-compose.yml
-- `TestLegacyMigrationAndRiskContext` --uses--> `RiskContext`  [INFERRED]
-  backend/tests/test_risk_profiler.py → backend/app/ml/risk_framing.py
 - `assess_risk_profile()` --uses--> `RiskToleranceValidationError`  [INFERRED]
   backend/app/api/routes/risk_profile.py → backend/app/ml/risk_profiler.py
+- `TestLegacyMigrationAndRiskContext` --uses--> `RiskContext`  [INFERRED]
+  backend/tests/test_risk_profiler.py → backend/app/ml/risk_framing.py
 - `GroqFallbackProvider` --uses--> `LLMGatewayError`  [INFERRED]
   backend/app/ml/llm_fallback.py → backend/app/services/llm_gateway.py
 - `handle_chat_message()` --uses--> `LLMGatewayError`  [INFERRED]
@@ -720,7 +720,7 @@ Cohesion: 0.50
 Nodes (3): Size, height, width
 
 ## Knowledge Gaps
-- **653 isolated node(s):** `_currentStep`, `_isSubmitting`, `_errorMessage`, `_formKeyA`, `_incomeController` (+648 more)
+- **653 isolated node(s):** `allBuckets`, `allCategories`, `allPriorities`, `_bucketPalette`, `CategoryColors` (+648 more)
   These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 1746 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
 - **106 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
@@ -729,15 +729,15 @@ _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `parse_document()` connect `Test_layout_parser.py Table Document` to `Parsing Layout_parser.py Pages`, `os`, `TestScannedPDF`, `Test_layout_parser.py Page Continuation`, `Parsing Layout_parser.py Page`, `Test_statements_api.py Upload Returns`, `Test_layout_parser.py Reportlab Pdf`, `core.py`?**
   _High betweenness centrality (0.027) - this node is a cross-community bridge._
-- **What connects `_currentStep`, `_isSubmitting`, `_errorMessage` to the rest of the system?**
+- **What connects `allBuckets`, `allCategories`, `allPriorities` to the rest of the system?**
   _653 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `Test_rules.py Matches Merchant` be split into smaller, more focused modules?**
   _Cohesion score 0.05555555555555555 - nodes in this community are weakly interconnected._
-- **Why does `max_safe_loan_amount()` connect `Test_loan_affordability.py Loan Foir` to `Test_risk_framing.py Loan Exact`, `Test_chat_tools.py Get Month`, `Agents Loan_based_recommendation_agent Loan_recommendation.py`, `Test_risk_framing.py Framing Surplus`?**
-  _High betweenness centrality (0.022) - this node is a cross-community bridge._
+- **Why does `call_llm_with_fallback()` connect `Services Llm_gateway.py Tokens` to `get_fallback_chain`, `json`, `test_llm_gateway.py`, `llm_fallback.py`, `.test_primary_400_tool_validation_secondary_succeeds`, `call_llm_with_fallback`, `Test_llm_fallback.py Llm_fallback.py Fallback`, `test_risk_profiler.py`, `Api Routes Chat.py`, `_make_rate_limit_error`, `LLMGatewayError`, `Test_chat_service.py Chat Response`?**
+  _High betweenness centrality (0.024) - this node is a cross-community bridge._
 - **Should `Test_chat_tools.py Get Month` be split into smaller, more focused modules?**
   _Cohesion score 0.053939714436805924 - nodes in this community are weakly interconnected._
-- **Why does `call_llm_with_fallback()` connect `Services Llm_gateway.py Tokens` to `get_fallback_chain`, `json`, `test_llm_gateway.py`, `llm_fallback.py`, `.test_primary_400_tool_validation_secondary_succeeds`, `call_llm_with_fallback`, `Test_llm_fallback.py Llm_fallback.py Fallback`, `test_risk_profiler.py`, `Api Routes Chat.py`, `_make_rate_limit_error`, `LLMGatewayError`, `Test_chat_service.py Chat Response`?**
-  _High betweenness centrality (0.019) - this node is a cross-community bridge._
+- **Why does `detect_header()` connect `Test_statement_parser.py Mapped Header` to `TestContentShapeFallback`, `Parser Bank Bank_detector.py`, `Parser Column_mapper.py Infer`, `Test_statement_parser.py Transaction Parser`, `Test_layout_parser.py Reportlab Pdf`, `core.py`, `Test_layout_parser.py Detection Test_statement_parser.py`?**
+  _High betweenness centrality (0.018) - this node is a cross-community bridge._
 - **Should `Features Widgets Statement_upload` be split into smaller, more focused modules?**
   _Cohesion score 0.041353383458646614 - nodes in this community are weakly interconnected._
