@@ -1,5 +1,27 @@
 // Strongly-typed models for Dashboard v2 and Cashflow Detail Screen.
 
+double _toDouble(dynamic val, [double fallback = 0.0]) {
+  if (val == null) return fallback;
+  if (val is num) return val.toDouble();
+  if (val is String) return double.tryParse(val) ?? fallback;
+  return fallback;
+}
+
+double? _toNullableDouble(dynamic val) {
+  if (val == null) return null;
+  if (val is num) return val.toDouble();
+  if (val is String) return double.tryParse(val);
+  return null;
+}
+
+int _toInt(dynamic val, [int fallback = 0]) {
+  if (val == null) return fallback;
+  if (val is int) return val;
+  if (val is num) return val.toInt();
+  if (val is String) return int.tryParse(val) ?? fallback;
+  return fallback;
+}
+
 class MonthlySnapshotData {
   final String status;
   final double totalIncome;
@@ -32,15 +54,15 @@ class MonthlySnapshotData {
   factory MonthlySnapshotData.fromJson(Map<String, dynamic> json) {
     return MonthlySnapshotData(
       status: json['status'] as String? ?? 'ok',
-      totalIncome: (json['total_income'] as num?)?.toDouble() ?? 0.0,
-      totalExpense: (json['total_expense'] as num?)?.toDouble() ?? 0.0,
-      netSavings: (json['net_savings'] as num?)?.toDouble() ?? 0.0,
-      savingsRate: (json['savings_rate'] as num?)?.toDouble() ?? 0.0,
-      prevMonthIncome: (json['prev_month_income'] as num?)?.toDouble(),
-      prevMonthExpense: (json['prev_month_expense'] as num?)?.toDouble(),
-      prevMonthSavings: (json['prev_month_savings'] as num?)?.toDouble(),
-      incomeDeltaPct: (json['income_delta_pct'] as num?)?.toDouble(),
-      expenseDeltaPct: (json['expense_delta_pct'] as num?)?.toDouble(),
+      totalIncome: _toDouble(json['total_income']),
+      totalExpense: _toDouble(json['total_expense']),
+      netSavings: _toDouble(json['net_savings']),
+      savingsRate: _toDouble(json['savings_rate']),
+      prevMonthIncome: _toNullableDouble(json['prev_month_income']),
+      prevMonthExpense: _toNullableDouble(json['prev_month_expense']),
+      prevMonthSavings: _toNullableDouble(json['prev_month_savings']),
+      incomeDeltaPct: _toNullableDouble(json['income_delta_pct']),
+      expenseDeltaPct: _toNullableDouble(json['expense_delta_pct']),
       isPartialMonth: json['is_partial_month'] as bool? ?? false,
       basis: json['basis'] as String?,
     );
@@ -69,11 +91,11 @@ class SafeToSpendData {
   factory SafeToSpendData.fromJson(Map<String, dynamic> json) {
     return SafeToSpendData(
       status: json['status'] as String? ?? 'ok',
-      safeToSpendAmount: (json['safe_to_spend_amount'] as num?)?.toDouble() ?? 0.0,
-      dailyRate: (json['daily_rate'] as num?)?.toDouble() ?? 0.0,
-      daysRemaining: json['days_remaining'] as int? ?? 0,
-      totalDaysInMonth: json['total_days_in_month'] as int? ?? 30,
-      bufferPercentage: (json['buffer_percentage'] as num?)?.toDouble() ?? 15.0,
+      safeToSpendAmount: _toDouble(json['safe_to_spend_amount']),
+      dailyRate: _toDouble(json['daily_rate']),
+      daysRemaining: _toInt(json['days_remaining']),
+      totalDaysInMonth: _toInt(json['total_days_in_month'], 30),
+      bufferPercentage: _toDouble(json['buffer_percentage'], 15.0),
       basis: json['basis'] as String?,
     );
   }
@@ -103,12 +125,12 @@ class EmergencyFundData {
   factory EmergencyFundData.fromJson(Map<String, dynamic> json) {
     return EmergencyFundData(
       status: json['status'] as String? ?? 'ok',
-      runwayMonths: (json['runway_months'] as num?)?.toDouble(),
-      targetRunwayMonths: (json['target_runway_months'] as num?)?.toDouble() ?? 6.0,
+      runwayMonths: _toNullableDouble(json['runway_months']),
+      targetRunwayMonths: _toDouble(json['target_runway_months'], 6.0),
       healthStatus: json['health_status'] as String? ?? 'building',
       isBurnRateHighlighted: json['is_burn_rate_highlighted'] as bool? ?? false,
-      monthlyBurnRate: (json['monthly_burn_rate'] as num?)?.toDouble() ?? 0.0,
-      cashReserves: (json['cash_reserves'] as num?)?.toDouble(),
+      monthlyBurnRate: _toDouble(json['monthly_burn_rate']),
+      cashReserves: _toNullableDouble(json['cash_reserves']),
       basis: json['basis'] as String?,
     );
   }
@@ -132,9 +154,9 @@ class CategoryComparisonData {
   factory CategoryComparisonData.fromJson(Map<String, dynamic> json) {
     return CategoryComparisonData(
       category: json['category'] as String? ?? 'General',
-      amount: (json['amount'] as num?)?.toDouble() ?? 0.0,
-      avgAmount3m: (json['avg_amount_3m'] as num?)?.toDouble() ?? 0.0,
-      deltaPct: (json['delta_pct'] as num?)?.toDouble() ?? 0.0,
+      amount: _toDouble(json['amount']),
+      avgAmount3m: _toDouble(json['avg_amount_3m']),
+      deltaPct: _toDouble(json['delta_pct']),
       isOverspent: json['is_overspent'] as bool? ?? false,
     );
   }
@@ -187,7 +209,7 @@ class AlertItemData {
       id: json['id'] as String? ?? '',
       title: json['title'] as String? ?? 'Notice',
       description: json['description'] as String? ?? '',
-      amount: (json['amount'] as num?)?.toDouble() ?? 0.0,
+      amount: _toDouble(json['amount']),
       severity: json['severity'] as String? ?? 'medium',
       category: json['category'] as String? ?? 'General',
       date: json['date'] as String?,
@@ -236,10 +258,10 @@ class TrendPointData {
   factory TrendPointData.fromJson(Map<String, dynamic> json) {
     return TrendPointData(
       month: json['month'] as String? ?? '',
-      income: (json['income'] as num?)?.toDouble() ?? 0.0,
-      expense: (json['expense'] as num?)?.toDouble() ?? 0.0,
-      netSavings: (json['net_savings'] as num?)?.toDouble() ?? 0.0,
-      savingsRate: (json['savings_rate'] as num?)?.toDouble() ?? 0.0,
+      income: _toDouble(json['income']),
+      expense: _toDouble(json['expense']),
+      netSavings: _toDouble(json['net_savings']),
+      savingsRate: _toDouble(json['savings_rate']),
     );
   }
 }
@@ -296,9 +318,9 @@ class SavingsOpportunityData {
       type: json['type'] as String? ?? 'subscription',
       category: json['category'] as String? ?? 'General',
       title: json['title'] as String? ?? '',
-      potentialMonthlySavings: (json['potential_monthly_savings'] as num?)?.toDouble() ?? 0.0,
-      potentialAnnualSavings: (json['potential_annual_savings'] as num?)?.toDouble() ?? 0.0,
-      confidence: (json['confidence'] as num?)?.toDouble() ?? 0.0,
+      potentialMonthlySavings: _toDouble(json['potential_monthly_savings']),
+      potentialAnnualSavings: _toDouble(json['potential_annual_savings']),
+      confidence: _toDouble(json['confidence']),
       action: json['action'] as String? ?? '',
       rationale: json['rationale'] as String?,
     );
@@ -325,8 +347,7 @@ class SavingsOpportunitiesData {
     return SavingsOpportunitiesData(
       status: json['status'] as String? ?? 'ok',
       opportunities: list,
-      totalPotentialMonthlySavings:
-          (json['total_potential_monthly_savings'] as num?)?.toDouble() ?? 0.0,
+      totalPotentialMonthlySavings: _toDouble(json['total_potential_monthly_savings']),
       basis: json['basis'] as String?,
     );
   }
@@ -352,9 +373,9 @@ class DebtLoadData {
   factory DebtLoadData.fromJson(Map<String, dynamic> json) {
     return DebtLoadData(
       status: json['status'] as String? ?? 'ok',
-      emiToIncomeRatio: (json['emi_to_income_ratio'] as num?)?.toDouble() ?? 0.0,
-      totalMonthlyEmi: (json['total_monthly_emi'] as num?)?.toDouble() ?? 0.0,
-      activeDebtCount: json['active_debt_count'] as int? ?? 0,
+      emiToIncomeRatio: _toDouble(json['emi_to_income_ratio']),
+      totalMonthlyEmi: _toDouble(json['total_monthly_emi']),
+      activeDebtCount: _toInt(json['active_debt_count']),
       debtStatus: json['debt_status'] as String? ?? 'healthy',
       basis: json['basis'] as String?,
     );
@@ -379,7 +400,7 @@ class RiskSummaryData {
   factory RiskSummaryData.fromJson(Map<String, dynamic> json) {
     return RiskSummaryData(
       status: json['status'] as String? ?? 'ok',
-      capacityScore: (json['capacity_score'] as num?)?.toDouble(),
+      capacityScore: _toNullableDouble(json['capacity_score']),
       capacityCategory: json['capacity_category'] as String?,
       confidence: json['confidence'] as String?,
       basis: json['basis'] as String?,
@@ -406,9 +427,9 @@ class UpcomingPaymentData {
     return UpcomingPaymentData(
       payee: json['payee'] as String? ?? '',
       expectedDate: json['expected_date'] as String? ?? '',
-      estimatedAmount: (json['estimated_amount'] as num?)?.toDouble() ?? 0.0,
+      estimatedAmount: _toDouble(json['estimated_amount']),
       category: json['category'] as String? ?? 'General',
-      dayOfMonth: json['day_of_month'] as int? ?? 1,
+      dayOfMonth: _toInt(json['day_of_month'], 1),
     );
   }
 }
@@ -433,7 +454,7 @@ class UpcomingPaymentsData {
     return UpcomingPaymentsData(
       status: json['status'] as String? ?? 'ok',
       payments: list,
-      totalUpcoming14d: (json['total_upcoming_14d'] as num?)?.toDouble() ?? 0.0,
+      totalUpcoming14d: _toDouble(json['total_upcoming_14d']),
       basis: json['basis'] as String?,
     );
   }
@@ -496,7 +517,7 @@ class SankeyNode {
   SankeyNode({required this.id});
 
   factory SankeyNode.fromJson(Map<String, dynamic> json) {
-    return SankeyNode(id: json['id'] as String);
+    return SankeyNode(id: json['id'] as String? ?? '');
   }
 }
 
@@ -513,9 +534,9 @@ class SankeyLink {
 
   factory SankeyLink.fromJson(Map<String, dynamic> json) {
     return SankeyLink(
-      source: json['source'] as String,
-      target: json['target'] as String,
-      value: (json['value'] as num).toDouble(),
+      source: json['source'] as String? ?? '',
+      target: json['target'] as String? ?? '',
+      value: _toDouble(json['value']),
     );
   }
 }
@@ -554,9 +575,9 @@ class DashboardCashflowData {
       links: (json['links'] as List? ?? [])
           .map((e) => SankeyLink.fromJson(e as Map<String, dynamic>))
           .toList(),
-      totalInflow: (json['total_inflow'] as num?)?.toDouble() ?? 0.0,
-      totalOutflow: (json['total_outflow'] as num?)?.toDouble() ?? 0.0,
-      netFlow: (json['net_flow'] as num?)?.toDouble() ?? 0.0,
+      totalInflow: _toDouble(json['total_inflow']),
+      totalOutflow: _toDouble(json['total_outflow']),
+      netFlow: _toDouble(json['net_flow']),
       basis: json['basis'] as String?,
     );
   }
