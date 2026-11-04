@@ -144,10 +144,10 @@
     "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
   },
   "backend/app/api/routes/analytics.py": {
-    "mtime": 1790614734.4919474,
-    "seen": 1793772964.4685555,
-    "ast_hash": "f63cebc8e2293cc03b40f440188c19a2",
-    "semantic_hash": "f63cebc8e2293cc03b40f440188c19a2"
+    "mtime": 1793810024.7291255,
+    "seen": 1793810231.6102765,
+    "ast_hash": "3387c11b0f3232cc88a4be4fce75a5a8",
+    "semantic_hash": ""
   },
   "backend/app/api/routes/auth.py": {
     "mtime": 1790526076.8488922,
@@ -162,8 +162,8 @@
     "semantic_hash": "cef1bdfdbe5bb1637cecac2427a997a1"
   },
   "backend/app/api/routes/risk_profile.py": {
-    "mtime": 1793807174.5916553,
-    "seen": 1793807259.2326558,
+    "mtime": 1793807280.8950481,
+    "seen": 1793810231.6102765,
     "ast_hash": "dd0cc1a24f4f3f84a56200e9631a14a6",
     "semantic_hash": ""
   },
@@ -270,10 +270,10 @@
     "semantic_hash": "c6577e56828a78c02d5cc834ec878567"
   },
   "backend/app/main.py": {
-    "mtime": 1790522482.953225,
-    "seen": 1793772964.4685555,
-    "ast_hash": "a018a6a9bf30376a7059be3dc1dc6177",
-    "semantic_hash": "a018a6a9bf30376a7059be3dc1dc6177"
+    "mtime": 1793809454.3157396,
+    "seen": 1793810231.6102765,
+    "ast_hash": "1e1447c1437428b25247b381f0faed9e",
+    "semantic_hash": ""
   },
   "backend/app/ml/__init__.py": {
     "mtime": 1785903064.9845653,
@@ -456,8 +456,8 @@
     "semantic_hash": "e46b55b82f9d50b5247ad36c65a0c27d"
   },
   "backend/app/ml/risk_profiler.py": {
-    "mtime": 1793807166.1781814,
-    "seen": 1793807259.2326558,
+    "mtime": 1793807280.9586432,
+    "seen": 1793810231.6102765,
     "ast_hash": "58f83b37c4855a47692c755a955a34b0",
     "semantic_hash": ""
   },
@@ -791,12 +791,6 @@
     "ast_hash": "f31f7f3a3ccd651f6ca2b4fc7ccabf49",
     "semantic_hash": "f31f7f3a3ccd651f6ca2b4fc7ccabf49"
   },
-  "backend/tests/test_runway_api.py": {
-    "mtime": 1793638009.9049976,
-    "seen": 1793772964.4685555,
-    "ast_hash": "3214ae390a6ff162dba23bc2019eb974",
-    "semantic_hash": "3214ae390a6ff162dba23bc2019eb974"
-  },
   "backend/tests/test_sankey_api.py": {
     "mtime": 1790525789.5073695,
     "seen": 1793772964.4685555,
@@ -936,10 +930,10 @@
     "semantic_hash": "2143396fc25d53e3534ef0e985b2d733"
   },
   "frontend/lib/core/constants/api_endpoints.dart": {
-    "mtime": 1790505627.983904,
-    "seen": 1793772964.4685555,
-    "ast_hash": "96baa73e8466aef0ba759f640c364623",
-    "semantic_hash": "96baa73e8466aef0ba759f640c364623"
+    "mtime": 1793809652.9103427,
+    "seen": 1793810231.6102765,
+    "ast_hash": "270629772115a2f8c0de015f4181d024",
+    "semantic_hash": ""
   },
   "frontend/lib/core/constants/app_colors.dart": {
     "mtime": 1788872242.319174,
@@ -984,10 +978,10 @@
     "semantic_hash": "bc95603c8a36b3110ddbba297f7f19de"
   },
   "frontend/lib/core/theme/app_theme.dart": {
-    "mtime": 1792420983.9251175,
-    "seen": 1793772964.4685555,
-    "ast_hash": "70c9d3008078ca963b292b3e05b77fbf",
-    "semantic_hash": "70c9d3008078ca963b292b3e05b77fbf"
+    "mtime": 1793808795.006299,
+    "seen": 1793810231.6102765,
+    "ast_hash": "b6a2a95a68c37585410ccad26c9fb407",
+    "semantic_hash": ""
   },
   "frontend/lib/core/theme/category_colors.dart": {
     "mtime": 1792420983.9291177,
@@ -1176,58 +1170,22 @@
     "semantic_hash": "a230096acbd69450516a4fc74c1f43e3"
   },
   "frontend/lib/features/dashboard/models/dashboard_models.dart": {
-    "mtime": 1790527599.688224,
-    "seen": 1793772964.4685555,
-    "ast_hash": "c2ad7586e330a15d74abb3bd2a2f322c",
-    "semantic_hash": "c2ad7586e330a15d74abb3bd2a2f322c"
+    "mtime": 1793809687.2819974,
+    "seen": 1793810231.6112788,
+    "ast_hash": "9f6d6ffe4686be4e4696fcdd203cbdd6",
+    "semantic_hash": ""
   },
   "frontend/lib/features/dashboard/providers/dashboard_provider.dart": {
-    "mtime": 1790526712.2015576,
-    "seen": 1793772964.4685555,
-    "ast_hash": "837742c273345beaa0c485409f9e4f64",
-    "semantic_hash": "837742c273345beaa0c485409f9e4f64"
+    "mtime": 1793809696.7275093,
+    "seen": 1793810231.6112788,
+    "ast_hash": "ee625ff03f922b08545b05f8db46e7bb",
+    "semantic_hash": ""
   },
   "frontend/lib/features/dashboard/screens/dashboard_screen.dart": {
-    "mtime": 1792420983.9211173,
-    "seen": 1793772964.4685555,
-    "ast_hash": "57af9b082253df772856ec4f28e85f81",
-    "semantic_hash": "57af9b082253df772856ec4f28e85f81"
-  },
-  "frontend/lib/features/dashboard/widgets/category_breakdown_chart.dart": {
-    "mtime": 1785856671.4612372,
-    "seen": 1793772964.4685555,
-    "ast_hash": "e698a62a62f7bf98189d4e866e6b9900",
-    "semantic_hash": "e698a62a62f7bf98189d4e866e6b9900"
-  },
-  "frontend/lib/features/dashboard/widgets/discretionary_spend_donut_widget.dart": {
-    "mtime": 1790526747.0828102,
-    "seen": 1793772964.4685555,
-    "ast_hash": "215fd88a7cfd3a73090edf771e62fe4a",
-    "semantic_hash": "215fd88a7cfd3a73090edf771e62fe4a"
-  },
-  "frontend/lib/features/dashboard/widgets/risk_score_gauge.dart": {
-    "mtime": 1785856671.4622362,
-    "seen": 1793772964.4685555,
-    "ast_hash": "a9eb77971ded229cb57dc81d42dee46b",
-    "semantic_hash": "a9eb77971ded229cb57dc81d42dee46b"
-  },
-  "frontend/lib/features/dashboard/widgets/runway_burn_rate_widget.dart": {
-    "mtime": 1790527612.6388426,
-    "seen": 1793772964.4685555,
-    "ast_hash": "81e36d37767567b6db5f225fdcc256b6",
-    "semantic_hash": "81e36d37767567b6db5f225fdcc256b6"
-  },
-  "frontend/lib/features/dashboard/widgets/sankey_flow_widget.dart": {
-    "mtime": 1793622742.3602219,
-    "seen": 1793772964.4685555,
-    "ast_hash": "08d97700e9373988386a55e247dbb565",
-    "semantic_hash": "08d97700e9373988386a55e247dbb565"
-  },
-  "frontend/lib/features/dashboard/widgets/spending_summary_card.dart": {
-    "mtime": 1785856671.4602375,
-    "seen": 1793772964.4685555,
-    "ast_hash": "77723a0134ade4f0c0f51c280b8ce813",
-    "semantic_hash": "77723a0134ade4f0c0f51c280b8ce813"
+    "mtime": 1793809865.870144,
+    "seen": 1793810231.6112788,
+    "ast_hash": "0b5f19dd8dcc64b61366fe8d6a10d52d",
+    "semantic_hash": ""
   },
   "frontend/lib/features/financial_summary/providers/financial_summary_provider.dart": {
     "mtime": 1792420983.9291177,
@@ -1476,10 +1434,10 @@
     "semantic_hash": "d75c659810216a8c9e36e5ff0698bf35"
   },
   "frontend/lib/routes/app_router.dart": {
-    "mtime": 1793636996.154757,
-    "seen": 1793772964.4685555,
-    "ast_hash": "46be69231405fa755536558e2247dfd3",
-    "semantic_hash": "46be69231405fa755536558e2247dfd3"
+    "mtime": 1793809798.8646028,
+    "seen": 1793810231.6112788,
+    "ast_hash": "bb98d15366e99a418189c645b12a583a",
+    "semantic_hash": ""
   },
   "frontend/linux/flutter/generated_plugin_registrant.cc": {
     "mtime": 1790523116.042375,
@@ -1542,10 +1500,10 @@
     "semantic_hash": "93c22dae2d93f3dc1402e121901f582b"
   },
   "frontend/pubspec.yaml": {
-    "mtime": 1790523111.2835248,
-    "seen": 1793772964.4685555,
-    "ast_hash": "8474c74b81fecf70efdc9cfd7d854e35",
-    "semantic_hash": "8474c74b81fecf70efdc9cfd7d854e35"
+    "mtime": 1793808575.6735475,
+    "seen": 1793810231.6112788,
+    "ast_hash": "e395186c0d8f104d2e847b3b02ce1ecd",
+    "semantic_hash": ""
   },
   "frontend/test/test_chat_multiturn.dart": {
     "mtime": 1790505628.014993,
@@ -1929,6 +1887,102 @@
     "mtime": 1786032090.0286255,
     "seen": 1793801570.6607313,
     "ast_hash": "301a7604d45b3e739efc881eb04896ea",
+    "semantic_hash": ""
+  },
+  "backend/app/api/routes/dashboard.py": {
+    "mtime": 1793809428.918079,
+    "seen": 1793810231.6102765,
+    "ast_hash": "95d5d2d0436a31224f3cc57cfc9b8794",
+    "semantic_hash": ""
+  },
+  "backend/app/schemas/dashboard.py": {
+    "mtime": 1793809341.2679033,
+    "seen": 1793810231.6102765,
+    "ast_hash": "05ced2547445c8f2d5edb68a1da82512",
+    "semantic_hash": ""
+  },
+  "backend/app/services/dashboard_service.py": {
+    "mtime": 1793809407.3230348,
+    "seen": 1793810231.6102765,
+    "ast_hash": "3d5c859426d4b998259970bfc3dd3f9b",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_dashboard_api.py": {
+    "mtime": 1793810102.0108104,
+    "seen": 1793810231.6102765,
+    "ast_hash": "8f8988d0d3f2e59455f4f6d19dd9f1a5",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_dashboard_service.py": {
+    "mtime": 1793810075.9828024,
+    "seen": 1793810231.6102765,
+    "ast_hash": "39ef725708a787d62ad56095b0ebde1f",
+    "semantic_hash": ""
+  },
+  "frontend/lib/core/theme/dashboard_theme_tokens.dart": {
+    "mtime": 1793808727.7177556,
+    "seen": 1793810231.6102765,
+    "ast_hash": "d951f0cb9b4253a16c15b99cc5923a92",
+    "semantic_hash": ""
+  },
+  "frontend/lib/core/utils/currency_formatter.dart": {
+    "mtime": 1793808806.3934753,
+    "seen": 1793810231.6112788,
+    "ast_hash": "0dd0f90173b86da26af5e6fe292a994d",
+    "semantic_hash": ""
+  },
+  "frontend/lib/core/widgets/dashboard/bottom_sheet_panel.dart": {
+    "mtime": 1793808871.0920463,
+    "seen": 1793810231.6112788,
+    "ast_hash": "e6e84df8ae68eeca8569340a9de0ea91",
+    "semantic_hash": ""
+  },
+  "frontend/lib/core/widgets/dashboard/circle_action_button.dart": {
+    "mtime": 1793808862.3607836,
+    "seen": 1793810231.6112788,
+    "ast_hash": "386e0ebfaf27623352eef57d007ed8ee",
+    "semantic_hash": ""
+  },
+  "frontend/lib/core/widgets/dashboard/delta_chip.dart": {
+    "mtime": 1793808819.127954,
+    "seen": 1793810231.6112788,
+    "ast_hash": "e7556d98309d69db7eee3a60011dd89a",
+    "semantic_hash": ""
+  },
+  "frontend/lib/core/widgets/dashboard/metric_card.dart": {
+    "mtime": 1793808847.3181725,
+    "seen": 1793810231.6112788,
+    "ast_hash": "d619bcef6d3aa60acfc0b66e5087d5c0",
+    "semantic_hash": ""
+  },
+  "frontend/lib/core/widgets/dashboard/month_picker_chip.dart": {
+    "mtime": 1793808883.8257031,
+    "seen": 1793810231.6112788,
+    "ast_hash": "d9446c9a84a6b481bb4853b0072a5e9f",
+    "semantic_hash": ""
+  },
+  "frontend/lib/core/widgets/dashboard/section_header.dart": {
+    "mtime": 1793808855.2875884,
+    "seen": 1793810231.6112788,
+    "ast_hash": "aa12a99100209ae040e9ebf49b19527b",
+    "semantic_hash": ""
+  },
+  "frontend/lib/core/widgets/dashboard/widget_shell.dart": {
+    "mtime": 1793808837.545187,
+    "seen": 1793810231.6112788,
+    "ast_hash": "964b4a47cb463094ececbea8c4da6504",
+    "semantic_hash": ""
+  },
+  "frontend/lib/features/dashboard/screens/cashflow_detail_screen.dart": {
+    "mtime": 1793809729.0166206,
+    "seen": 1793810231.6112788,
+    "ast_hash": "41bf71b3f27d39b3bd164361337ce986",
+    "semantic_hash": ""
+  },
+  "frontend/test/dashboard_widgets_test.dart": {
+    "mtime": 1793810155.2157204,
+    "seen": 1793810231.6112788,
+    "ast_hash": "d09e0377763bb0cf238fab9f9fc720d7",
     "semantic_hash": ""
   }
 }
