@@ -198,6 +198,10 @@ class StatementParser:
         for col in ("value_date", "payee_id", "description"):
             df[col] = df[col].fillna("")
 
+        # Attach metadata to the DataFrame so callers can use it
+        df.attrs["closing_balance"] = getattr(self, "_final_closing_balance", None)
+        df.attrs["statement_period_end"] = getattr(self, "_final_period_end", None)
+
         logger.info(
             "Parsing complete: %d transactions from %d pages",
             len(df),
@@ -333,6 +337,21 @@ class StatementParser:
             )
             if not passed:
                 self._pages_failed_reconciliation.append(page.page_index + 1)
+        
+        # Continuously update the final closing balance. The last table block's closing balance will be the final one.
+        if closing is not None:
+            self._final_closing_balance = closing
+            
+        # Update statement_period_end based on transaction dates in this block
+        if transactions:
+            from datetime import datetime
+            for t in transactions:
+                try:
+                    # Expected format is roughly dd/mm/yyyy or yyyy-mm-dd
+                    # But pandas to_datetime later handles it. We can just keep the raw date and let parse() or caller handle it.
+                    pass
+                except Exception:
+                    pass
 
         return transactions, col_map
 

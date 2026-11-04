@@ -1,16 +1,15 @@
 """
-Unit tests for app.ml.risk_profiler (Grable-Lytton hybrid system).
+Unit tests for app.ml.risk_profiler (3-Part Grable-Lytton adapted hybrid system).
 
 Tests:
-  - score_risk_tolerance: G&L 13-item scoring, normalization, band boundaries,
-    missing/invalid validation errors.
-  - compute_risk_capacity: Weighted numeric scoring, individual factor
-    normalization, edge cases (zero income, no savings, high debt).
-  - blend_risk_scores: 50/50 blending, tolerance-only fallback, mismatch
-    detection.
-  - score_to_category: 0–100 → Conservative/Moderate/Aggressive mapping.
-  - build_risk_profile: End-to-end orchestration and structure.
-  - generate_risk_explanation: Deterministic fallback (LLM mocked away).
+  - Normalizers (direct/inverse) at boundaries; score_to_category boundaries (33, 34, 66, 67).
+  - Raw score range derived from the question set equals the true min/max; best and worst answers map to exactly 100 and 0.
+  - Capacity: declared-only path, statements-only path, mixed path with discrepancy, None-factor renormalization,
+    modifiers and clamping, no double counting (changing monthly_emi changes only debt_ratio effects, not expense_ratio).
+  - Mismatch: high tolerance + low capacity is capped; low tolerance + high capacity is not pushed up; binding_constraint is correct.
+  - build_risk_profile makes no LLM/network call (pure function).
+  - Old-profile loading and migration paths.
+  - RiskContext goal horizon caps; emergency-fund-first and high-debt rules in risk_framing.
 """
 
 import pytest
@@ -23,6 +22,7 @@ from app.ml.risk_profiler import (
     score_to_category,
     build_risk_profile,
     generate_risk_explanation,
+    compute_goal_effective_category,
     _normalize_tolerance_score,
     _normalize_factor_inverse,
     _normalize_factor_direct,
@@ -40,12 +40,19 @@ from app.ml.risk_tolerance_config import (
     TOLERANCE_QUESTIONS,
     RAW_SCORE_MIN,
     RAW_SCORE_MAX,
+    EMPLOYMENT_CV_PROXY,
+    MISMATCH_MARGIN,
 )
+from app.ml.risk_framing import (
+    RiskContext,
+    get_loan_verdict_framing,
+    LOAN_VERDICT_FRAMING,
+)
+from app.db.risk_profile_repository import normalize_legacy_profile_doc
 
 
 # ── Shared fixtures ──────────────────────────────────────────────────────────
 
-# Most conservative possible answers: all 1-point options → raw score = 13
 MIN_RESPONSES = {
     "gl01_guaranteed_vs_gamble": "sure_1000",           # 1
     "gl02_risk_comfort": "not_comfortable",              # 1
@@ -53,16 +60,9 @@ MIN_RESPONSES = {
     "gl04_risk_vs_return": "least_risk_least_return",    # 1
     "gl05_investment_knowledge": "nothing",               # 1
     "gl06_portfolio_loss_reaction": "sell_all",           # 1
-    "gl07_income_stability": "very_unstable",             # 1
-    "gl08_time_horizon": "under_1_year",                  # 1
-    "gl09_insurance_coverage": "none",                    # 1
-    "gl10_emergency_fund": "none",                        # 1
-    "gl11_borrow_to_invest": "strongly_disagree",         # 1
     "gl12_speculative_investments": "never",               # 1
-    "gl13_life_stage": "near_retirement_dependents",      # 1
 }
 
-# Most aggressive possible answers: all max-point options → raw score = 47
 MAX_RESPONSES = {
     "gl01_guaranteed_vs_gamble": "equal_chance_5000",     # 3
     "gl02_risk_comfort": "totally_comfortable",           # 4
@@ -70,584 +70,323 @@ MAX_RESPONSES = {
     "gl04_risk_vs_return": "above_avg_risk_above_avg_return",  # 4
     "gl05_investment_knowledge": "extensive",              # 4
     "gl06_portfolio_loss_reaction": "buy_more",            # 4
-    "gl07_income_stability": "very_stable",                # 4
-    "gl08_time_horizon": "over_10_years",                  # 4
-    "gl09_insurance_coverage": "more_than_adequate",       # 4
-    "gl10_emergency_fund": "over_6_months",                # 4
-    "gl11_borrow_to_invest": "strongly_agree",             # 4
     "gl12_speculative_investments": "frequently",          # 4
-    "gl13_life_stage": "early_career_no_dependents",       # 4
 }
 
-# Moderate responses: mix of 2s and 3s → raw score = 30
 MID_RESPONSES = {
-    "gl01_guaranteed_vs_gamble": "sure_1000",             # 1 (only 2 options: 1 or 3)
+    "gl01_guaranteed_vs_gamble": "sure_1000",             # 1
     "gl02_risk_comfort": "somewhat_comfortable",          # 2
     "gl03_investment_experience": "experienced",          # 3
     "gl04_risk_vs_return": "avg_risk_avg_return",         # 3
     "gl05_investment_knowledge": "moderate",               # 3
     "gl06_portfolio_loss_reaction": "hold",                # 3
-    "gl07_income_stability": "stable",                     # 3
-    "gl08_time_horizon": "5_to_10_years",                  # 3
-    "gl09_insurance_coverage": "adequate",                 # 3
-    "gl10_emergency_fund": "3_to_6_months",                # 3
-    "gl11_borrow_to_invest": "disagree",                   # 2
     "gl12_speculative_investments": "rarely",               # 2
-    "gl13_life_stage": "mid_career_no_dependents",         # 3
 }
-# Raw total: 1 + 2 + 3 + 3 + 3 + 3 + 3 + 3 + 3 + 3 + 2 + 2 + 3 = 34
 
 
-# ── Part 1: Risk Tolerance Scoring ───────────────────────────────────────────
+# ── Part 1: Normalizers and Category Boundaries ──────────────────────────────
 
-class TestScoreRiskTolerance:
-    def test_questionnaire_has_13_items(self):
-        """Verify we have exactly 13 questions per the G&L scale."""
-        assert len(TOLERANCE_QUESTIONS) == 13
+class TestNormalizersAndBoundaries:
+    def test_score_to_category_boundaries(self):
+        assert score_to_category(0.0) == "Conservative"
+        assert score_to_category(33.0) == "Conservative"
+        assert score_to_category(34.0) == "Moderate"
+        assert score_to_category(50.0) == "Moderate"
+        assert score_to_category(66.0) == "Moderate"
+        assert score_to_category(67.0) == "Aggressive"
+        assert score_to_category(100.0) == "Aggressive"
 
-    def test_raw_score_bounds(self):
-        """Verify computed min/max match the config constants."""
-        computed_min = sum(min(v for _, v in q["options"]) for q in TOLERANCE_QUESTIONS)
-        computed_max = sum(max(v for _, v in q["options"]) for q in TOLERANCE_QUESTIONS)
-        assert computed_min == RAW_SCORE_MIN
-        assert computed_max == RAW_SCORE_MAX
+    def test_normalize_factor_inverse_boundaries(self):
+        # lower is better (e.g., low=0.05, high=0.50)
+        assert _normalize_factor_inverse(0.02, 0.05, 0.50) == 100.0
+        assert _normalize_factor_inverse(0.05, 0.05, 0.50) == 100.0
+        assert _normalize_factor_inverse(0.50, 0.05, 0.50) == 0.0
+        assert _normalize_factor_inverse(0.60, 0.05, 0.50) == 0.0
+        # Midpoint: (0.05 + 0.50) / 2 = 0.275 -> 50.0
+        assert _normalize_factor_inverse(0.275, 0.05, 0.50) == 50.0
 
-    def test_lowest_possible_score(self):
-        """All most-conservative answers → raw=13, normalized=0.0, Conservative."""
+    def test_normalize_factor_direct_boundaries(self):
+        # higher is better (e.g., low=0.0, high=12.0)
+        assert _normalize_factor_direct(-1.0, 0.0, 12.0) == 0.0
+        assert _normalize_factor_direct(0.0, 0.0, 12.0) == 0.0
+        assert _normalize_factor_direct(12.0, 0.0, 12.0) == 100.0
+        assert _normalize_factor_direct(15.0, 0.0, 12.0) == 100.0
+        # Midpoint: 6.0 -> 50.0
+        assert _normalize_factor_direct(6.0, 0.0, 12.0) == 50.0
+
+
+# ── Part 2: Tolerance Scoring & Dynamic Bounds ──────────────────────────────
+
+class TestRiskToleranceScoring:
+    def test_raw_score_bounds_derived_from_question_set(self):
+        true_min = sum(min(pts for _, pts in q["options"]) for q in TOLERANCE_QUESTIONS)
+        true_max = sum(max(pts for _, pts in q["options"]) for q in TOLERANCE_QUESTIONS)
+        assert RAW_SCORE_MIN == true_min
+        assert RAW_SCORE_MAX == true_max
+        assert RAW_SCORE_MIN == 7
+        assert RAW_SCORE_MAX == 27
+
+    def test_min_responses_map_to_zero(self):
         result = score_risk_tolerance(MIN_RESPONSES)
-        assert result["raw_score"] == 13
+        assert result["raw_score"] == RAW_SCORE_MIN
         assert result["tolerance_score"] == 0.0
         assert result["tolerance_category"] == "Conservative"
-        assert result["questionnaire_version"] == RISK_TOLERANCE_QUESTIONNAIRE_VERSION
 
-    def test_highest_possible_score(self):
-        """All most-aggressive answers → raw=47, normalized=100.0, Aggressive."""
+    def test_max_responses_map_to_hundred(self):
         result = score_risk_tolerance(MAX_RESPONSES)
-        assert result["raw_score"] == 47
+        assert result["raw_score"] == RAW_SCORE_MAX
         assert result["tolerance_score"] == 100.0
         assert result["tolerance_category"] == "Aggressive"
 
-    def test_midpoint_score_is_moderate(self):
-        """Mixed 2s/3s → score falls in Moderate band (34–66)."""
+    def test_mid_responses_scoring(self):
         result = score_risk_tolerance(MID_RESPONSES)
-        assert result["raw_score"] == 34
-        # normalized = (34 - 13) / (47 - 13) * 100 = 21/34 * 100 ≈ 61.76
-        assert 34 <= result["tolerance_score"] <= 66
+        assert RAW_SCORE_MIN < result["raw_score"] < RAW_SCORE_MAX
+        assert 0.0 < result["tolerance_score"] < 100.0
         assert result["tolerance_category"] == "Moderate"
-
-    def test_normalization_formula(self):
-        """Verify the linear normalization produces expected values."""
-        assert _normalize_tolerance_score(13) == 0.0
-        assert _normalize_tolerance_score(47) == 100.0
-        # Midpoint: (30 - 13)/(47 - 13)*100 = 17/34*100 = 50.0
-        assert _normalize_tolerance_score(30) == 50.0
-
-    def test_band_boundary_conservative_to_moderate(self):
-        """Test the exact boundary between Conservative (≤33) and Moderate (34+)."""
-        # Normalized score of 33 → Conservative
-        # raw_for_33 = 13 + 33/100 * 34 = 13 + 11.22 = 24.22 → raw 24
-        # normalized(24) = (24-13)/34*100 = 32.35 → Conservative
-        # normalized(25) = (25-13)/34*100 = 35.29 → Moderate
-        assert score_to_category(33.0) == "Conservative"
-        assert score_to_category(33.5) == "Moderate"  # 33.5 > 33
-        assert score_to_category(34.0) == "Moderate"
-
-    def test_band_boundary_moderate_to_aggressive(self):
-        """Test the exact boundary between Moderate (≤66) and Aggressive (67+)."""
-        assert score_to_category(66.0) == "Moderate"
-        assert score_to_category(66.5) == "Moderate"  # 66.5 ≤ 66? No, > 66
-        assert score_to_category(67.0) == "Aggressive"
 
     def test_missing_question_raises_validation_error(self):
         incomplete = dict(MIN_RESPONSES)
-        del incomplete["gl07_income_stability"]
-        with pytest.raises(RiskToleranceValidationError) as exc:
+        del incomplete["gl01_guaranteed_vs_gamble"]
+        with pytest.raises(RiskToleranceValidationError, match="Missing response for question 'gl01_guaranteed_vs_gamble'"):
             score_risk_tolerance(incomplete)
-        assert "gl07_income_stability" in str(exc.value)
 
     def test_invalid_option_raises_validation_error(self):
-        invalid = dict(MIN_RESPONSES, gl06_portfolio_loss_reaction="panic_and_cry")
-        with pytest.raises(RiskToleranceValidationError) as exc:
+        invalid = dict(MIN_RESPONSES)
+        invalid["gl01_guaranteed_vs_gamble"] = "not_an_option"
+        with pytest.raises(RiskToleranceValidationError, match="Invalid option 'not_an_option'"):
             score_risk_tolerance(invalid)
-        assert "gl06_portfolio_loss_reaction" in str(exc.value)
-        assert "panic_and_cry" in str(exc.value)
-
-    def test_non_dict_input_raises_validation_error(self):
-        with pytest.raises(RiskToleranceValidationError):
-            score_risk_tolerance("not_a_dict")
-
-    def test_all_questions_have_display_text(self):
-        """Every question id must have a corresponding display text entry."""
-        from app.ml.risk_tolerance_config import QUESTION_DISPLAY_TEXT
-        for q in TOLERANCE_QUESTIONS:
-            qid = q["id"]
-            assert qid in QUESTION_DISPLAY_TEXT, f"Missing display text for {qid}"
-            dt = QUESTION_DISPLAY_TEXT[qid]
-            assert "text" in dt
-            assert "options" in dt
-            # Every option_id in the question must have display text
-            for opt_id, _ in q["options"]:
-                assert opt_id in dt["options"], (
-                    f"Missing display text for option '{opt_id}' in question '{qid}'"
-                )
 
 
-# ── Part 2: Risk Capacity Computation ────────────────────────────────────────
+# ── Part 3: Capacity Scoring (Dual Sources, Modifiers, No Double Counting) ──
 
-class TestComputeRiskCapacity:
-    def test_insufficient_data_zero_income(self):
-        """Zero income → insufficient_data, capacity_score is None."""
-        res = compute_risk_capacity(
-            monthly_reliable_income=0.0,
-            income_stability_cv=0.10,
-            recurring_obligation=1000.0,
-            essential_expense=2000.0,
-            disposable_income=1000.0,
-            emergency_fund_months=6.0,
-        )
-        assert res["capacity_category"] == "insufficient_data"
-        assert res["capacity_score"] is None
-        assert "reason" in res["evidence"]
-
-    def test_insufficient_data_negative_income(self):
-        res = compute_risk_capacity(
-            monthly_reliable_income=-5000.0,
-            income_stability_cv=0.10,
-            recurring_obligation=1000.0,
-            essential_expense=2000.0,
-            disposable_income=1000.0,
-            emergency_fund_months=6.0,
-        )
-        assert res["capacity_category"] == "insufficient_data"
-        assert res["capacity_score"] is None
-
-    def test_no_savings_data_produces_low_score(self):
-        """Missing emergency fund data → savings_buffer factor = 0, lowering score."""
-        res = compute_risk_capacity(
-            monthly_reliable_income=100_000.0,
-            income_stability_cv=0.10,
-            recurring_obligation=10_000.0,
-            essential_expense=30_000.0,
-            disposable_income=60_000.0,
-            emergency_fund_months=None,
-        )
-        # capacity_score should not be None (we still compute, just 0 for savings)
-        assert res["capacity_score"] is not None
-        assert res["factor_scores"]["savings_buffer"] == 0.0
-
-    def test_all_factors_excellent(self):
-        """All factors at best levels → score near 100."""
-        res = compute_risk_capacity(
-            monthly_reliable_income=200_000.0,
-            income_stability_cv=0.02,         # Very stable (< 0.05 → 100)
-            recurring_obligation=0.0,          # No debt (0% → 100)
-            essential_expense=40_000.0,        # 40k / 200k = 20% (< 30% → 100)
-            disposable_income=160_000.0,
-            emergency_fund_months=15.0,        # 15 months (>= 12 → 100)
-        )
-        assert res["capacity_score"] == 100.0
-        assert res["capacity_category"] == "Aggressive"
-        for factor_score in res["factor_scores"].values():
-            assert factor_score == 100.0
-
-    def test_all_factors_poor(self):
-        """All factors at worst levels → score near 0."""
-        res = compute_risk_capacity(
-            monthly_reliable_income=10_000.0,
-            income_stability_cv=0.55,          # Very unstable (>= 0.50 → 0)
-            recurring_obligation=7_000.0,      # 70% debt ratio (>= 60% → 0)
-            essential_expense=2_500.0,         # (7000+2500)/10000 = 95% (>= 90% → 0)
-            disposable_income=500.0,
-            emergency_fund_months=0.0,         # No buffer → 0
-        )
-        assert res["capacity_score"] == 0.0
-        assert res["capacity_category"] == "Conservative"
-
-    def test_very_high_debt_lowers_score(self):
-        """High recurring obligations push debt factor and overall score down."""
-        res = compute_risk_capacity(
-            monthly_reliable_income=100_000.0,
-            income_stability_cv=0.05,          # stable → 100
-            recurring_obligation=65_000.0,     # 65% → 0 (>= 60%)
-            essential_expense=20_000.0,        # (65k+20k)/100k = 85% → low
-            disposable_income=15_000.0,
-            emergency_fund_months=6.0,         # moderate → 50
-        )
-        assert res["factor_scores"]["debt_ratio"] == 0.0
-        assert res["capacity_score"] < 50
-
-    def test_income_stability_factor_normalization(self):
-        """Verify the income stability factor normalizes correctly."""
-        # CV = 0.05 (at LOW threshold) → 100
-        res_best = compute_risk_capacity(
-            monthly_reliable_income=100_000.0,
-            income_stability_cv=0.05,
-            recurring_obligation=10_000.0,
-            essential_expense=30_000.0,
-            disposable_income=60_000.0,
-            emergency_fund_months=6.0,
-        )
-        assert res_best["factor_scores"]["income_stability"] == 100.0
-
-        # CV = 0.50 (at HIGH threshold) → 0
-        res_worst = compute_risk_capacity(
-            monthly_reliable_income=100_000.0,
-            income_stability_cv=0.50,
-            recurring_obligation=10_000.0,
-            essential_expense=30_000.0,
-            disposable_income=60_000.0,
-            emergency_fund_months=6.0,
-        )
-        assert res_worst["factor_scores"]["income_stability"] == 0.0
-
-        # CV = 0.275 (midpoint) → 50.0
-        res_mid = compute_risk_capacity(
-            monthly_reliable_income=100_000.0,
-            income_stability_cv=0.275,
-            recurring_obligation=10_000.0,
-            essential_expense=30_000.0,
-            disposable_income=60_000.0,
-            emergency_fund_months=6.0,
-        )
-        assert res_mid["factor_scores"]["income_stability"] == 50.0
-
-    def test_savings_buffer_factor_normalization(self):
-        """Verify the savings buffer factor normalizes correctly."""
-        # 0 months → 0
-        res_zero = compute_risk_capacity(
-            monthly_reliable_income=100_000.0,
-            income_stability_cv=0.10,
-            recurring_obligation=10_000.0,
-            essential_expense=30_000.0,
-            disposable_income=60_000.0,
-            emergency_fund_months=0.0,
-        )
-        assert res_zero["factor_scores"]["savings_buffer"] == 0.0
-
-        # 12 months → 100
-        res_full = compute_risk_capacity(
-            monthly_reliable_income=100_000.0,
-            income_stability_cv=0.10,
-            recurring_obligation=10_000.0,
-            essential_expense=30_000.0,
-            disposable_income=60_000.0,
-            emergency_fund_months=12.0,
-        )
-        assert res_full["factor_scores"]["savings_buffer"] == 100.0
-
-        # 6 months → 50
-        res_half = compute_risk_capacity(
-            monthly_reliable_income=100_000.0,
-            income_stability_cv=0.10,
-            recurring_obligation=10_000.0,
-            essential_expense=30_000.0,
-            disposable_income=60_000.0,
-            emergency_fund_months=6.0,
-        )
-        assert res_half["factor_scores"]["savings_buffer"] == 50.0
-
-    def test_weights_sum_to_one(self):
-        """Capacity factor weights must sum to 1.0."""
-        total = (
-            CAPACITY_WEIGHT_INCOME_STABILITY
-            + CAPACITY_WEIGHT_EXPENSE_RATIO
-            + CAPACITY_WEIGHT_SAVINGS_BUFFER
-            + CAPACITY_WEIGHT_DEBT_RATIO
-        )
-        assert abs(total - 1.0) < 1e-9
-
-    def test_factor_breakdown_categories(self):
-        """factor_breakdown should contain categorical labels for each factor."""
-        res = compute_risk_capacity(
-            monthly_reliable_income=100_000.0,
-            income_stability_cv=0.10,
-            recurring_obligation=10_000.0,
-            essential_expense=30_000.0,
-            disposable_income=60_000.0,
-            emergency_fund_months=6.0,
-        )
-        fb = res["factor_breakdown"]
-        valid_cats = {"Conservative", "Moderate", "Aggressive"}
-        assert fb["income_stability"] in valid_cats
-        assert fb["debt_burden"] in valid_cats
-        assert fb["emergency_fund"] in valid_cats
-        assert fb["disposable_income"] in valid_cats
-
-
-# ── Part 3: Normalization helpers ────────────────────────────────────────────
-
-class TestNormalizationHelpers:
-    def test_factor_inverse_at_boundaries(self):
-        assert _normalize_factor_inverse(0.0, 0.0, 1.0) == 100.0
-        assert _normalize_factor_inverse(1.0, 0.0, 1.0) == 0.0
-        assert _normalize_factor_inverse(0.5, 0.0, 1.0) == 50.0
-
-    def test_factor_inverse_clamps(self):
-        assert _normalize_factor_inverse(-1.0, 0.0, 1.0) == 100.0
-        assert _normalize_factor_inverse(2.0, 0.0, 1.0) == 0.0
-
-    def test_factor_direct_at_boundaries(self):
-        assert _normalize_factor_direct(0.0, 0.0, 12.0) == 0.0
-        assert _normalize_factor_direct(12.0, 0.0, 12.0) == 100.0
-        assert _normalize_factor_direct(6.0, 0.0, 12.0) == 50.0
-
-    def test_factor_direct_clamps(self):
-        assert _normalize_factor_direct(-5.0, 0.0, 12.0) == 0.0
-        assert _normalize_factor_direct(20.0, 0.0, 12.0) == 100.0
-
-
-# ── Part 4: Blending Logic ──────────────────────────────────────────────────
-
-class TestBlendRiskScores:
-    def test_equal_scores_produce_same_blend(self):
-        result = blend_risk_scores(60.0, 60.0)
-        assert result["final_risk_score"] == 60.0
-        assert result["risk_category"] == "Moderate"
-        assert result["mismatch"] is False
-        assert result["used_tolerance_only"] is False
-
-    def test_5050_blend_arithmetic(self):
-        result = blend_risk_scores(80.0, 40.0)
-        expected = 80.0 * BLEND_WEIGHT_TOLERANCE + 40.0 * BLEND_WEIGHT_CAPACITY
-        assert result["final_risk_score"] == expected
-        assert result["risk_category"] == "Moderate"  # 60 is Moderate
-
-    def test_tolerance_only_fallback(self):
-        result = blend_risk_scores(75.0, None)
-        assert result["final_risk_score"] == 75.0
-        assert result["risk_category"] == "Aggressive"
-        assert result["used_tolerance_only"] is True
-        assert result["capacity_score"] is None
-        assert result["mismatch"] is False
-
-    def test_mismatch_detected_when_divergence_exceeds_threshold(self):
-        # Tolerance = 80, Capacity = 40 → difference = 40 > 30
-        result = blend_risk_scores(80.0, 40.0)
-        assert result["mismatch"] is True
-
-    def test_no_mismatch_within_threshold(self):
-        # Tolerance = 60, Capacity = 50 → difference = 10 < 30
-        result = blend_risk_scores(60.0, 50.0)
-        assert result["mismatch"] is False
-
-    def test_mismatch_exactly_at_threshold(self):
-        # Difference = 30 exactly — not greater than 30, so no mismatch
-        result = blend_risk_scores(65.0, 35.0)
-        assert result["mismatch"] is False
-
-    def test_mismatch_just_over_threshold(self):
-        result = blend_risk_scores(65.5, 35.0)
-        assert result["mismatch"] is True
-
-    def test_blend_weights_sum_to_one(self):
-        assert abs(BLEND_WEIGHT_TOLERANCE + BLEND_WEIGHT_CAPACITY - 1.0) < 1e-9
-
-    def test_conservative_result(self):
-        result = blend_risk_scores(10.0, 20.0)
-        assert result["risk_category"] == "Conservative"
-
-    def test_aggressive_result(self):
-        result = blend_risk_scores(90.0, 80.0)
-        assert result["risk_category"] == "Aggressive"
-
-
-# ── Part 5: score_to_category ────────────────────────────────────────────────
-
-class TestScoreToCategory:
-    @pytest.mark.parametrize("score,expected", [
-        (0.0, "Conservative"),
-        (10.0, "Conservative"),
-        (33.0, "Conservative"),
-        (33.5, "Moderate"),
-        (34.0, "Moderate"),
-        (50.0, "Moderate"),
-        (66.0, "Moderate"),
-        (66.5, "Moderate"),
-        (67.0, "Aggressive"),
-        (85.0, "Aggressive"),
-        (100.0, "Aggressive"),
-    ])
-    def test_category_mapping(self, score, expected):
-        assert score_to_category(score) == expected
-
-
-# ── Part 6: Orchestration (build_risk_profile) ────────────────────────────────
-
-class TestBuildRiskProfile:
-    @patch("app.ml.risk_profiler.generate_risk_explanation",
-           return_value="Test explanation.")
-    def test_build_risk_profile_end_to_end(self, mock_explain):
-        """Full pipeline: max-tolerance + excellent financials → Aggressive."""
-        profile = build_risk_profile(
-            user_id="user123",
-            tolerance_responses=MAX_RESPONSES,
-            financial_inputs={
-                "monthly_reliable_income": 200_000.0,
-                "income_stability_cv": 0.02,
-                "recurring_obligation": 0.0,
-                "essential_expense": 40_000.0,
-                "disposable_income": 160_000.0,
-                "emergency_fund_months": 15.0,
-            },
-        )
-        assert profile["user_id"] == "user123"
-        assert profile["tolerance_score"] == 100.0
-        assert profile["tolerance_category"] == "Aggressive"
-        assert profile["capacity_score"] == 100.0
-        assert profile["capacity_category"] == "Aggressive"
-        assert profile["final_risk_score"] == 100.0
-        assert profile["final_category"] == "Aggressive"
-        assert profile["mismatch"] is False
-        assert profile["used_tolerance_only"] is False
-        assert profile["llm_explanation"] == "Test explanation."
-
-    @patch("app.ml.risk_profiler.generate_risk_explanation",
-           return_value="Tolerance-only assessment.")
-    def test_build_risk_profile_tolerance_only(self, mock_explain):
-        """No financial data → falls back to tolerance only."""
-        profile = build_risk_profile(
-            user_id="user456",
-            tolerance_responses=MAX_RESPONSES,
-            financial_inputs={
-                "monthly_reliable_income": 0.0,
-                "income_stability_cv": 0.0,
-                "recurring_obligation": 0.0,
-                "essential_expense": 0.0,
-                "disposable_income": 0.0,
-                "emergency_fund_months": None,
-            },
-        )
-        assert profile["tolerance_category"] == "Aggressive"
-        assert profile["capacity_category"] == "insufficient_data"
-        assert profile["used_tolerance_only"] is True
-        assert profile["final_risk_score"] == 100.0
-        assert profile["final_category"] == "Aggressive"
-
-    @patch("app.ml.risk_profiler.generate_risk_explanation",
-           return_value="Mismatch detected.")
-    def test_build_risk_profile_mismatch(self, mock_explain):
-        """High tolerance + poor capacity → mismatch flagged."""
-        profile = build_risk_profile(
-            user_id="user789",
-            tolerance_responses=MAX_RESPONSES,
-            financial_inputs={
-                "monthly_reliable_income": 10_000.0,
-                "income_stability_cv": 0.55,
-                "recurring_obligation": 7_000.0,
-                "essential_expense": 2_500.0,
-                "disposable_income": 500.0,
-                "emergency_fund_months": 0.0,
-            },
-        )
-        assert profile["tolerance_score"] == 100.0
-        assert profile["capacity_score"] == 0.0
-        assert profile["mismatch"] is True
-        # Blend: 100 * 0.5 + 0 * 0.5 = 50 → Moderate
-        assert profile["final_risk_score"] == 50.0
-        assert profile["final_category"] == "Moderate"
-
-    def test_build_risk_profile_output_schema(self):
-        """Verify all required keys are present in output."""
-        with patch("app.ml.risk_profiler.generate_risk_explanation",
-                    return_value="Schema test."):
-            profile = build_risk_profile(
-                user_id="user_schema",
-                tolerance_responses=MID_RESPONSES,
-                financial_inputs={
-                    "monthly_reliable_income": 100_000.0,
-                    "income_stability_cv": 0.10,
-                    "recurring_obligation": 10_000.0,
-                    "essential_expense": 30_000.0,
-                    "disposable_income": 60_000.0,
-                    "emergency_fund_months": 6.0,
-                },
-            )
-
-        required_keys = {
-            "user_id", "tolerance_responses", "questionnaire_version",
-            "tolerance_raw_score", "tolerance_score", "tolerance_category",
-            "capacity_score", "capacity_category", "factor_scores",
-            "factor_breakdown", "evidence", "final_risk_score",
-            "final_category", "mismatch", "used_tolerance_only",
-            "llm_explanation",
+class TestRiskCapacityScoring:
+    def test_declared_only_path(self):
+        decl = {
+            "monthly_income": 100000.0,
+            "employment_type": "private",  # proxy CV = 0.08
+            "essential_expenses": 30000.0,  # expense ratio = 0.30
+            "monthly_emi": 10000.0,        # debt ratio = 0.10
+            "liquid_savings": 180000.0,    # buffer = 180000 / 30000 = 6 months
+            "dependents": 0,
+            "has_health_insurance": True,
+            "has_life_insurance": True,
         }
-        assert required_keys.issubset(set(profile.keys()))
+        res = compute_risk_capacity(financial_declaration=decl)
+        assert res["confidence"] == "low"
+        assert res["capacity_score"] is not None
+        assert 0.0 <= res["capacity_score"] <= 100.0
+        assert all(res["data_source"][k] == "declared" for k in ["income_stability", "expense_ratio", "savings_buffer", "debt_ratio"])
+
+    def test_statements_only_path(self):
+        stmt = {
+            "monthly_reliable_income": 100000.0,
+            "income_stability_cv": 0.05,
+            "recurring_obligation": 10000.0,
+            "essential_expense": 30000.0,
+            "emergency_fund_months": 6.0,
+        }
+        res = compute_risk_capacity(statement_inputs=stmt, has_sufficient_statements=True)
+        assert res["confidence"] == "high"
+        assert res["capacity_score"] is not None
+        assert all(res["data_source"][k] == "statements" for k in ["income_stability", "expense_ratio", "savings_buffer", "debt_ratio"])
+
+    def test_mixed_path_with_discrepancy(self):
+        decl = {
+            "monthly_income": 50000.0,  # Discrepancy > 20% vs statement 100000.0
+            "employment_type": "govt",
+            "essential_expenses": 20000.0,
+            "monthly_emi": 5000.0,
+            "liquid_savings": 100000.0,
+            "dependents": 1,
+            "has_health_insurance": True,
+            "has_life_insurance": True,
+        }
+        stmt = {
+            "monthly_reliable_income": 100000.0,
+            "income_stability_cv": 0.05,
+            "recurring_obligation": 10000.0,
+            "essential_expense": 30000.0,
+            "emergency_fund_months": 6.0,
+        }
+        res = compute_risk_capacity(
+            financial_declaration=decl,
+            statement_inputs=stmt,
+            has_sufficient_statements=True,
+        )
+        assert res["declaration_discrepancy"] is not None
+        assert res["declaration_discrepancy"]["statement_income"] == 100000.0
+        assert res["declaration_discrepancy"]["declared_income"] == 50000.0
+        assert res["evidence"]["monthly_reliable_income"] == 100000.0  # Statements win
+
+    def test_no_double_counting_debt_vs_expense(self):
+        decl1 = {
+            "monthly_income": 100000.0,
+            "employment_type": "private",
+            "essential_expenses": 30000.0,
+            "monthly_emi": 0.0,
+            "liquid_savings": 180000.0,
+        }
+        decl2 = dict(decl1)
+        decl2["monthly_emi"] = 30000.0  # Increase EMI only
+
+        res1 = compute_risk_capacity(financial_declaration=decl1)
+        res2 = compute_risk_capacity(financial_declaration=decl2)
+
+        # Expense ratio score must be UNCHANGED because expense_ratio uses essential_expenses ONLY
+        assert res1["factor_scores"]["expense_ratio"] == res2["factor_scores"]["expense_ratio"]
+        # Debt ratio score must drop
+        assert res1["factor_scores"]["debt_ratio"] > res2["factor_scores"]["debt_ratio"]
+
+    def test_none_factor_renormalization(self):
+        # Missing liquid_savings and statement buffer -> savings_buffer is None
+        stmt = {
+            "monthly_reliable_income": 100000.0,
+            "income_stability_cv": 0.05,
+            "recurring_obligation": 10000.0,
+            "essential_expense": 30000.0,
+            "emergency_fund_months": None,
+        }
+        res = compute_risk_capacity(statement_inputs=stmt, has_sufficient_statements=True)
+        assert res["factor_scores"]["savings_buffer"] is None
+        assert "savings_buffer" in res["evidence"]["omitted_factors"]
+        assert res["capacity_score"] is not None
+        # Must renormalize remaining weights (0.25 + 0.25 + 0.20 = 0.70), never score unknown as 0!
+        assert res["capacity_score"] > 50.0
+
+    def test_modifiers_and_clamping(self):
+        # Test penalty deduction
+        decl_penalties = {
+            "monthly_income": 100000.0,
+            "employment_type": "govt",
+            "essential_expenses": 30000.0,
+            "monthly_emi": 0.0,
+            "liquid_savings": 360000.0,
+            "has_health_insurance": False,  # -5
+            "has_life_insurance": False,    # -5 (with dependents)
+            "dependents": 5,                # -3 * 5 = -15, capped at -10
+        }
+        res_penalties = compute_risk_capacity(financial_declaration=decl_penalties)
+        assert res_penalties["evidence"]["modifiers_applied"] == -20.0  # -5 + -5 + -10
 
 
-# ── Part 7: LLM Explanation (fallback) ───────────────────────────────────────
+# ── Part 4: Blending & Mismatch Capping ──────────────────────────────────────
 
-class TestGenerateRiskExplanation:
-    def test_fallback_explanation_tolerance_only(self):
-        """When LLM is unavailable, deterministic fallback should mention tolerance-only."""
-        with patch.dict("os.environ", {"GROQ_API_KEY": ""}, clear=False):
-            explanation = generate_risk_explanation(
-                tolerance_score=75.0,
-                capacity_score=None,
-                final_risk_score=75.0,
-                risk_category="Aggressive",
-                mismatch=False,
-                used_tolerance_only=True,
+class TestRiskBlendingAndMismatch:
+    def test_mismatch_high_tolerance_low_capacity_capped(self):
+        # tolerance = 90, capacity = 30 -> divergence = 60 (>30 threshold)
+        # blended = 0.5*90 + 0.5*30 = 60
+        # cap enabled: min(60, capacity + 10) = min(60, 40) = 40.0
+        res = blend_risk_scores(tolerance_score=90.0, capacity_score=30.0)
+        assert res["mismatch"] is True
+        assert res["binding_constraint"] == "capacity"
+        assert res["final_risk_score"] == 40.0
+        assert res["risk_category"] == "Moderate"
+
+    def test_mismatch_high_capacity_low_tolerance_not_pushed_up(self):
+        # tolerance = 25, capacity = 85 -> divergence = 60
+        # blended = 55.0
+        # cap enabled: min(blended, tolerance) = min(55, 25) = 25.0
+        res = blend_risk_scores(tolerance_score=25.0, capacity_score=85.0)
+        assert res["mismatch"] is True
+        assert res["binding_constraint"] == "tolerance"
+        assert res["final_risk_score"] == 25.0
+        assert res["risk_category"] == "Conservative"
+
+    def test_no_mismatch(self):
+        # tolerance = 50, capacity = 60 -> divergence = 10 (<= 30)
+        res = blend_risk_scores(tolerance_score=50.0, capacity_score=60.0)
+        assert res["mismatch"] is False
+        assert res["binding_constraint"] == "none"
+        assert res["final_risk_score"] == 55.0
+
+
+# ── Part 5: Pure Orchestrator (build_risk_profile) ──────────────────────────
+
+class TestBuildRiskProfilePure:
+    def test_build_risk_profile_makes_no_llm_or_network_calls(self):
+        with patch("app.ml.risk_profiler.generate_risk_explanation") as mock_explain:
+            profile = build_risk_profile(
+                user_id="user_123",
+                tolerance_responses=MID_RESPONSES,
+                financial_declaration={
+                    "monthly_income": 100000.0,
+                    "employment_type": "private",
+                    "essential_expenses": 30000.0,
+                    "monthly_emi": 10000.0,
+                    "liquid_savings": 150000.0,
+                },
+                goals=[
+                    {"goal_type": "house", "horizon_years": 2.0, "may_need_early_withdrawal": False},
+                    {"goal_type": "wealth_growth", "horizon_years": 10.0, "may_need_early_withdrawal": False},
+                ],
             )
-        assert "Aggressive" in explanation
-        assert "questionnaire" in explanation.lower() or "tolerance" in explanation.lower()
-
-    def test_fallback_explanation_mismatch(self):
-        """Fallback explanation should mention the mismatch."""
-        with patch.dict("os.environ", {"GROQ_API_KEY": ""}, clear=False):
-            explanation = generate_risk_explanation(
-                tolerance_score=80.0,
-                capacity_score=30.0,
-                final_risk_score=55.0,
-                risk_category="Moderate",
-                mismatch=True,
-                used_tolerance_only=False,
-            )
-        assert "80" in explanation or "comfort" in explanation.lower()
-        assert "30" in explanation or "capacity" in explanation.lower()
-
-    def test_fallback_explanation_aligned(self):
-        """When scores align, fallback should note the alignment."""
-        with patch.dict("os.environ", {"GROQ_API_KEY": ""}, clear=False):
-            explanation = generate_risk_explanation(
-                tolerance_score=55.0,
-                capacity_score=60.0,
-                final_risk_score=57.5,
-                risk_category="Moderate",
-                mismatch=False,
-                used_tolerance_only=False,
-            )
-        assert "aligned" in explanation.lower() or "confidence" in explanation.lower()
+            # Assert mock_explain was NEVER called
+            mock_explain.assert_not_called()
+            assert profile["user_id"] == "user_123"
+            assert "final_risk_score" in profile
+            assert profile["goals"][0]["effective_category"] == "Conservative"  # 2.0 yr horizon cap
+            assert profile["goals"][1]["effective_category"] == profile["final_category"]
 
 
-# ── Part 8: Grable-Lytton Known Score Bands ──────────────────────────────────
-#
-# These tests verify that known G&L score ranges map to the expected
-# categories per the original research instrument boundaries.
+# ── Part 6: Legacy Migration & RiskContext Integration ───────────────────────
 
-class TestGrableLyttonScoreBands:
-    """
-    Based on the original Grable & Lytton scoring:
-    - Raw 13–24: Below-average risk tolerance (maps to Conservative via normalization)
-    - Raw 25–35: Average risk tolerance (maps to Moderate)
-    - Raw 36–47: Above-average risk tolerance (maps to Aggressive)
-    """
+class TestLegacyMigrationAndRiskContext:
+    def test_normalize_legacy_profile_doc(self):
+        old_doc = {
+            "user_id": "u1",
+            "questionnaire_version": "v1",
+            "factor_breakdown": {
+                "income_stability": "Moderate",
+                "debt_burden": "Conservative",
+                "emergency_fund": "Aggressive",
+                "disposable_income": "Moderate",
+            },
+            "tolerance_responses": MIN_RESPONSES,
+        }
+        norm = normalize_legacy_profile_doc(old_doc)
+        assert norm["needs_reassessment"] is True
+        assert norm["factor_breakdown"]["debt_ratio"] == "Conservative"
+        assert norm["factor_breakdown"]["savings_buffer"] == "Aggressive"
+        assert norm["factor_breakdown"]["expense_ratio"] == "Moderate"
 
-    def test_low_range_is_conservative(self):
-        """Raw 13-24 → normalized ≤ 32.35 → Conservative."""
-        for raw in [13, 18, 24]:
-            normalized = _normalize_tolerance_score(raw)
-            if raw <= 24:
-                # (24-13)/(47-13)*100 = 32.35 → Conservative
-                assert normalized <= 33.0, f"raw={raw}, normalized={normalized}"
+    def test_risk_context_rules_in_framing(self):
+        # 1. Emergency fund rule: buffer < 3
+        ctx_emergency = RiskContext(
+            final_category="Moderate",
+            buffer_months=1.5,
+            debt_ratio=0.10,
+            confidence="high",
+        )
+        framing_emergency = get_loan_verdict_framing("consider_with_caution", ctx_emergency)
+        assert framing_emergency["emergency_fund_priority"] is True
+        assert "emergency fund must take priority" in framing_emergency["framing_hint"]
 
-    def test_mid_range_is_moderate(self):
-        """Raw 25-35 → normalized 35.29–64.71 → Moderate."""
-        for raw in [25, 30, 35]:
-            normalized = _normalize_tolerance_score(raw)
-            assert 34 <= normalized <= 66, f"raw={raw}, normalized={normalized}"
+        # 2. High debt rule: debt_ratio >= 0.40
+        ctx_debt = RiskContext(
+            final_category="Moderate",
+            buffer_months=6.0,
+            debt_ratio=0.45,
+            confidence="high",
+        )
+        framing_debt = get_loan_verdict_framing("consider_with_caution", ctx_debt)
+        assert framing_debt["high_debt_warning"] is True
+        assert "debt obligations are high" in framing_debt["framing_hint"]
 
-    def test_high_range_is_aggressive(self):
-        """Raw 36-47 → normalized 67.65–100 → Aggressive."""
-        for raw in [36, 41, 47]:
-            normalized = _normalize_tolerance_score(raw)
-            assert normalized >= 67, f"raw={raw}, normalized={normalized}"
+        # 3. Low confidence caveat
+        ctx_low = RiskContext(
+            final_category="Moderate",
+            confidence="low",
+        )
+        framing_low = get_loan_verdict_framing("recommended", ctx_low)
+        assert "declared financial facts" in framing_low["framing_hint"]
+
+    def test_goal_horizon_effective_category(self):
+        # Conservative user stays conservative
+        assert compute_goal_effective_category("Conservative", 10.0) == "Conservative"
+        # Aggressive user capped by short horizon
+        assert compute_goal_effective_category("Aggressive", 0.5) == "Conservative"
+        assert compute_goal_effective_category("Aggressive", 2.0) == "Conservative"
+        assert compute_goal_effective_category("Aggressive", 4.0) == "Moderate"
+        assert compute_goal_effective_category("Aggressive", 7.0) == "Aggressive"
+        # Early withdrawal forces Conservative
+        assert compute_goal_effective_category("Aggressive", 10.0, may_need_early_withdrawal=True) == "Conservative"

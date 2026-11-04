@@ -49,6 +49,20 @@ class ApiClient {
     }
   }
 
+  /// PATCH request with JSON body. Returns the decoded response body.
+  Future<Map<String, dynamic>> patch(String path, {Map<String, dynamic>? data}) async {
+    try {
+      final response = await _dio.patch<Map<String, dynamic>>(
+        path,
+        data: data,
+        options: Options(headers: {'Content-Type': 'application/json'}),
+      );
+      return response.data ?? {};
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
   /// Multipart POST for file uploads.
   /// [fields] is a map of non-file form fields (e.g. {'password': '...'}).
   Future<Map<String, dynamic>> postMultipart(

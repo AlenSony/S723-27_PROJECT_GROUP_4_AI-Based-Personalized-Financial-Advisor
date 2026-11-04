@@ -1,71 +1,48 @@
 """
-Grable & Lytton (1999) Financial Risk Tolerance Scale — Config.
+Risk Profile Configuration Module.
 
-This module defines the validated 13-item Grable & Lytton risk tolerance
-questionnaire used for subjective risk assessment.  Each question has
-fixed multiple-choice options with predefined point values per the
-original scoring rubric.
+Adapted from Grable & Lytton (1999) Financial Risk Tolerance Scale.
 
-Reference:
-  Grable, J. E., & Lytton, R. H. (1999). Financial risk tolerance
-  revisited: The development of a risk assessment instrument.
-  Financial Services Review, 8(3), 163–181.
-
-Score range: 13 (most conservative) to 47 (most aggressive).
-Normalized to 0–100 for blending with the capacity score.
-
-IMPORTANT: The questions, options, and point values below are adapted
-from the original Grable-Lytton instrument and must not be altered
-without academic justification.  Display text may be modernised for
-clarity, but the SCORING STRUCTURE must remain faithful to the rubric.
+This module defines:
+  1. The 7 retained attitude items for subjective Risk Tolerance scoring.
+  2. Programmatically derived raw score bounds (RAW_SCORE_MIN, RAW_SCORE_MAX).
+  3. Configurable heuristic constants for Risk Capacity scoring, employment
+     proxies, capacity modifiers, confidence tiers, mismatch handling,
+     and goal-horizon caps.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Dict, List, Optional
 
 
-# ── Version ──────────────────────────────────────────────────────────────────
+# ── Questionnaire Version ───────────────────────────────────────────────────
 
-RISK_TOLERANCE_QUESTIONNAIRE_VERSION = "grable_lytton_v1"
-"""Questionnaire version identifier.  Increment when the question set or
-scoring rubric changes, so that historical profiles can be linked to the
-version under which they were scored."""
+RISK_TOLERANCE_QUESTIONNAIRE_VERSION = "grable_lytton_adapted_v2"
+"""Version identifier for the 3-part questionnaire schema and 7-item attitude rubric."""
+
+OLD_QUESTIONNAIRE_VERSIONS = {"v1", "grable_lytton_v1"}
+"""Historical versions recognized for backward-compatibility migrations."""
 
 
-# ── Raw score bounds (derived from the questions below) ──────────────────────
+# ── Section C: Retained Attitude Questions ──────────────────────────────────
 #
-# Each of the 13 questions has a minimum option value of 1.
-# Maximum option values vary: most are 4, but some are 3.
-# Theoretical minimum: 13 × 1 = 13
-# Theoretical maximum: computed dynamically from TOLERANCE_QUESTIONS
-#
-# The normalize_tolerance_score() function maps [13, 47] → [0, 100].
-
-RAW_SCORE_MIN = 13
-RAW_SCORE_MAX = 47
-
-
-# ── Question definitions ────────────────────────────────────────────────────
-#
-# Each item is a dict with:
-#   "id"      — stable string identifier for storage and API contracts
-#   "options" — list of (option_id, point_value) tuples
-#
-# Point values follow the Grable-Lytton rubric:
-#   1 = most conservative response
-#   4 = most aggressive response (or 3 for questions with only 3 options)
+# Only the 7 pure ATTITUDE items from the original 13-item set are retained.
+# Situational items (income stability perception, emergency fund self-assessment,
+# insurance adequacy, dependents/life stage, goal horizon, borrowing comfort)
+# have been removed from Tolerance and relocated to declared Capacity (Section A)
+# and Goals (Section B).
 
 TOLERANCE_QUESTIONS: list[dict[str, Any]] = [
-    # Q1: Guaranteed vs. risky gamble
+    # Q1: Guaranteed vs. risky gamble (Attitude)
     {
         "id": "gl01_guaranteed_vs_gamble",
         "options": [
-            ("sure_1000", 1),           # Take the guaranteed $1,000
-            ("equal_chance_5000", 3),    # 50% chance of $5,000 or nothing
+            ("sure_1000", 1),           # Take the guaranteed ₹1,000
+            ("equal_chance_5000", 3),    # 50% chance of ₹5,000 or nothing
         ],
     },
-    # Q2: Risk comfort level
+    # Q2: General risk comfort (Attitude)
     {
         "id": "gl02_risk_comfort",
         "options": [
@@ -75,7 +52,7 @@ TOLERANCE_QUESTIONS: list[dict[str, Any]] = [
             ("totally_comfortable", 4),
         ],
     },
-    # Q3: Investment experience
+    # Q3: Investment experience (Attitude)
     {
         "id": "gl03_investment_experience",
         "options": [
@@ -85,7 +62,7 @@ TOLERANCE_QUESTIONS: list[dict[str, Any]] = [
             ("very_experienced", 4),
         ],
     },
-    # Q4: Risk vs. return trade-off
+    # Q4: Risk vs. return trade-off (Attitude)
     {
         "id": "gl04_risk_vs_return",
         "options": [
@@ -95,7 +72,7 @@ TOLERANCE_QUESTIONS: list[dict[str, Any]] = [
             ("above_avg_risk_above_avg_return", 4),
         ],
     },
-    # Q5: Investment knowledge self-assessment
+    # Q5: Financial knowledge self-assessment (Attitude)
     {
         "id": "gl05_investment_knowledge",
         "options": [
@@ -105,7 +82,7 @@ TOLERANCE_QUESTIONS: list[dict[str, Any]] = [
             ("extensive", 4),
         ],
     },
-    # Q6: Reaction to large portfolio loss
+    # Q6: Reaction to large portfolio loss (Attitude)
     {
         "id": "gl06_portfolio_loss_reaction",
         "options": [
@@ -115,57 +92,7 @@ TOLERANCE_QUESTIONS: list[dict[str, Any]] = [
             ("buy_more", 4),
         ],
     },
-    # Q7: Job/income stability
-    {
-        "id": "gl07_income_stability",
-        "options": [
-            ("very_unstable", 1),
-            ("unstable", 2),
-            ("stable", 3),
-            ("very_stable", 4),
-        ],
-    },
-    # Q8: Financial goals time horizon
-    {
-        "id": "gl08_time_horizon",
-        "options": [
-            ("under_1_year", 1),
-            ("1_to_5_years", 2),
-            ("5_to_10_years", 3),
-            ("over_10_years", 4),
-        ],
-    },
-    # Q9: Insurance coverage adequacy
-    {
-        "id": "gl09_insurance_coverage",
-        "options": [
-            ("none", 1),
-            ("inadequate", 2),
-            ("adequate", 3),
-            ("more_than_adequate", 4),
-        ],
-    },
-    # Q10: Emergency fund adequacy
-    {
-        "id": "gl10_emergency_fund",
-        "options": [
-            ("none", 1),
-            ("under_3_months", 2),
-            ("3_to_6_months", 3),
-            ("over_6_months", 4),
-        ],
-    },
-    # Q11: Comfort with borrowing for investments
-    {
-        "id": "gl11_borrow_to_invest",
-        "options": [
-            ("strongly_disagree", 1),
-            ("disagree", 2),
-            ("agree", 3),
-            ("strongly_agree", 4),
-        ],
-    },
-    # Q12: Speculative investments willingness
+    # Q7: Speculative investments willingness (Attitude)
     {
         "id": "gl12_speculative_investments",
         "options": [
@@ -175,24 +102,23 @@ TOLERANCE_QUESTIONS: list[dict[str, Any]] = [
             ("frequently", 4),
         ],
     },
-    # Q13: Current life stage / dependents
-    {
-        "id": "gl13_life_stage",
-        "options": [
-            ("near_retirement_dependents", 1),
-            ("mid_career_dependents", 2),
-            ("mid_career_no_dependents", 3),
-            ("early_career_no_dependents", 4),
-        ],
-    },
 ]
 
+# Set of retained question IDs for quick validation and legacy migration
+RETAINED_ATTITUDE_QUESTION_IDS = {q["id"] for q in TOLERANCE_QUESTIONS}
 
-# ── Display text (frontend-facing) ──────────────────────────────────────────
+
+# ── Raw score bounds (Derived programmatically from TOLERANCE_QUESTIONS) ────
 #
-# Keyed by question id.  The "text" is the question stem; "options" maps
-# option_id → display label.  Point values are intentionally omitted from
-# the display copy to avoid biasing user responses.
+# With 7 questions scoring 1–4 (one scoring 1 or 3):
+# Theoretical min: 6 × 1 + 1 × 1 = 7
+# Theoretical max: 6 × 4 + 1 × 3 = 27
+
+RAW_SCORE_MIN: int = sum(min(pts for _, pts in q["options"]) for q in TOLERANCE_QUESTIONS)
+RAW_SCORE_MAX: int = sum(max(pts for _, pts in q["options"]) for q in TOLERANCE_QUESTIONS)
+
+
+# ── Frontend display copy for Section C (Attitude) ─────────────────────────
 
 QUESTION_DISPLAY_TEXT: dict[str, dict[str, Any]] = {
     "gl01_guaranteed_vs_gamble": {
@@ -247,51 +173,6 @@ QUESTION_DISPLAY_TEXT: dict[str, dict[str, Any]] = {
             "buy_more": "Buy more at the lower prices",
         },
     },
-    "gl07_income_stability": {
-        "text": "How stable is your current income?",
-        "options": {
-            "very_unstable": "Very unstable — changes significantly month to month",
-            "unstable": "Somewhat unstable — occasional variability",
-            "stable": "Stable — predictable with minor variation",
-            "very_stable": "Very stable — highly predictable and consistent",
-        },
-    },
-    "gl08_time_horizon": {
-        "text": "When do you expect to need the majority of the money you are currently saving or investing?",
-        "options": {
-            "under_1_year": "Within 1 year",
-            "1_to_5_years": "1 to 5 years",
-            "5_to_10_years": "5 to 10 years",
-            "over_10_years": "More than 10 years",
-        },
-    },
-    "gl09_insurance_coverage": {
-        "text": "How would you describe your current insurance coverage (health, life, property)?",
-        "options": {
-            "none": "No insurance coverage at all",
-            "inadequate": "Some coverage, but probably not enough",
-            "adequate": "Adequate — covers most major risks",
-            "more_than_adequate": "Comprehensive — well covered on all fronts",
-        },
-    },
-    "gl10_emergency_fund": {
-        "text": "How large is your current emergency fund (savings readily available for unexpected expenses)?",
-        "options": {
-            "none": "No emergency fund",
-            "under_3_months": "Less than 3 months of expenses",
-            "3_to_6_months": "3 to 6 months of expenses",
-            "over_6_months": "More than 6 months of expenses",
-        },
-    },
-    "gl11_borrow_to_invest": {
-        "text": "How do you feel about the idea of borrowing money to invest (e.g., taking a loan for stocks or mutual funds)?",
-        "options": {
-            "strongly_disagree": "Strongly opposed — would never do it",
-            "disagree": "Generally opposed, but could consider in rare cases",
-            "agree": "Open to it if the expected return is good",
-            "strongly_agree": "Comfortable with it as a strategy",
-        },
-    },
     "gl12_speculative_investments": {
         "text": "How often have you invested (or would you invest) in speculative assets like small-cap stocks, crypto, or derivatives?",
         "options": {
@@ -301,13 +182,92 @@ QUESTION_DISPLAY_TEXT: dict[str, dict[str, Any]] = {
             "frequently": "Frequently — a significant part of my strategy",
         },
     },
-    "gl13_life_stage": {
-        "text": "Which best describes your current life stage?",
-        "options": {
-            "near_retirement_dependents": "Nearing retirement with financial dependents",
-            "mid_career_dependents": "Mid-career with financial dependents",
-            "mid_career_no_dependents": "Mid-career with no dependents",
-            "early_career_no_dependents": "Early career with no dependents",
-        },
-    },
 }
+
+
+# ── Section A: Situational & Financial Facts Config ─────────────────────────
+
+VALID_EMPLOYMENT_TYPES = ["govt", "private", "business", "freelance", "student", "other"]
+
+EMPLOYMENT_CV_PROXY: dict[str, float] = {
+    "govt": 0.03,        # Highly stable government employment
+    "private": 0.08,     # Stable corporate/salaried employment
+    "business": 0.30,    # Variable business cash flows
+    "freelance": 0.35,   # Gig/contract/freelance variability
+    "student": 0.40,     # Low/irregular student income
+    "other": 0.25,       # General default proxy
+}
+
+
+# ── Section B: Goals Config ─────────────────────────────────────────────────
+
+VALID_GOAL_TYPES = [
+    "emergency_fund",
+    "house",
+    "education",
+    "retirement",
+    "wealth_growth",
+    "other",
+]
+
+# Horizon caps (Goal effective category = min(final_category, horizon_cap))
+HORIZON_CAP_UNDER_1_YEAR = "Conservative"
+HORIZON_CAP_1_TO_3_YEARS = "Conservative"
+HORIZON_CAP_3_TO_5_YEARS = "Moderate"
+HORIZON_CAP_OVER_5_YEARS: Optional[str] = None  # No cap applied
+HORIZON_CAP_EARLY_WITHDRAWAL = "Conservative"
+
+
+# ── Capacity Weights & Normalization Thresholds ─────────────────────────────
+
+CAPACITY_WEIGHT_INCOME_STABILITY = 0.25
+CAPACITY_WEIGHT_EXPENSE_RATIO = 0.25
+CAPACITY_WEIGHT_SAVINGS_BUFFER = 0.30
+CAPACITY_WEIGHT_DEBT_RATIO = 0.20
+
+# Unified canonical factor keys used across factor_scores and factor_breakdown
+CANONICAL_FACTOR_KEYS = [
+    "income_stability",
+    "expense_ratio",
+    "savings_buffer",
+    "debt_ratio",
+]
+
+# Piecewise-linear normalization thresholds
+INCOME_CV_LOW = 0.05    # CV <= 5% -> score 100
+INCOME_CV_HIGH = 0.50   # CV >= 50% -> score 0
+
+EXPENSE_RATIO_LOW = 0.30   # Essential expense <= 30% income -> score 100
+EXPENSE_RATIO_HIGH = 0.90  # Essential expense >= 90% income -> score 0
+
+SAVINGS_BUFFER_LOW = 0.0    # 0 months -> score 0
+SAVINGS_BUFFER_HIGH = 12.0  # >= 12 months -> score 100
+
+DEBT_RATIO_LOW = 0.0    # 0 debt -> score 100
+DEBT_RATIO_HIGH = 0.60  # Debt >= 60% income -> score 0
+
+
+# ── Capacity Modifiers (Tunable heuristics applied post-weighted-sum) ───────
+
+CAPACITY_MODIFIER_NO_HEALTH_INSURANCE = -5.0
+CAPACITY_MODIFIER_NO_LIFE_INSURANCE_WITH_DEPENDENTS = -5.0
+CAPACITY_MODIFIER_PER_DEPENDENT = -3.0
+CAPACITY_MODIFIER_DEPENDENTS_CAP = -10.0
+
+
+# ── Blending, Mismatch & Enforceability ─────────────────────────────────────
+
+BLEND_WEIGHT_TOLERANCE = 0.50
+BLEND_WEIGHT_CAPACITY = 0.50
+
+MISMATCH_THRESHOLD = 30.0
+MISMATCH_CAP_ENABLED = True
+MISMATCH_MARGIN = 10.0
+
+DISCREPANCY_THRESHOLD_PCT = 0.20
+
+
+# ── Consumer Heuristic Rules ────────────────────────────────────────────────
+
+RULE_EMERGENCY_FUND_FIRST_BUFFER_MONTHS = 3.0
+RULE_HIGH_DEBT_RATIO_THRESHOLD = 0.40

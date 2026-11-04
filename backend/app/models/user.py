@@ -85,6 +85,7 @@ class UserOut(BaseModel):
     email: str
     name: str
     created_at: datetime
+    current_balance_override: float | None = None
 
     model_config = {"from_attributes": True}
 
@@ -104,6 +105,7 @@ class UserInDB(BaseModel):
     name: str
     hashed_password: str
     created_at: datetime
+    current_balance_override: float | None = None
 
     model_config = {"from_attributes": True}
 
@@ -118,6 +120,7 @@ def user_doc_to_out(doc: dict) -> UserOut:
         email=doc["email"],
         name=doc["name"],
         created_at=doc["created_at"],
+        current_balance_override=doc.get("current_balance_override"),
     )
 
 
@@ -129,4 +132,5 @@ def user_doc_to_indb(doc: dict) -> UserInDB:
         name=doc["name"],
         hashed_password=doc["hashed_password"],
         created_at=doc["created_at"],
+        current_balance_override=doc.get("current_balance_override"),
     )

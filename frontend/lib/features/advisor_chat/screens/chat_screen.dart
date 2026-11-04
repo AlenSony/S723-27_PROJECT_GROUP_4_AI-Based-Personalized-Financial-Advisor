@@ -1,4 +1,5 @@
 /// Screen for interacting with the AI financial advisor.
+library;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -123,7 +124,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
           child: AppBar(
-            backgroundColor: Colors.grey.shade50.withOpacity(0.72),
+            backgroundColor: Colors.grey.shade50.withValues(alpha: 0.72),
             elevation: 0,
             surfaceTintColor: Colors.transparent,
             leading: IconButton(
@@ -140,7 +141,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   width: 36,
                   height: 36,
                   decoration: BoxDecoration(
-                    color: AppColors.primary.withOpacity(0.1),
+                    color: AppColors.primary.withValues(alpha: 0.1),
                     shape: BoxShape.circle,
                   ),
                   child: Center(
@@ -220,7 +221,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             color: Colors.white,
             shape: const CircleBorder(),
             elevation: 3,
-            shadowColor: Colors.black.withOpacity(0.15),
+            shadowColor: Colors.black.withValues(alpha: 0.15),
             child: InkWell(
               customBorder: const CircleBorder(),
               onTap: () => _scrollToBottom(),
@@ -231,7 +232,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   shape: BoxShape.circle,
                   border: Border.all(color: Colors.grey.shade100, width: 1.5),
                 ),
-                child: Icon(
+                child: const Icon(
                   Icons.keyboard_arrow_down_rounded,
                   color: AppColors.primary,
                   size: 22,
@@ -274,7 +275,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 borderRadius: BorderRadius.circular(24),
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withOpacity(0.03),
+                    color: Colors.black.withValues(alpha: 0.03),
                     blurRadius: 20,
                     offset: const Offset(0, 10),
                   ),
@@ -288,7 +289,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     width: 64,
                     height: 64,
                     decoration: BoxDecoration(
-                      color: AppColors.primary.withOpacity(0.1),
+                      color: AppColors.primary.withValues(alpha: 0.1),
                       shape: BoxShape.circle,
                     ),
                     child: Center(
@@ -436,7 +437,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             height: 32,
             margin: const EdgeInsets.only(top: 2),
             decoration: BoxDecoration(
-              color: AppColors.primary.withOpacity(0.1),
+              color: AppColors.primary.withValues(alpha: 0.1),
               shape: BoxShape.circle,
             ),
             child: Center(
@@ -468,7 +469,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               ),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(0.02),
+                  color: Colors.black.withValues(alpha: 0.02),
                   blurRadius: 10,
                   offset: const Offset(0, 4),
                 ),

@@ -93,7 +93,7 @@ OPTIONAL_CSV_COLUMNS = [
 ]
 
 # Known categories derived from rules + required extras — built once at import.
-_KNOWN_CATEGORIES = list({cat for _, cat, _ in RULES} | {"Salary/Income", "Transfer", "Uncategorized"})
+_KNOWN_CATEGORIES = list({cat for _, cat, _, _ in RULES} | {"Salary/Income", "Transfer", "Uncategorized"})
 
 
 # ── Sync → Async bridge for BackgroundTasks ────────────────────────────────────
@@ -177,6 +177,7 @@ class TransactionOut(BaseModel):
     description: str
     amount: float
     category: str
+    spend_type: str
     is_expense: bool
 
 
@@ -310,6 +311,11 @@ def _process_statement(
         affected_months = {t["date"][:7] for t in transactions if len(t.get("date", "")) >= 7}
         if affected_months:
             _run_async(recompute_monthly_summaries(user_id, affected_months))
+            try:
+                from app.api.routes.risk_profile import recompute_profile_from_statements
+                _run_async(recompute_profile_from_statements(user_id))
+            except Exception as e:
+                logger.warning("Failed to trigger risk profile recomputation: %s", e)
 
         # ── Step F: Store Lightweight Metadata ───────────────────────────────
         dates = pd.to_datetime(df["transaction_date"], errors="coerce")
@@ -319,6 +325,8 @@ def _process_statement(
         _run_async(_update_job(job_id, {
             "status": "done",
             "date_range": {"start": min_date, "end": max_date} if min_date else None,
+            "statement_period_end": max_date,
+            "closing_balance": df.attrs.get("closing_balance"),
             "transaction_count": len(transactions),
             "new_transaction_count": upsert_res["new_count"],
             "duplicate_count": upsert_res["duplicate_count"]
@@ -573,11 +581,16 @@ def _build_result(transactions: list[dict]) -> dict:
     spend_by_cat = {}
     spend_by_pattern = {}
 
+    from app.ml.rules import get_spend_type
+
     for txn in transactions:
+        cat = txn.get("category", "Uncategorized")
+        if "spend_type" not in txn:
+            txn["spend_type"] = get_spend_type(cat)
+            
         amt = float(txn.get("amount", 0.0))
         if txn.get("is_expense", True):
             total_spend += amt
-            cat = txn.get("category", "Uncategorized")
             spend_by_cat[cat] = spend_by_cat.get(cat, 0.0) + amt
             
             pat = txn.get("expense_pattern", "one_off")

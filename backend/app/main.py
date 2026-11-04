@@ -17,7 +17,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import auth, transactions, statements, chat, risk_profile, analytics
+from app.api.routes import auth, transactions, statements, chat, risk_profile, analytics, dashboard
 from app.agents.loan_based_recommendation_agent import loan_recommendation
 from app.db.mongo import connect_to_mongo, close_mongo_connection
 from app.db.chat_repository import setup_chat_indexes
@@ -32,8 +32,15 @@ async def lifespan(app: FastAPI):
     - **Startup**: establishes the Motor MongoDB connection, creates indexes.
     - **Shutdown**: closes the MongoDB connection cleanly.
     """
+    from app.services.llm_gateway import validate_models_on_startup
     await connect_to_mongo()
     await setup_chat_indexes()
+    
+    # Run in background or synchronous since it's an async context manager but the function is sync
+    import asyncio
+    loop = asyncio.get_event_loop()
+    loop.run_in_executor(None, validate_models_on_startup)
+
     yield
     await close_mongo_connection()
 
@@ -76,9 +83,28 @@ app.include_router(loan_recommendation.router)
 app.include_router(chat.router)
 app.include_router(risk_profile.router)
 app.include_router(analytics.router)
+app.include_router(dashboard.router)
 
 
 @app.get("/", tags=["health"])
 def health_check():
     """Simple liveness probe."""
     return {"status": "ok"}
+
+
+@app.get("/debug/llm-health", tags=["debug"])
+def llm_health_status():
+    """Internal debug endpoint showing current model health status.
+
+    Shows which models are in cooldown, cached rate-limit header snapshots,
+    and last success timestamps.  Not authenticated — intended for local
+    development only.
+    """
+    from app.services.llm_gateway import get_health_tracker
+    from app.config.model_fallback import get_fallback_chain
+
+    tracker = get_health_tracker()
+    return {
+        "fallback_chain": get_fallback_chain(),
+        "model_status": tracker.get_status(),
+    }

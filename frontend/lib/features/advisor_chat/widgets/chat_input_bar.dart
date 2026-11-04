@@ -3,6 +3,7 @@
 /// Modernized: entire input row lives in one capsule "pill" surface (like
 /// current-gen chat apps), animated glow ring on focus, and the leading
 /// icon morphs between attach/mic depending on whether there's text.
+library;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -106,7 +107,7 @@ class _ChatInputBarState extends State<ChatInputBar>
         color: Colors.white,
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.05),
+            color: Colors.black.withValues(alpha: 0.05),
             offset: const Offset(0, -3),
             blurRadius: 16,
           ),
@@ -141,10 +142,10 @@ class _ChatInputBarState extends State<ChatInputBar>
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
-          color: AppColors.primary.withOpacity(0.04),
+          color: AppColors.primary.withValues(alpha: 0.04),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: AppColors.primary.withOpacity(0.12),
+            color: AppColors.primary.withValues(alpha: 0.12),
             width: 1,
           ),
         ),
@@ -185,7 +186,7 @@ class _ChatInputBarState extends State<ChatInputBar>
                 child: Container(
                   padding: const EdgeInsets.all(4),
                   decoration: BoxDecoration(
-                    color: Colors.black.withOpacity(0.06),
+                    color: Colors.black.withValues(alpha: 0.06),
                     shape: BoxShape.circle,
                   ),
                   child: Icon(
@@ -212,7 +213,7 @@ class _ChatInputBarState extends State<ChatInputBar>
         boxShadow: _isFocused
             ? [
                 BoxShadow(
-                  color: AppColors.primary.withOpacity(0.16),
+                  color: AppColors.primary.withValues(alpha: 0.16),
                   blurRadius: 0,
                   spreadRadius: 2,
                 ),
@@ -353,7 +354,7 @@ class _ChatInputBarState extends State<ChatInputBar>
                       end: Alignment.bottomRight,
                       colors: [
                         AppColors.primary,
-                        AppColors.primary.withOpacity(0.85),
+                        AppColors.primary.withValues(alpha: 0.85),
                       ],
                     )
                   : null,
@@ -364,7 +365,7 @@ class _ChatInputBarState extends State<ChatInputBar>
               boxShadow: (_hasText && !widget.isSending)
                   ? [
                       BoxShadow(
-                        color: AppColors.primary.withOpacity(0.30),
+                        color: AppColors.primary.withValues(alpha: 0.30),
                         blurRadius: 10,
                         offset: const Offset(0, 4),
                       ),
@@ -384,7 +385,7 @@ class _ChatInputBarState extends State<ChatInputBar>
                           height: 20,
                           child: CircularProgressIndicator(
                             strokeWidth: 2.5,
-                            color: AppColors.primary.withOpacity(0.5),
+                            color: AppColors.primary.withValues(alpha: 0.5),
                           ),
                         )
                       : Icon(

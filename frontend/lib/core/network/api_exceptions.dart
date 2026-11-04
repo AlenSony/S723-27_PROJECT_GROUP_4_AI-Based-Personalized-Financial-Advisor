@@ -13,14 +13,12 @@ class ApiException implements Exception {
 
 /// Thrown when the device cannot reach the backend (no connectivity, DNS fail).
 class NetworkException extends ApiException {
-  const NetworkException([String message = 'No internet connection. Please check your network.'])
-      : super(message);
+  const NetworkException([super.message = 'No internet connection. Please check your network.']);
 }
 
 /// Thrown when a request exceeds its deadline.
 class RequestTimeoutException extends ApiException {
-  const RequestTimeoutException([String message = 'Request timed out. Please try again.'])
-      : super(message);
+  const RequestTimeoutException([super.message = 'Request timed out. Please try again.']);
 }
 
 /// Thrown when the server responds with a 4xx/5xx status.

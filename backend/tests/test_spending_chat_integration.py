@@ -47,6 +47,7 @@ def mock_chat_deps(monkeypatch):
 
     mock_client = MagicMock()
     monkeypatch.setattr("app.services.chat_service.Groq", lambda **kwargs: mock_client)
+    monkeypatch.setattr("app.services.llm_gateway._get_groq_client", lambda: mock_client)
 
     return {
         "client": mock_client,

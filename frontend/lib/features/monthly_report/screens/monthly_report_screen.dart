@@ -131,7 +131,7 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
                     borderRadius: BorderRadius.circular(24),
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.black.withOpacity(0.03),
+                        color: Colors.black.withValues(alpha: 0.03),
                         blurRadius: 20,
                         offset: const Offset(0, 8),
                       ),
@@ -262,8 +262,8 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                           decoration: BoxDecoration(
                             color: selectedMonthData.net >= 0 
-                                ? const Color(0xFF27AE60).withOpacity(0.1) 
-                                : const Color(0xFFFF6B6B).withOpacity(0.1),
+                                ? const Color(0xFF27AE60).withValues(alpha: 0.1) 
+                                : const Color(0xFFFF6B6B).withValues(alpha: 0.1),
                             borderRadius: BorderRadius.circular(12),
                           ),
                           child: Row(
@@ -323,7 +323,7 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
                         Container(
                           padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
-                            color: const Color(0xFF27AE60).withOpacity(0.1),
+                            color: const Color(0xFF27AE60).withValues(alpha: 0.1),
                             shape: BoxShape.circle,
                           ),
                           child: const Icon(Icons.autorenew_rounded, color: Color(0xFF27AE60), size: 20),
@@ -389,7 +389,7 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
           decoration: BoxDecoration(
-            color: color.withOpacity(0.1),
+            color: color.withValues(alpha: 0.1),
             borderRadius: BorderRadius.circular(8),
           ),
           child: Text(

@@ -8,6 +8,7 @@
 ///
 /// Partial months are rendered with reduced opacity and a PartialMonthBadge
 /// overlay to make it clear their totals are incomplete.
+library;
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';

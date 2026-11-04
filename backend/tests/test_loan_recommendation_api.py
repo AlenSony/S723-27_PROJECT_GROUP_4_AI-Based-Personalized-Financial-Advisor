@@ -302,3 +302,63 @@ class TestWithRiskProfile:
         assert isinstance(framing["framing_hint"], str)
         assert len(framing["framing_hint"]) > 0
 
+
+class TestSchemesEndpoint:
+    def test_schemes_synthesis_fallback(self, client, user_with_data_and_profile, monkeypatch, mongo_db):
+        import asyncio
+        asyncio.run(mongo_db.loan_schemes.insert_one({"loan_type": "home", "institution": "Test Bank", "product_name": "Test Home Loan", "interest_rate_min": 8.5, "interest_rate_max": 9.5, "min_income_monthly": 10000}))
+
+        from app.services import llm_gateway
+        from groq import APIStatusError
+        import httpx
+
+        def mock_call_llm(*args, **kwargs):
+            request = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
+            response = httpx.Response(400, request=request, content=b'{"error": {"message": "json_validate_failed", "type": "invalid_request_error"}}')
+            raise APIStatusError("json_validate_failed", response=response, body=response.json())
+            
+        monkeypatch.setattr(llm_gateway, "call_llm_with_fallback", mock_call_llm)
+
+        resp = client.post(
+            "/loan-recommendation/schemes",
+            json={"loan_type": "home", "loan_amount": 500000, "tenure_months": 120},
+            headers=user_with_data_and_profile,
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert "synthesis" in data
+        assert data["synthesis"] == "Recommendations are based on your risk profile and current financial summary."
+        
+        schemes = data.get("schemes", [])
+        assert len(schemes) > 0
+        for scheme in schemes:
+            assert scheme.get("reason_for_recommendation") == "Selected based on your financial profile."
+
+    def test_all_schemes_catalog(self, client, user_with_data_and_profile, mongo_db):
+        import asyncio
+        asyncio.run(mongo_db.loan_schemes.insert_one({
+            "loan_type": "vehicle_four_wheeler",
+            "institution": "Auto Finance Corp",
+            "product_name": "DriveEasy Car Loan",
+            "interest_rate_min": 7.5,
+            "interest_rate_max": 8.5,
+            "min_income_monthly": 10000,
+            "special_features": ["Zero processing fee"]
+        }))
+
+        # Test with loan_type='car' to verify car -> vehicle_four_wheeler mapping
+        resp = client.get(
+            "/loan-recommendation/all-schemes?loan_type=car&loan_amount=400000&tenure_months=48",
+            headers=user_with_data_and_profile,
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert "schemes" in data
+        assert len(data["schemes"]) > 0
+        scheme = data["schemes"][0]
+        assert scheme["institution"] == "Auto Finance Corp"
+        assert scheme["product_name"] == "DriveEasy Car Loan"
+        assert scheme["emi"] > 0
+        assert scheme["total_cost"] > 0
+        assert scheme["reason_for_recommendation"] is None
+

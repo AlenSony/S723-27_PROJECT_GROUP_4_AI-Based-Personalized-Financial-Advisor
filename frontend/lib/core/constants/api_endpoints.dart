@@ -29,4 +29,8 @@ class ApiEndpoints {
   static const String riskQuestionnaire = '/risk-profile/questionnaire';
   static const String riskAssess = '/risk-profile/assess';
   static const String riskMe = '/risk-profile/me';
+
+  // ── Dashboard V2 ──────────────────────────────────────────────────────────
+  static String dashboardSummary(String month) => '/api/v1/dashboard/summary?month=$month';
+  static String dashboardCashflow(String month) => '/api/v1/dashboard/cashflow?month=$month';
 }

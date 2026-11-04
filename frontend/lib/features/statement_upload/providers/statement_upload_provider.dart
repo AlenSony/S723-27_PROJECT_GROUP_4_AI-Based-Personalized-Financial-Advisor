@@ -4,10 +4,12 @@
 ///   Idle → FileSelected → Uploading → Processing → Success
 ///                                             └──→ Failure
 ///                   (any error at any step) ──→ Failure
+library;
 import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/api_endpoints.dart';
@@ -287,10 +289,10 @@ class StatementUploadNotifier extends Notifier<StatementUploadState> {
       state = Processing(jobId);
       _startPolling(jobId);
     } on ApiException catch (e) {
-      print('API Exception during upload: ${e.message}');
+      debugPrint('API Exception during upload: ${e.message}');
       state = Failure(_friendlyError(e));
     } catch (e, st) {
-      print('Unknown error during upload: $e\n$st');
+      debugPrint('Unknown error during upload: $e\n$st');
       state = Failure(
         'Something went wrong: $e\nPlease try again.',
       );
