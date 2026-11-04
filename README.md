@@ -106,10 +106,29 @@ Monthly summaries and payee classifications are **cached and updated incremental
 
 - **Categorization pipeline**: mature, validated against real data, actively hardened against new bugs as we test more statements.
 - **Loan affordability**: built and tested.
-- **Risk assessment**: built; not yet consumed by the recommendation engine (which doesn't exist as code yet — it's fully designed, just not implemented).
-- **Chatbot**: designed and prompted; tool registry covers categorization, financial summaries, and loan affordability so far.
-- **Frontend**: auth, upload, dashboard, and chat UI are built or in progress against these backend contracts.
-- **Still to build**: the recommendation waterfall itself, the Anomaly Detector, the Market Monitor (lowest priority of the original agent list).
+- **Risk assessment**: questionnaire and risk profile APIs are implemented. Market ticker suitability uses the profile when available.
+- **Investment analysis and recommendations**: market overview, candidate scans, ticker detail/history, comparisons, and personalized recommendations are implemented. Market data uses Yahoo Finance through `yfinance`; its availability/rate limits are external dependencies. An explicitly configured demo mode serves illustrative data.
+- **Chatbot**: tool-calling chat with persisted conversations is implemented. It uses financial summary, category trend, and loan affordability tools; it is not a document RAG system.
+- **Frontend**: auth, statement upload, dashboard/summary, chat, loan assessment, risk questionnaire, and investment analysis/recommendation screens are present. API integration can be pointed at local, device, or deployed backends with `API_BASE_URL` (see setup below).
+- **Partial or unavailable**: transaction category corrections currently acknowledge requests but do not persist them; chat recommendation evidence lookup is a TODO; anomaly detection and market regime coverage are incomplete. Recommendations are deterministic and explainable but are not brokerage/trading instructions.
+
+## Local setup
+
+Start MongoDB and the API from the repository root:
+
+```bash
+docker compose up --build
+```
+
+Compose uses a development-only JWT secret for convenience. For production, set `APP_ENV=production` and provide a unique `JWT_SECRET` of at least 32 characters (for example, `openssl rand -hex 32`); the backend refuses the known development fallback and refuses to start without MongoDB. Configure external market data access/network as needed. To run the Flutter app, install Flutter dependencies from `frontend/` and set the API URL for the target:
+
+```bash
+cd frontend
+flutter pub get
+flutter run --dart-define=API_BASE_URL=http://localhost:8000
+```
+
+Use `http://10.0.2.2:8000` for the Android emulator, the development machine's LAN address for a physical device, and the deployed HTTPS API origin for production/web builds. Do not embed backend secrets in Flutter defines.
 
 ### 7. Risk-aware framing
 

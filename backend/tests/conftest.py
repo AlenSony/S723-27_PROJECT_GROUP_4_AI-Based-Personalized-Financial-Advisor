@@ -15,6 +15,13 @@ Shared infrastructure
 import io
 import os
 import sys
+from unittest.mock import MagicMock
+
+if "fitz" not in sys.modules:
+    try:
+        import fitz
+    except ImportError:
+        sys.modules["fitz"] = MagicMock()
 
 import pytest
 

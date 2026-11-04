@@ -566,6 +566,86 @@ GET_CATEGORY_TRANSACTIONS_SCHEMA = {
 
 
 # ---------------------------------------------------------------------------
+# Tool: get_investment_recommendations
+# ---------------------------------------------------------------------------
+
+async def get_investment_recommendations(user_id: str) -> dict:
+    """Fetch personalized investment recommendations and asset allocation strategy.
+
+    Returns deterministic asset allocation across equity, debt, and gold, along
+    with ranked, suitability-screened stock candidates and investable surplus.
+    """
+    try:
+        from app.agents.investment_agent import run_investment_agent
+        recs = await run_investment_agent(user_id)
+        surplus = recs.get("surplus", {})
+        regime = recs.get("regime", {})
+        allocation = recs.get("allocation", {})
+        top_picks = [
+            {
+                "symbol": r.get("symbol"),
+                "name": r.get("name"),
+                "personalized_score": r.get("personalized_score"),
+                "opportunity_score": r.get("opportunity_score"),
+                "suitability_status": r.get("suitability_status"),
+                "suitability_notes": r.get("suitability_notes", [])[:2],
+                "asset_class_bucket": r.get("asset_class_bucket"),
+            }
+            for r in recs.get("recommendations", [])[:5]
+        ]
+        non_equity = recs.get("non_equity_guidance", [])
+        return {
+            "surplus": {
+                "monthly_surplus": surplus.get("monthly_surplus", 0.0),
+                "emergency_fund_status": surplus.get("emergency_fund_status"),
+                "sufficient_data": surplus.get("sufficient_data", False),
+            },
+            "market_regime": {
+                "regime": regime.get("regime"),
+                "confidence": regime.get("confidence"),
+                "description": regime.get("description"),
+            },
+            "allocation": allocation.get("allocations", []),
+            "top_equity_recommendations": top_picks,
+            "non_equity_guidance": non_equity,
+            "warnings": recs.get("warnings", []),
+            "guidance_note": (
+                "The above investment analysis was computed by a deterministic engine. "
+                "Summarize it for the user. Do NOT alter any numbers, percentages, "
+                "rankings, or suitability verdicts."
+            ),
+        }
+    except Exception as e:
+        logger.exception("Error running investment recommendations tool: %s", e)
+        return {
+            "insufficient_data": True,
+            "reason": f"Failed to retrieve investment recommendations: {str(e)}",
+        }
+
+
+GET_INVESTMENT_RECOMMENDATIONS_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "get_investment_recommendations",
+        "description": (
+            "Fetch personalized investment strategy, target asset allocation, "
+            "and ranked stock recommendations based on the user's risk profile, "
+            "financial surplus, and current market conditions. "
+            "Use when the user asks about investments, portfolio allocation, "
+            "stocks to invest in, or how to invest their surplus."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "user_id": {"type": "string"},
+            },
+            "required": ["user_id"],
+        },
+    },
+}
+
+
+# ---------------------------------------------------------------------------
 # Registry
 # ---------------------------------------------------------------------------
 
@@ -578,6 +658,7 @@ TOOL_FUNCTIONS = {
     "get_risk_profile": get_risk_profile,
     "get_spending_analysis": get_spending_analysis,
     "get_category_transactions": get_category_transactions,
+    "get_investment_recommendations": get_investment_recommendations,
 }
 
 # The LLM-facing schemas (with user_id stripped out)
@@ -589,5 +670,6 @@ TOOL_SCHEMAS = [
     strip_user_id_from_schema(GET_RISK_PROFILE_SCHEMA),
     strip_user_id_from_schema(GET_SPENDING_ANALYSIS_SCHEMA),
     strip_user_id_from_schema(GET_CATEGORY_TRANSACTIONS_SCHEMA),
+    strip_user_id_from_schema(GET_INVESTMENT_RECOMMENDATIONS_SCHEMA),
 ]
 

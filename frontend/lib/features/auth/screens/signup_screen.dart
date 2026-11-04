@@ -41,8 +41,9 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
         _nameController.text.trim(),
       );
 
+      if (!mounted) return;
       final authState = ref.read(authProvider);
-      if (authState is! AuthError && mounted) {
+      if (authState is! AuthError) {
         setState(() {
           _isSuccess = true;
         });

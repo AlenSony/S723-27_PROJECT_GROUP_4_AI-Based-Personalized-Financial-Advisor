@@ -53,6 +53,24 @@ class ProfileScreen extends ConsumerWidget {
         surfaceTintColor: Colors.transparent,
         actions: [
           Container(
+            margin: const EdgeInsets.only(right: 8),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.04),
+                  blurRadius: 8,
+                ),
+              ],
+            ),
+            child: IconButton(
+              icon: Icon(Icons.dashboard_rounded, size: 20, color: Colors.grey.shade800),
+              tooltip: 'Go to Dashboard',
+              onPressed: () => context.go('/dashboard'),
+            ),
+          ),
+          Container(
             margin: const EdgeInsets.only(right: 16),
             decoration: BoxDecoration(
               color: Colors.grey.shade100,

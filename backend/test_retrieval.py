@@ -1,9 +1,12 @@
-from app.rag.loan_retriever import retrieve_loans
+"""Legacy RAG smoke script retained for historical context.
 
-results = retrieve_loans(
-    "best home loan for salaried employee"
+The current assistant uses deterministic database tools, not loan-document
+retrieval; there is no ``app.rag`` package or supported RAG API to exercise.
+"""
+
+import pytest
+
+pytest.skip(
+    "Loan RAG was removed from the documented product scope; current chat uses tools.",
+    allow_module_level=True,
 )
-
-for r in results:
-    print(r)
-    print("-" * 50)

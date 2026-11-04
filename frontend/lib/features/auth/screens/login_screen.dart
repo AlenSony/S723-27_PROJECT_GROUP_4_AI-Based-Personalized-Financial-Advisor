@@ -39,10 +39,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final authState = ref.watch(authProvider);
     final isLoading = authState is AuthAuthenticating;
 
-    // Listen for successful login and route to profile.
+    // Listen for successful login and route to dashboard.
     ref.listen<AuthState>(authProvider, (previous, next) {
       if (next is AuthAuthenticated) {
-        context.go('/profile');
+        context.go('/dashboard');
       }
     });
 

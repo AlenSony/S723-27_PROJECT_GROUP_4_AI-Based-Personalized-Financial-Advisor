@@ -51,10 +51,23 @@ The `user_id` parameter is structurally stripped from all LLM-facing schemas usi
 
 ## Setup & Execution
 
-1. Create a `.env` file from the `.env.example`.
-2. Ensure MongoDB is running locally or provide a valid URI.
-3. Install requirements and run:
+From the repository root, the easiest local setup is `docker compose up --build`.
+It starts MongoDB as `mongo` on port 27017 and the API on port 8000. To run the
+API directly, create `backend/.env` with `MONGODB_URI=mongodb://localhost:27017`,
+`MONGODB_DB_NAME=financial_advisor`, and a local `JWT_SECRET`, then install and run:
+
 ```bash
+cd backend
+python -m venv .venv
+. .venv/bin/activate
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 ```
+
+Compose's default JWT secret is only for local development. Production deployments
+must set `APP_ENV=production`, `JWT_SECRET` to a unique random value of at least
+32 characters, and `CORS_ORIGINS` to a comma-separated list of exact trusted web
+origins. Production startup rejects a missing/short JWT secret and does not fall
+back to an in-memory database when MongoDB is unavailable. Set
+`MARKET_DATA_DEMO_MODE=true` only when illustrative market data is intended;
+otherwise market analysis requires network access to Yahoo Finance.

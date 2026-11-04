@@ -57,12 +57,31 @@ async def connect_to_mongo() -> None:
     """
     global _client, _database  # noqa: PLW0603
 
-    uri = os.getenv("MONGODB_URI", "mongodb://localhost:27017")
-    db_name = os.getenv("MONGODB_DB_NAME", "financial_advisor")
+    uri = os.getenv("MONGODB_URI") or os.getenv("MONGO_URI") or "mongodb://localhost:27017"
+    db_name = os.getenv("MONGODB_DB_NAME") or os.getenv("MONGO_DB_NAME") or "financial_advisor"
 
     logger.info("Connecting to MongoDB at %s (db=%s)…", uri, db_name)
-    _client = AsyncIOMotorClient(uri)
-    _database = _client[db_name]
+    try:
+        motor_client = AsyncIOMotorClient(uri, serverSelectionTimeoutMS=2000)
+        await motor_client.admin.command("ping")
+        _client = motor_client
+        _database = _client[db_name]
+        logger.info("Connected to MongoDB server successfully.")
+    except Exception as exc:
+        if os.getenv("APP_ENV", "development").strip().lower() in {"production", "prod"}:
+            motor_client.close()
+            raise RuntimeError("MongoDB is unavailable in production; refusing to start without persistence.") from exc
+        logger.warning(
+            "Could not connect to MongoDB server at %s (%s). "
+            "Falling back to in-memory database (mongomock_motor) for local development.",
+            uri,
+            exc,
+        )
+        from mongomock_motor import AsyncMongoMockClient
+
+        mock_client = AsyncMongoMockClient()
+        _client = mock_client
+        _database = _client[db_name]
 
     # ── Indexes ────────────────────────────────────────────────────────────
     # Unique index on users.email — prevents duplicate registrations and
