@@ -96,7 +96,7 @@ class _SankeyChart extends StatelessWidget {
       nodes.add(l.target);
     }
     final nodeList = nodes.toList()..sort();
-    final colors = Colors.primaries;
+    const colors = Colors.primaries;
 
     final colorMap = <String, Color>{};
     for (var i = 0; i < nodeList.length; i++) {
@@ -152,12 +152,9 @@ class _SankeyPainter extends CustomPainter {
     // Basic 2-column Sankey layout
     final sources = <String>{};
     final targets = <String>{};
-    double totalValue = 0;
-    
     for (var link in data.links) {
       sources.add(link.source);
       targets.add(link.target);
-      totalValue += link.value;
     }
     
     // In cashflow, some nodes might be purely sources, some purely targets.
@@ -167,8 +164,8 @@ class _SankeyPainter extends CustomPainter {
     final rightNodes = targets.toList();
     
     // Calculate node heights
-    final nodeWidth = 20.0;
-    final nodeSpacing = 10.0;
+    const nodeWidth = 20.0;
+    const nodeSpacing = 10.0;
     
     // Function to calculate sum of values for a node (as source or target)
     double nodeVal(String id, bool isSource) {
@@ -234,7 +231,7 @@ class _SankeyPainter extends CustomPainter {
       );
       path.close();
       
-      paintLink.color = (colorMap[link.source] ?? Colors.blue).withOpacity(0.4);
+      paintLink.color = (colorMap[link.source] ?? Colors.blue).withValues(alpha: 0.4);
       canvas.drawPath(path, paintLink);
       
       sourceOffsets[link.source] = (sourceOffsets[link.source] ?? 0) + lh;

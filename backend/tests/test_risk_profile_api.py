@@ -1,12 +1,12 @@
 """
-API tests for Risk Profile endpoints:
-  - GET  /risk-profile/questionnaire
-  - POST /risk-profile/assess
+API tests for 3-part Risk Profile endpoints:
+  - GET  /risk-profile/questionnaire (Sections A, B, C)
+  - POST /risk-profile/assess (declared facts, goals, tolerance)
   - GET  /risk-profile/me
 """
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import pytest
 from bson import ObjectId
 
@@ -18,13 +18,7 @@ VALID_RESPONSES = {
     "gl04_risk_vs_return": "above_avg_risk_above_avg_return",
     "gl05_investment_knowledge": "extensive",
     "gl06_portfolio_loss_reaction": "buy_more",
-    "gl07_income_stability": "very_stable",
-    "gl08_time_horizon": "over_10_years",
-    "gl09_insurance_coverage": "more_than_adequate",
-    "gl10_emergency_fund": "over_6_months",
-    "gl11_borrow_to_invest": "strongly_agree",
     "gl12_speculative_investments": "frequently",
-    "gl13_life_stage": "early_career_no_dependents",
 }
 
 
@@ -36,9 +30,23 @@ class TestQuestionnaireEndpoint:
         assert resp.status_code == 200
         data = resp.json()
         assert "version" in data
+        assert "section_a" in data
+        assert "section_b" in data
         assert "questions" in data
-        assert len(data["questions"]) == 13
+        assert len(data["questions"]) == 7  # 7 retained attitude items
 
+        # Section A check
+        sec_a = data["section_a"]
+        assert "employment_types" in sec_a
+        assert "fields" in sec_a
+        assert len(sec_a["fields"]) >= 8
+
+        # Section B check
+        sec_b = data["section_b"]
+        assert "goal_types" in sec_b
+        assert "emergency_fund" in sec_b["goal_types"]
+
+        # Section C check
         q = data["questions"][0]
         assert "id" in q
         assert "text" in q
@@ -94,7 +102,7 @@ class TestValidation:
         assert "gl01_guaranteed_vs_gamble" in resp.json()["detail"]
 
 
-# ── Insufficient Data (New User with No Statements) ───────────────────────────
+# ── New User Flow (Tolerance Only vs Declared Facts) ──────────────────────────
 
 class TestNewUserFlow:
     def test_me_returns_not_yet_assessed(self, client, auth_headers):
@@ -105,8 +113,8 @@ class TestNewUserFlow:
         assert data["has_profile"] is False
         assert data["profile"] is None
 
-    def test_assess_with_no_statements_surfaces_insufficient_data(self, client, auth_headers):
-        """User with no transaction history gets tolerance scored, but capacity is insufficient_data."""
+    def test_assess_with_no_declaration_or_statements(self, client, auth_headers):
+        """User with no declaration and no statements gets tolerance scored, but capacity is insufficient_data."""
         resp = client.post(
             "/risk-profile/assess",
             json={"tolerance_responses": VALID_RESPONSES},
@@ -121,12 +129,105 @@ class TestNewUserFlow:
         assert data["mismatch"] is False
         assert "next_reassessment_due" in data
 
-        # Now GET /me returns the created profile
+    def test_assess_with_financial_declaration_and_goals(self, client, auth_headers):
+        """User submitting declared facts and goals gets a complete capacity assessment without statements."""
+        payload = {
+            "financial_declaration": {
+                "monthly_income": 90000.0,
+                "employment_type": "private",
+                "essential_expenses": 30000.0,
+                "monthly_emi": 10000.0,
+                "liquid_savings": 150000.0,
+                "existing_investments": 50000.0,
+                "dependents": 1,
+                "has_health_insurance": True,
+                "has_life_insurance": True,
+                "age": 28,
+            },
+            "goals": [
+                {
+                    "goal_type": "house",
+                    "target_amount": 2500000.0,
+                    "horizon_years": 2.0,
+                    "may_need_early_withdrawal": False,
+                },
+                {
+                    "goal_type": "wealth_growth",
+                    "target_amount": 5000000.0,
+                    "horizon_years": 10.0,
+                    "may_need_early_withdrawal": False,
+                },
+            ],
+            "tolerance_responses": VALID_RESPONSES,
+        }
+        resp = client.post(
+            "/risk-profile/assess",
+            json=payload,
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["confidence"] == "low"
+        assert data["used_tolerance_only"] is False
+        assert data["capacity_score"] is not None
+        assert data["financial_declaration"]["monthly_income"] == 90000.0
+        assert len(data["goals"]) == 2
+        assert data["goals"][0]["effective_category"] == "Conservative"  # 2.0 yr horizon cap
+        assert data["goals"][1]["effective_category"] == data["final_category"]
+
+        # GET /me returns full profile with goals and declaration
         me_resp = client.get("/risk-profile/me", headers=auth_headers)
         assert me_resp.status_code == 200
         me_data = me_resp.json()
         assert me_data["has_profile"] is True
-        assert me_data["profile"]["final_category"] == "Aggressive"
+        assert me_data["profile"]["financial_declaration"]["monthly_income"] == 90000.0
+
+    def test_me_handles_legacy_profile_without_errors(self, client, auth_headers, mongo_db, registered_user):
+        """Legacy profile missing tolerance_raw_score, final_risk_score, llm_explanation is safely loaded."""
+        user_data, _ = registered_user
+        user_id = ObjectId(user_data["id"])
+
+        legacy_doc = {
+            "user_id": user_id,
+            "questionnaire_version": "v1",
+            "tolerance_score": 17.0,
+            "tolerance_category": "Moderate",
+            "capacity_category": "Conservative",
+            "capacity_score": None,
+            "tolerance_raw_score": None,
+            "final_risk_score": None,
+            "final_category": "Conservative",
+            "factor_breakdown": {
+                "income_stability": "Conservative",
+                "debt_burden": "Conservative",
+                "emergency_fund": "Aggressive",
+                "disposable_income": "Aggressive",
+            },
+            "factor_scores": None,
+            "evidence": {
+                "monthly_reliable_income": 12000.0,
+            },
+            "llm_explanation": None,
+            "computed_at": datetime.now(timezone.utc),
+            "next_reassessment_due": datetime.now(timezone.utc) + timedelta(days=182),
+            "tolerance_responses": {"age_bracket": "under_30"},
+        }
+
+        async def insert_legacy():
+            await mongo_db.user_risk_profiles.delete_many({"user_id": user_id})
+            await mongo_db.user_risk_profiles.insert_one(legacy_doc)
+
+        asyncio.run(insert_legacy())
+
+        resp = client.get("/risk-profile/me", headers=auth_headers)
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["has_profile"] is True
+        profile = data["profile"]
+        assert profile is not None
+        assert profile["final_category"] == "Conservative"
+        assert profile["needs_reassessment"] is True
+        assert profile["tolerance_score"] == 17.0
 
 
 # ── User With Financial History ───────────────────────────────────────────────
@@ -169,7 +270,6 @@ def user_with_financial_history(mongo_db, auth_headers, registered_user):
 
 class TestUserWithFinancialHistory:
     def test_assess_computes_both_scores(self, client, user_with_financial_history):
-        # Conservative tolerance questionnaire answers
         cons_responses = {
             "gl01_guaranteed_vs_gamble": "sure_1000",
             "gl02_risk_comfort": "not_comfortable",
@@ -177,13 +277,7 @@ class TestUserWithFinancialHistory:
             "gl04_risk_vs_return": "least_risk_least_return",
             "gl05_investment_knowledge": "nothing",
             "gl06_portfolio_loss_reaction": "sell_all",
-            "gl07_income_stability": "very_unstable",
-            "gl08_time_horizon": "under_1_year",
-            "gl09_insurance_coverage": "none",
-            "gl10_emergency_fund": "none",
-            "gl11_borrow_to_invest": "strongly_disagree",
             "gl12_speculative_investments": "never",
-            "gl13_life_stage": "near_retirement_dependents",
         }
         resp = client.post(
             "/risk-profile/assess",
@@ -193,9 +287,7 @@ class TestUserWithFinancialHistory:
         assert resp.status_code == 200
         data = resp.json()
         assert data["tolerance_category"] == "Conservative"
-        # User has high savings (total 120k / 25k = 4.8 months -> Moderate), low debt (10k / 80k = 12.5% -> Aggressive), stable income
         assert data["capacity_category"] in ("Moderate", "Aggressive")
-        # Reconciliation: 50/50 blend between 0 (Conservative) and high capacity -> Moderate
-        assert data["final_category"] == "Moderate"
         assert data["mismatch"] is True
         assert data["used_tolerance_only"] is False
+        assert data["binding_constraint"] in ("tolerance", "capacity")

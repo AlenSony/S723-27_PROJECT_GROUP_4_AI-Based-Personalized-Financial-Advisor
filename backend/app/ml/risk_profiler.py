@@ -3,67 +3,108 @@ Hybrid Deterministic Risk Profiler Module.
 
 Computes two independently-derived NUMERIC scores (0–100 each):
 
-  1. Risk TOLERANCE  — Subjective questionnaire based on the validated
+  1. Risk TOLERANCE  — Subjective questionnaire adapted from the
      Grable & Lytton (1999) 13-item Financial Risk Tolerance Scale.
-     Raw score (13–47) is linearly normalized to 0–100.
+     Uses 7 retained attitude items. Raw score is linearly normalized to 0–100.
 
-  2. Risk CAPACITY   — Objective function of the user's actual financial
-     data (income stability, expense-to-income ratio, savings buffer,
-     debt-to-income ratio).  Each factor is normalized to 0–100 then
-     combined via fixed weights.
+  2. Risk CAPACITY   — Objective function combining declared facts (Section A)
+     and bank statement metrics (when >=3 months available).
+     Evaluates:
+       - income_stability (weight 0.25)
+       - expense_ratio    (weight 0.25)
+       - savings_buffer   (weight 0.30)
+       - debt_ratio       (weight 0.20)
+     Applies demographic/insurance heuristic modifiers clamped to 0–100.
 
-Blends them into a single Final Risk Score (0–100) using configurable
-weights (default 50/50), then maps to a categorical label:
-  0–33 = Conservative, 34–66 = Moderate, 67–100 = Aggressive.
+Blends them into a single Final Risk Score (0–100) using 50/50 weights,
+with enforceable mismatch capping when tolerance and capacity diverge (>30 pts).
 
-The LLM may only narrate an already-computed risk profile (see
-``generate_risk_explanation``); it never computes or overrides one.
-
-References:
-  Grable, J. E., & Lytton, R. H. (1999). Financial risk tolerance
-  revisited: The development of a risk assessment instrument.
-  Financial Services Review, 8(3), 163–181.
+The LLM only narrate an already-computed risk profile (see
+``generate_risk_explanation``); ``build_risk_profile`` is strictly pure.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from .risk_tolerance_config import (
     RISK_TOLERANCE_QUESTIONNAIRE_VERSION,
+    OLD_QUESTIONNAIRE_VERSIONS,
     TOLERANCE_QUESTIONS,
+    RETAINED_ATTITUDE_QUESTION_IDS,
     QUESTION_DISPLAY_TEXT,
     RAW_SCORE_MIN,
     RAW_SCORE_MAX,
+    EMPLOYMENT_CV_PROXY,
+    CAPACITY_WEIGHT_INCOME_STABILITY,
+    CAPACITY_WEIGHT_EXPENSE_RATIO,
+    CAPACITY_WEIGHT_SAVINGS_BUFFER,
+    CAPACITY_WEIGHT_DEBT_RATIO,
+    CANONICAL_FACTOR_KEYS,
+    INCOME_CV_LOW,
+    INCOME_CV_HIGH,
+    EXPENSE_RATIO_LOW,
+    EXPENSE_RATIO_HIGH,
+    SAVINGS_BUFFER_LOW,
+    SAVINGS_BUFFER_HIGH,
+    DEBT_RATIO_LOW,
+    DEBT_RATIO_HIGH,
+    CAPACITY_MODIFIER_NO_HEALTH_INSURANCE,
+    CAPACITY_MODIFIER_NO_LIFE_INSURANCE_WITH_DEPENDENTS,
+    CAPACITY_MODIFIER_PER_DEPENDENT,
+    CAPACITY_MODIFIER_DEPENDENTS_CAP,
+    BLEND_WEIGHT_TOLERANCE,
+    BLEND_WEIGHT_CAPACITY,
+    MISMATCH_THRESHOLD,
+    MISMATCH_CAP_ENABLED,
+    MISMATCH_MARGIN,
+    DISCREPANCY_THRESHOLD_PCT,
+    HORIZON_CAP_UNDER_1_YEAR,
+    HORIZON_CAP_1_TO_3_YEARS,
+    HORIZON_CAP_3_TO_5_YEARS,
+    HORIZON_CAP_OVER_5_YEARS,
+    HORIZON_CAP_EARLY_WITHDRAWAL,
+    RULE_EMERGENCY_FUND_FIRST_BUFFER_MONTHS,
+    RULE_HIGH_DEBT_RATIO_THRESHOLD,
 )
 
+try:
+    from app.services.llm_gateway import call_llm_with_fallback, LLMGatewayError
+except ImportError:
+    call_llm_with_fallback = None
+    LLMGatewayError = Exception
 
 logger = logging.getLogger(__name__)
 
-# Re-export config symbols so existing imports from this module keep working.
 __all__ = [
     "RISK_TOLERANCE_QUESTIONNAIRE_VERSION",
     "TOLERANCE_QUESTIONS",
     "QUESTION_DISPLAY_TEXT",
+    "RAW_SCORE_MIN",
+    "RAW_SCORE_MAX",
     "RiskToleranceValidationError",
     "score_risk_tolerance",
     "compute_risk_capacity",
     "blend_risk_scores",
     "build_risk_profile",
     "generate_risk_explanation",
-    # Capacity config constants (exported for tests)
+    "score_to_category",
+    "compute_goal_effective_category",
     "CAPACITY_WEIGHT_INCOME_STABILITY",
     "CAPACITY_WEIGHT_EXPENSE_RATIO",
     "CAPACITY_WEIGHT_SAVINGS_BUFFER",
     "CAPACITY_WEIGHT_DEBT_RATIO",
     "BLEND_WEIGHT_TOLERANCE",
     "BLEND_WEIGHT_CAPACITY",
+    "MISMATCH_THRESHOLD",
+    "MISMATCH_CAP_ENABLED",
+    "MISMATCH_MARGIN",
 ]
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# Part 1: Risk Tolerance Questionnaire & Scoring
+# Part 1: Risk Tolerance Questionnaire & Scoring (Section C)
 # ═══════════════════════════════════════════════════════════════════════════════
 
 class RiskToleranceValidationError(ValueError):
@@ -72,41 +113,23 @@ class RiskToleranceValidationError(ValueError):
 
 
 def _normalize_tolerance_score(raw_score: int) -> float:
-    """Linearly normalize raw Grable-Lytton score to 0–100.
+    """Linearly normalize raw attitude score to 0–100.
 
-    Formula: normalized = (raw - min) / (max - min) × 100
-
-    With 13 questions scoring 1–4 (some 1–3), the theoretical range is
-    13–47.  A raw score of 13 maps to 0.0; 47 maps to 100.0.
+    Formula: normalized = (raw - min) / (max - min) * 100
+    Derived dynamically from RAW_SCORE_MIN and RAW_SCORE_MAX.
     """
     if RAW_SCORE_MAX == RAW_SCORE_MIN:
-        return 50.0  # degenerate case — should never happen
+        return 50.0
     normalized = (raw_score - RAW_SCORE_MIN) / (RAW_SCORE_MAX - RAW_SCORE_MIN) * 100.0
     return round(max(0.0, min(100.0, normalized)), 2)
 
 
 def score_risk_tolerance(responses: Dict[str, str]) -> Dict[str, Any]:
-    """Score questionnaire responses deterministically.
+    """Score tolerance questionnaire responses deterministically.
 
-    Parameters
-    ----------
-    responses : dict
-        Map of question_id → selected option_id.
-
-    Returns
-    -------
-    dict
-        {
-            "raw_score": int,
-            "tolerance_score": float (0–100),
-            "tolerance_category": str,
-            "questionnaire_version": str,
-        }
-
-    Raises
-    ------
-    RiskToleranceValidationError
-        If any question is unanswered or has an invalid option.
+    Validates that all retained attitude items are present.
+    If an older 13-question response dictionary is passed, filters to the
+    retained attitude items.
     """
     if not isinstance(responses, dict):
         raise RiskToleranceValidationError(
@@ -114,6 +137,7 @@ def score_risk_tolerance(responses: Dict[str, str]) -> Dict[str, Any]:
         )
 
     total_score = 0
+    filtered_responses: Dict[str, str] = {}
 
     for q in TOLERANCE_QUESTIONS:
         qid = q["id"]
@@ -132,6 +156,7 @@ def score_risk_tolerance(responses: Dict[str, str]) -> Dict[str, Any]:
             )
 
         total_score += options_dict[selected_option]
+        filtered_responses[qid] = selected_option
 
     normalized = _normalize_tolerance_score(total_score)
     category = score_to_category(normalized)
@@ -141,66 +166,16 @@ def score_risk_tolerance(responses: Dict[str, str]) -> Dict[str, Any]:
         "tolerance_score": normalized,
         "tolerance_category": category,
         "questionnaire_version": RISK_TOLERANCE_QUESTIONNAIRE_VERSION,
+        "filtered_responses": filtered_responses,
     }
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# Part 2: Risk Capacity — Weighted Numeric Scoring
+# Part 2: Normalization Helpers
 # ═══════════════════════════════════════════════════════════════════════════════
-#
-# Each factor is individually normalized to 0–100, then combined via
-# fixed weights.  Weights are documented with rationale and sum to 1.0.
-#
-# Factor weights rationale:
-#   - Savings buffer (30%): The single strongest objective indicator of
-#     risk-bearing ability.  A healthy emergency fund means the user can
-#     absorb short-term losses without forced liquidation.
-#   - Income stability (25%): Stable income provides confidence that
-#     future contributions and obligations can be met, supporting
-#     longer-horizon risk exposure.
-#   - Expense-to-income ratio (25%): Core measure of financial health —
-#     lower ratio means more headroom for discretionary risk-taking.
-#   - Debt-to-income ratio (20%): Existing debt obligations constrain
-#     how much additional risk a user can safely take on, but weighted
-#     slightly lower since debt type matters (mortgage vs. credit card)
-#     and we don't currently distinguish.
-#
-# These weights are based on standard financial planning heuristics and
-# should be calibrated empirically as user data accumulates.
-
-CAPACITY_WEIGHT_INCOME_STABILITY = 0.25
-CAPACITY_WEIGHT_EXPENSE_RATIO = 0.25
-CAPACITY_WEIGHT_SAVINGS_BUFFER = 0.30
-CAPACITY_WEIGHT_DEBT_RATIO = 0.20
-
-# Thresholds for individual factor normalization.
-# Each factor is mapped to 0–100 using a piecewise-linear function:
-#   value <= LOW  → 100 (or 0, depending on direction)
-#   value >= HIGH → 0 (or 100)
-#   between      → linear interpolation
-
-# Income stability: coefficient of variation (lower = better)
-_INCOME_CV_LOW = 0.05    # CV ≤ 5%  → score 100 (very stable)
-_INCOME_CV_HIGH = 0.50   # CV ≥ 50% → score 0 (very unstable)
-
-# Expense-to-income ratio (lower = better)
-_EXPENSE_RATIO_LOW = 0.30   # ratio ≤ 30% → score 100 (very frugal)
-_EXPENSE_RATIO_HIGH = 0.90  # ratio ≥ 90% → score 0 (spending nearly all income)
-
-# Savings buffer in months of expenses (higher = better)
-_SAVINGS_BUFFER_LOW = 0.0    # 0 months → score 0
-_SAVINGS_BUFFER_HIGH = 12.0  # ≥ 12 months → score 100
-
-# Debt-to-income ratio (lower = better)
-_DEBT_RATIO_LOW = 0.0    # no debt → score 100
-_DEBT_RATIO_HIGH = 0.60  # debt ≥ 60% of income → score 0
-
 
 def _normalize_factor_inverse(value: float, low: float, high: float) -> float:
-    """Normalize a factor where LOWER values are BETTER (e.g. CV, ratios).
-
-    Returns 100 when value <= low, 0 when value >= high, linear between.
-    """
+    """Normalize a factor where LOWER values are BETTER (e.g. CV, expense/debt ratios)."""
     if high <= low:
         return 50.0
     if value <= low:
@@ -211,10 +186,7 @@ def _normalize_factor_inverse(value: float, low: float, high: float) -> float:
 
 
 def _normalize_factor_direct(value: float, low: float, high: float) -> float:
-    """Normalize a factor where HIGHER values are BETTER (e.g. savings months).
-
-    Returns 0 when value <= low, 100 when value >= high, linear between.
-    """
+    """Normalize a factor where HIGHER values are BETTER (e.g. savings buffer months)."""
     if high <= low:
         return 50.0
     if value <= low:
@@ -224,156 +196,11 @@ def _normalize_factor_direct(value: float, low: float, high: float) -> float:
     return round((value - low) / (high - low) * 100.0, 2)
 
 
-def compute_risk_capacity(
-    monthly_reliable_income: float,
-    income_stability_cv: float,
-    recurring_obligation: float,
-    essential_expense: float,
-    disposable_income: float,
-    emergency_fund_months: Optional[float],
-) -> Dict[str, Any]:
-    """Compute objective financial risk capacity as a numeric score (0–100).
-
-    Parameters match the output of ``_extract_financial_inputs`` in the
-    API route layer — they are pre-computed averages from the user's
-    monthly summary data in MongoDB.
-
-    Returns
-    -------
-    dict
-        {
-            "capacity_score": float (0–100),
-            "capacity_category": str,
-            "factor_scores": {factor_name: float, ...},
-            "factor_breakdown": {factor_name: str_category, ...},
-            "evidence": {raw financial values},
-        }
-    """
-    evidence: Dict[str, Any] = {
-        "monthly_reliable_income": round(float(monthly_reliable_income), 2),
-        "income_stability_cv": round(float(income_stability_cv), 4),
-        "recurring_obligation": round(float(recurring_obligation), 2),
-        "essential_expense": round(float(essential_expense), 2),
-        "disposable_income": round(float(disposable_income), 2),
-        "emergency_fund_months": (
-            round(float(emergency_fund_months), 2)
-            if emergency_fund_months is not None
-            else None
-        ),
-    }
-
-    # ── Insufficient data checks ────────────────────────────────────────
-    if monthly_reliable_income <= 0:
-        evidence["reason"] = "Monthly reliable income is zero or negative."
-        return {
-            "capacity_score": None,
-            "capacity_category": "insufficient_data",
-            "factor_scores": {
-                "income_stability": None,
-                "expense_ratio": None,
-                "savings_buffer": None,
-                "debt_ratio": None,
-            },
-            "factor_breakdown": {
-                "income_stability": "insufficient_data",
-                "debt_burden": "insufficient_data",
-                "emergency_fund": "insufficient_data",
-                "disposable_income": "insufficient_data",
-            },
-            "evidence": evidence,
-        }
-
-    # ── Individual factor scoring ───────────────────────────────────────
-
-    # 1. Income stability (CV: lower = better)
-    income_stability_score = _normalize_factor_inverse(
-        income_stability_cv, _INCOME_CV_LOW, _INCOME_CV_HIGH
-    )
-
-    # 2. Expense-to-income ratio (lower = better)
-    total_expenses = essential_expense + recurring_obligation
-    expense_ratio = total_expenses / monthly_reliable_income
-    evidence["expense_to_income_ratio"] = round(expense_ratio, 4)
-    expense_ratio_score = _normalize_factor_inverse(
-        expense_ratio, _EXPENSE_RATIO_LOW, _EXPENSE_RATIO_HIGH
-    )
-
-    # 3. Savings buffer (higher = better)
-    if emergency_fund_months is not None:
-        savings_buffer_score = _normalize_factor_direct(
-            emergency_fund_months, _SAVINGS_BUFFER_LOW, _SAVINGS_BUFFER_HIGH
-        )
-    else:
-        # No savings data → assume worst case (0 months), score = 0
-        savings_buffer_score = 0.0
-        evidence["reason"] = (
-            "Emergency fund coverage cannot be estimated "
-            "(no balance or savings data available)."
-        )
-
-    # 4. Debt-to-income ratio (lower = better)
-    debt_ratio = recurring_obligation / monthly_reliable_income
-    evidence["debt_to_income_ratio"] = round(debt_ratio, 4)
-    debt_ratio_score = _normalize_factor_inverse(
-        debt_ratio, _DEBT_RATIO_LOW, _DEBT_RATIO_HIGH
-    )
-
-    # ── Weighted combination ────────────────────────────────────────────
-    capacity_score = round(
-        income_stability_score * CAPACITY_WEIGHT_INCOME_STABILITY
-        + expense_ratio_score * CAPACITY_WEIGHT_EXPENSE_RATIO
-        + savings_buffer_score * CAPACITY_WEIGHT_SAVINGS_BUFFER
-        + debt_ratio_score * CAPACITY_WEIGHT_DEBT_RATIO,
-        2,
-    )
-
-    factor_scores = {
-        "income_stability": income_stability_score,
-        "expense_ratio": expense_ratio_score,
-        "savings_buffer": savings_buffer_score,
-        "debt_ratio": debt_ratio_score,
-    }
-
-    # Categorical breakdown for each factor (for display compatibility)
-    factor_breakdown = {
-        "income_stability": score_to_category(income_stability_score),
-        "debt_burden": score_to_category(debt_ratio_score),
-        "emergency_fund": score_to_category(savings_buffer_score),
-        "disposable_income": score_to_category(expense_ratio_score),
-    }
-
-    return {
-        "capacity_score": capacity_score,
-        "capacity_category": score_to_category(capacity_score),
-        "factor_scores": factor_scores,
-        "factor_breakdown": factor_breakdown,
-        "evidence": evidence,
-    }
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# Part 3: Blending Logic
-# ═══════════════════════════════════════════════════════════════════════════════
-#
-# Default 50/50 blend — configurable via these constants.
-# Weights must sum to 1.0.
-
-BLEND_WEIGHT_TOLERANCE = 0.50
-"""Weight applied to the tolerance score in the final blend."""
-
-BLEND_WEIGHT_CAPACITY = 0.50
-"""Weight applied to the capacity score in the final blend."""
-
-# Mismatch threshold: if tolerance and capacity scores diverge by more
-# than this many points, we flag a mismatch for the LLM to explain.
-MISMATCH_THRESHOLD = 30
-
-
 def score_to_category(score: float) -> str:
     """Map a 0–100 score to a categorical label.
 
-    0–33:  Conservative
-    34–66: Moderate
+    0–33:   Conservative
+    34–66:  Moderate
     67–100: Aggressive
     """
     if score <= 33:
@@ -384,27 +211,378 @@ def score_to_category(score: float) -> str:
         return "Aggressive"
 
 
+def compute_goal_effective_category(
+    final_category: str,
+    horizon_years: float,
+    may_need_early_withdrawal: bool = False,
+) -> str:
+    """Compute effective risk category for a goal based on horizon and liquidity needs.
+
+    Order: Conservative < Moderate < Aggressive.
+    If may_need_early_withdrawal is True -> capped at Conservative.
+    Horizon caps:
+      < 1 year: Conservative
+      1–3 years: Conservative
+      3–5 years: Moderate
+      > 5 years: no cap
+    """
+    category_rank = {"Conservative": 1, "Moderate": 2, "Aggressive": 3}
+    user_rank = category_rank.get(final_category, 2)
+
+    cap = None
+    if may_need_early_withdrawal:
+        cap = HORIZON_CAP_EARLY_WITHDRAWAL
+    elif horizon_years <= 3.0:
+        cap = HORIZON_CAP_1_TO_3_YEARS
+    elif horizon_years <= 5.0:
+        cap = HORIZON_CAP_3_TO_5_YEARS
+    else:
+        cap = HORIZON_CAP_OVER_5_YEARS
+
+    if cap:
+        cap_rank = category_rank.get(cap, 3)
+        effective_rank = min(user_rank, cap_rank)
+        for name, rank in category_rank.items():
+            if rank == effective_rank:
+                return name
+
+    return final_category
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Part 3: Risk Capacity — Dual-Source Scoring & Renormalization
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def compute_risk_capacity(
+    monthly_reliable_income: Optional[float] = None,
+    income_stability_cv: Optional[float] = None,
+    recurring_obligation: Optional[float] = None,
+    essential_expense: Optional[float] = None,
+    disposable_income: Optional[float] = None,
+    emergency_fund_months: Optional[float] = None,
+    *,
+    financial_declaration: Optional[Dict[str, Any]] = None,
+    statement_inputs: Optional[Dict[str, Any]] = None,
+    has_sufficient_statements: Optional[bool] = None,
+) -> Dict[str, Any]:
+    """Compute objective financial risk capacity as a numeric score (0–100).
+
+    Supports:
+      1. Dual sources: Declared (Section A) and Statements (>=3 months).
+      2. Statements take precedence for financial metrics when available.
+      3. Renormalization if any factor is genuinely unavailable (None).
+      4. Discrepancy detection between declared and statement income (>20%).
+      5. Demographic/insurance capacity modifiers clamped to 0–100.
+      6. Backward compatibility with legacy keyword arguments.
+    """
+    # ── 1. Unpack statement inputs vs keyword arguments ───────────────────
+    stmt = dict(statement_inputs or {})
+    if monthly_reliable_income is not None and "monthly_reliable_income" not in stmt:
+        stmt["monthly_reliable_income"] = monthly_reliable_income
+    if income_stability_cv is not None and "income_stability_cv" not in stmt:
+        stmt["income_stability_cv"] = income_stability_cv
+    if recurring_obligation is not None and "recurring_obligation" not in stmt:
+        stmt["recurring_obligation"] = recurring_obligation
+    if essential_expense is not None and "essential_expense" not in stmt:
+        stmt["essential_expense"] = essential_expense
+    if disposable_income is not None and "disposable_income" not in stmt:
+        stmt["disposable_income"] = disposable_income
+    if emergency_fund_months is not None and "emergency_fund_months" not in stmt:
+        stmt["emergency_fund_months"] = emergency_fund_months
+
+    # Determine whether statements are considered sufficient
+    if has_sufficient_statements is None:
+        has_sufficient_statements = bool(stmt.get("monthly_reliable_income", 0.0) > 0)
+
+    decl = dict(financial_declaration or {})
+    has_declaration = bool(decl and decl.get("monthly_income", 0.0) > 0)
+
+    # ── 2. Handle cold start with zero data ────────────────────────────────
+    if not has_sufficient_statements and not has_declaration:
+        return {
+            "capacity_score": None,
+            "capacity_category": "insufficient_data",
+            "factor_scores": {k: None for k in CANONICAL_FACTOR_KEYS},
+            "factor_breakdown": {k: "insufficient_data" for k in CANONICAL_FACTOR_KEYS},
+            "confidence": "low",
+            "data_source": {k: "none" for k in CANONICAL_FACTOR_KEYS},
+            "declaration_discrepancy": None,
+            "evidence": {
+                "reason": "Neither sufficient bank statements nor financial declaration available."
+            },
+        }
+
+    evidence: Dict[str, Any] = {}
+    data_source: Dict[str, str] = {}
+    declaration_discrepancy: Optional[Dict[str, Any]] = None
+
+    # ── 3. Resolve Effective Factor Inputs with Precedence ─────────────────
+    # Income
+    stmt_income = stmt.get("monthly_reliable_income")
+    decl_income = decl.get("monthly_income")
+
+    if has_sufficient_statements and stmt_income and stmt_income > 0:
+        effective_income = float(stmt_income)
+        data_source["income"] = "statements"
+        evidence["monthly_reliable_income"] = round(effective_income, 2)
+        if decl_income and decl_income > 0:
+            diff_pct = abs(decl_income - effective_income) / effective_income
+            if diff_pct > DISCREPANCY_THRESHOLD_PCT:
+                declaration_discrepancy = {
+                    "declared_income": round(float(decl_income), 2),
+                    "statement_income": round(effective_income, 2),
+                    "discrepancy_pct": round(diff_pct * 100.0, 1),
+                }
+    elif has_declaration and decl_income and decl_income > 0:
+        effective_income = float(decl_income)
+        data_source["income"] = "declared"
+        evidence["monthly_reliable_income"] = round(effective_income, 2)
+    else:
+        effective_income = 0.0
+
+    # Factor 1: Income Stability CV
+    stmt_cv = stmt.get("income_stability_cv")
+    decl_emp = decl.get("employment_type")
+
+    if has_sufficient_statements and stmt_cv is not None:
+        effective_cv = float(stmt_cv)
+        data_source["income_stability"] = "statements"
+    elif has_declaration and decl_emp:
+        effective_cv = EMPLOYMENT_CV_PROXY.get(str(decl_emp).lower(), 0.25)
+        data_source["income_stability"] = "declared"
+    else:
+        effective_cv = None
+        data_source["income_stability"] = "none"
+
+    if effective_cv is not None:
+        evidence["income_stability_cv"] = round(effective_cv, 4)
+
+    # Factor 2: Expense Ratio (Essential expenses / Income) — No double counting!
+    stmt_essential = stmt.get("essential_expense")
+    decl_essential = decl.get("essential_expenses")
+
+    if has_sufficient_statements and stmt_essential is not None:
+        effective_essential = float(stmt_essential)
+        data_source["expense_ratio"] = "statements"
+    elif has_declaration and decl_essential is not None:
+        effective_essential = float(decl_essential)
+        data_source["expense_ratio"] = "declared"
+    else:
+        effective_essential = None
+        data_source["expense_ratio"] = "none"
+
+    if effective_essential is not None and effective_income > 0:
+        effective_expense_ratio = effective_essential / effective_income
+        evidence["essential_expense"] = round(effective_essential, 2)
+        evidence["expense_to_income_ratio"] = round(effective_expense_ratio, 4)
+    else:
+        effective_expense_ratio = None
+
+    # Factor 3: Savings Buffer (Months of essential expenses)
+    stmt_buffer = stmt.get("emergency_fund_months")
+    decl_liquid = decl.get("liquid_savings")
+
+    if has_sufficient_statements and stmt_buffer is not None:
+        effective_buffer = float(stmt_buffer)
+        data_source["savings_buffer"] = "statements"
+    elif has_declaration and decl_liquid is not None:
+        liquid = float(decl_liquid)
+        essential_div = effective_essential if (effective_essential and effective_essential > 0) else None
+        if essential_div:
+            effective_buffer = liquid / essential_div
+        else:
+            effective_buffer = 12.0 if liquid > 0 else 0.0
+        data_source["savings_buffer"] = "declared"
+    else:
+        effective_buffer = None
+        data_source["savings_buffer"] = "none"
+
+    if effective_buffer is not None:
+        evidence["emergency_fund_months"] = round(effective_buffer, 2)
+
+    # Factor 4: Debt Ratio (Monthly EMI / Income)
+    stmt_emi = stmt.get("recurring_obligation")
+    decl_emi = decl.get("monthly_emi")
+
+    if has_sufficient_statements and stmt_emi is not None:
+        effective_emi = float(stmt_emi)
+        data_source["debt_ratio"] = "statements"
+    elif has_declaration and decl_emi is not None:
+        effective_emi = float(decl_emi)
+        data_source["debt_ratio"] = "declared"
+    else:
+        effective_emi = None
+        data_source["debt_ratio"] = "none"
+
+    if effective_emi is not None and effective_income > 0:
+        effective_debt_ratio = effective_emi / effective_income
+        evidence["recurring_obligation"] = round(effective_emi, 2)
+        evidence["debt_to_income_ratio"] = round(effective_debt_ratio, 4)
+    else:
+        effective_debt_ratio = None
+
+    # ── 4. Individual Factor Scores with Normalization ──────────────────────
+    factor_scores: Dict[str, Optional[float]] = {}
+    factor_breakdown: Dict[str, str] = {}
+    omitted_factors: List[str] = []
+
+    # Income stability score
+    if effective_cv is not None:
+        s_inc = _normalize_factor_inverse(effective_cv, INCOME_CV_LOW, INCOME_CV_HIGH)
+        factor_scores["income_stability"] = s_inc
+        factor_breakdown["income_stability"] = score_to_category(s_inc)
+    else:
+        factor_scores["income_stability"] = None
+        factor_breakdown["income_stability"] = "insufficient_data"
+        omitted_factors.append("income_stability")
+
+    # Expense ratio score
+    if effective_expense_ratio is not None:
+        s_exp = _normalize_factor_inverse(effective_expense_ratio, EXPENSE_RATIO_LOW, EXPENSE_RATIO_HIGH)
+        factor_scores["expense_ratio"] = s_exp
+        factor_breakdown["expense_ratio"] = score_to_category(s_exp)
+    else:
+        factor_scores["expense_ratio"] = None
+        factor_breakdown["expense_ratio"] = "insufficient_data"
+        omitted_factors.append("expense_ratio")
+
+    # Savings buffer score
+    if effective_buffer is not None:
+        s_sav = _normalize_factor_direct(effective_buffer, SAVINGS_BUFFER_LOW, SAVINGS_BUFFER_HIGH)
+        factor_scores["savings_buffer"] = s_sav
+        factor_breakdown["savings_buffer"] = score_to_category(s_sav)
+    else:
+        factor_scores["savings_buffer"] = None
+        factor_breakdown["savings_buffer"] = "insufficient_data"
+        omitted_factors.append("savings_buffer")
+
+    # Debt ratio score
+    if effective_debt_ratio is not None:
+        s_debt = _normalize_factor_inverse(effective_debt_ratio, DEBT_RATIO_LOW, DEBT_RATIO_HIGH)
+        factor_scores["debt_ratio"] = s_debt
+        factor_breakdown["debt_ratio"] = score_to_category(s_debt)
+    else:
+        factor_scores["debt_ratio"] = None
+        factor_breakdown["debt_ratio"] = "insufficient_data"
+        omitted_factors.append("debt_ratio")
+
+    if omitted_factors:
+        evidence["omitted_factors"] = omitted_factors
+
+    # ── 5. Renormalized Weighted Combination ────────────────────────────────
+    nominal_weights = {
+        "income_stability": CAPACITY_WEIGHT_INCOME_STABILITY,
+        "expense_ratio": CAPACITY_WEIGHT_EXPENSE_RATIO,
+        "savings_buffer": CAPACITY_WEIGHT_SAVINGS_BUFFER,
+        "debt_ratio": CAPACITY_WEIGHT_DEBT_RATIO,
+    }
+
+    available_weight_sum = sum(
+        nominal_weights[k] for k in CANONICAL_FACTOR_KEYS if factor_scores[k] is not None
+    )
+
+    if available_weight_sum <= 0:
+        return {
+            "capacity_score": None,
+            "capacity_category": "insufficient_data",
+            "factor_scores": factor_scores,
+            "factor_breakdown": factor_breakdown,
+            "confidence": "low",
+            "data_source": data_source,
+            "declaration_discrepancy": declaration_discrepancy,
+            "evidence": evidence,
+        }
+
+    raw_weighted_sum = sum(
+        factor_scores[k] * (nominal_weights[k] / available_weight_sum)
+        for k in CANONICAL_FACTOR_KEYS
+        if factor_scores[k] is not None
+    )
+
+    # ── 6. Capacity Modifiers (Demographic & Insurance Heuristics) ──────────
+    modifiers_applied = 0.0
+    if has_declaration:
+        has_health = decl.get("has_health_insurance", True)
+        has_life = decl.get("has_life_insurance", True)
+        dependents = int(decl.get("dependents", 0) or 0)
+
+        if not has_health:
+            modifiers_applied += CAPACITY_MODIFIER_NO_HEALTH_INSURANCE
+        if not has_life and dependents > 0:
+            modifiers_applied += CAPACITY_MODIFIER_NO_LIFE_INSURANCE_WITH_DEPENDENTS
+        if dependents > 0:
+            dep_penalty = max(CAPACITY_MODIFIER_DEPENDENTS_CAP, CAPACITY_MODIFIER_PER_DEPENDENT * dependents)
+            modifiers_applied += dep_penalty
+
+    evidence["modifiers_applied"] = round(modifiers_applied, 2)
+    capacity_score = round(max(0.0, min(100.0, raw_weighted_sum + modifiers_applied)), 2)
+
+    # ── 7. Confidence Rating ────────────────────────────────────────────────
+    # High: All 4 main factors from statements
+    # Medium: Mixed statements + declared or omitted factors with statements
+    # Low: Purely declared
+    statement_count = sum(1 for k in CANONICAL_FACTOR_KEYS if data_source.get(k) == "statements")
+    declared_count = sum(1 for k in CANONICAL_FACTOR_KEYS if data_source.get(k) == "declared")
+
+    if statement_count == 4 and not omitted_factors:
+        confidence = "high"
+    elif statement_count > 0:
+        confidence = "medium"
+    else:
+        confidence = "low"
+
+    return {
+        "capacity_score": capacity_score,
+        "capacity_category": score_to_category(capacity_score),
+        "factor_scores": factor_scores,
+        "factor_breakdown": factor_breakdown,
+        "confidence": confidence,
+        "data_source": data_source,
+        "declaration_discrepancy": declaration_discrepancy,
+        "evidence": evidence,
+    }
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Part 4: Blending & Enforceable Mismatch Logic
+# ═══════════════════════════════════════════════════════════════════════════════
+
 def blend_risk_scores(
-    tolerance_score: float,
+    tolerance_score: Optional[float],
     capacity_score: Optional[float],
 ) -> Dict[str, Any]:
-    """Blend tolerance and capacity into a final risk score.
+    """Blend tolerance and capacity into final risk score with enforceable mismatch capping.
 
-    If ``capacity_score`` is None (insufficient data), falls back to
-    tolerance_score alone, with ``used_tolerance_only=True``.
-
-    Returns
-    -------
-    dict
-        {
-            "final_risk_score": float (0–100),
-            "risk_category": str,
-            "tolerance_score": float,
-            "capacity_score": float | None,
-            "mismatch": bool,
-            "used_tolerance_only": bool,
-        }
+    If tolerance_score is None, uses capacity_score alone (capacity-only mode).
+    If both are None, defaults to 50.0 (neutral).
+    When both are present and mismatch occurs (>30 pts):
+      - tolerance > capacity: final_score = min(blended, capacity + 10), binding_constraint = "capacity"
+      - capacity > tolerance: final_score = min(blended, tolerance), binding_constraint = "tolerance"
     """
+    if tolerance_score is None and capacity_score is not None:
+        return {
+            "final_risk_score": round(capacity_score, 2),
+            "risk_category": score_to_category(capacity_score),
+            "tolerance_score": None,
+            "capacity_score": capacity_score,
+            "mismatch": False,
+            "binding_constraint": "none",
+            "used_capacity_only": True,
+            "used_tolerance_only": False,
+        }
+
+    if tolerance_score is None and capacity_score is None:
+        return {
+            "final_risk_score": 50.0,
+            "risk_category": score_to_category(50.0),
+            "tolerance_score": None,
+            "capacity_score": None,
+            "mismatch": False,
+            "binding_constraint": "none",
+            "used_capacity_only": False,
+            "used_tolerance_only": False,
+        }
+
     if capacity_score is None:
         return {
             "final_risk_score": round(tolerance_score, 2),
@@ -412,15 +590,30 @@ def blend_risk_scores(
             "tolerance_score": tolerance_score,
             "capacity_score": None,
             "mismatch": False,
+            "binding_constraint": "none",
+            "used_capacity_only": False,
             "used_tolerance_only": True,
         }
 
-    final_score = round(
-        tolerance_score * BLEND_WEIGHT_TOLERANCE
-        + capacity_score * BLEND_WEIGHT_CAPACITY,
+    blended = round(
+        tolerance_score * BLEND_WEIGHT_TOLERANCE + capacity_score * BLEND_WEIGHT_CAPACITY,
         2,
     )
     mismatch = abs(tolerance_score - capacity_score) > MISMATCH_THRESHOLD
+    binding_constraint = "none"
+    final_score = blended
+
+    if mismatch:
+        if tolerance_score > capacity_score:
+            binding_constraint = "capacity"
+            if MISMATCH_CAP_ENABLED:
+                final_score = min(blended, capacity_score + MISMATCH_MARGIN)
+        else:
+            binding_constraint = "tolerance"
+            if MISMATCH_CAP_ENABLED:
+                final_score = min(blended, tolerance_score)
+
+    final_score = round(max(0.0, min(100.0, final_score)), 2)
 
     return {
         "final_risk_score": final_score,
@@ -428,135 +621,173 @@ def blend_risk_scores(
         "tolerance_score": tolerance_score,
         "capacity_score": capacity_score,
         "mismatch": mismatch,
+        "binding_constraint": binding_constraint,
+        "used_capacity_only": False,
         "used_tolerance_only": False,
     }
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# Part 4: LLM Synthesis — Natural Language Explanation
+# Part 5: Pure Orchestrator (build_risk_profile)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def build_risk_profile(
+    user_id: str,
+    tolerance_responses: Optional[Dict[str, str]] = None,
+    financial_inputs: Optional[Dict[str, Any]] = None,
+    financial_declaration: Optional[Dict[str, Any]] = None,
+    goals: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Pure orchestrator function.
+
+    Computes capacity (from declared facts and/or statement inputs),
+    and attaches goal effective categories. Risk profile is based
+    entirely on financial capacity (Section A + Section B).
+
+    STRICTLY PURE: Does NOT call external services, network, or the LLM.
+    """
+    # Tolerance scoring is skipped — profile is capacity-only
+    # Compute capacity using statement inputs and/or financial declaration
+    stmt_inputs = financial_inputs or {}
+    capacity_result = compute_risk_capacity(
+        financial_declaration=financial_declaration,
+        statement_inputs=stmt_inputs,
+    )
+
+    blend_result = blend_risk_scores(
+        tolerance_score=None,
+        capacity_score=capacity_result["capacity_score"],
+    )
+
+    # Process goals with effective category mapping
+    processed_goals: List[Dict[str, Any]] = []
+    if goals:
+        for g in goals:
+            g_dict = dict(g)
+            eff_cat = compute_goal_effective_category(
+                final_category=blend_result["risk_category"],
+                horizon_years=float(g_dict.get("horizon_years", 3.0)),
+                may_need_early_withdrawal=bool(g_dict.get("may_need_early_withdrawal", False)),
+            )
+            g_dict["effective_category"] = eff_cat
+            processed_goals.append(g_dict)
+
+    return {
+        "user_id": user_id,
+        "tolerance_responses": {},
+        "financial_declaration": financial_declaration,
+        "goals": processed_goals,
+        "questionnaire_version": RISK_TOLERANCE_QUESTIONNAIRE_VERSION,
+        # Tolerance scores (neutral defaults — attitude section removed)
+        "tolerance_raw_score": None,
+        "tolerance_score": 50.0,
+        "tolerance_category": "Moderate",
+        # Capacity scores
+        "capacity_score": capacity_result["capacity_score"],
+        "capacity_category": capacity_result["capacity_category"],
+        "factor_scores": capacity_result.get("factor_scores", {}),
+        "factor_breakdown": capacity_result.get("factor_breakdown", {}),
+        "confidence": capacity_result.get("confidence", "low"),
+        "data_source": capacity_result.get("data_source", {}),
+        "declaration_discrepancy": capacity_result.get("declaration_discrepancy"),
+        "evidence": capacity_result.get("evidence", {}),
+        # Blended result
+        "final_risk_score": blend_result["final_risk_score"],
+        "final_category": blend_result["risk_category"],
+        "mismatch": blend_result["mismatch"],
+        "binding_constraint": blend_result["binding_constraint"],
+        "used_tolerance_only": blend_result.get("used_tolerance_only", False),
+    }
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Part 6: LLM Natural Language Explanation
 # ═══════════════════════════════════════════════════════════════════════════════
 
 _EXPLANATION_SYSTEM_PROMPT = """\
-You are a certified financial advisor AI explaining a user's risk profile \
+You are an AI financial planning assistant explaining a user's risk profile \
 assessment result. Your job is to produce a clear, empathetic, 2–4 sentence \
 natural language explanation of their risk profile.
 
 Rules:
 - You MUST NOT alter the numeric score or category — only explain it.
-- Reference the specific factors that drove the result (e.g. income stability, \
-  savings buffer, investment comfort level).
+- Mention whether the profile is based on declared facts or verified bank statements.
+- Reference the key factors that drove the result (e.g. income stability, \
+  savings buffer, debt obligations).
 - Use plain language accessible to someone with no financial background.
 - If a mismatch between tolerance and capacity is flagged, explicitly explain \
-  the divergence and why the final score balances both.
+  the divergence and which constraint (tolerance vs. capacity) is binding.
 - Keep the explanation concise (max 4 sentences).
-- Do NOT give specific investment advice or recommend products.
+- Do NOT give specific investment advice or recommend individual products.
 """
 
 
 def generate_risk_explanation(
-    tolerance_score: float,
+    tolerance_score: Optional[float],
     capacity_score: Optional[float],
     final_risk_score: float,
     risk_category: str,
     mismatch: bool,
     used_tolerance_only: bool,
-    factor_scores: Optional[Dict[str, float]] = None,
+    confidence: str = "medium",
+    binding_constraint: str = "none",
+    factor_scores: Optional[Dict[str, Optional[float]]] = None,
 ) -> str:
-    """Generate a natural-language explanation of the risk profile using
-    the Groq LLM.
+    """Generate an empathetic 2–4 sentence natural language explanation.
 
-    This is the ONLY place where an LLM is involved in risk profiling.
-    The LLM explains a pre-computed result — it never computes or
-    overrides the numeric score or category.
-
-    Falls back to a deterministic template if the LLM call fails.
-
-    Parameters
-    ----------
-    tolerance_score : float
-        Normalized risk tolerance score (0–100).
-    capacity_score : float | None
-        Risk capacity score (0–100), or None if insufficient data.
-    final_risk_score : float
-        Blended final score (0–100).
-    risk_category : str
-        Final categorical label (Conservative/Moderate/Aggressive).
-    mismatch : bool
-        Whether tolerance and capacity diverge by > 30 points.
-    used_tolerance_only : bool
-        Whether capacity data was unavailable.
-    factor_scores : dict | None
-        Individual capacity factor scores for richer explanation.
-
-    Returns
-    -------
-    str
-        Natural-language explanation (2–4 sentences).
+    Invokes the LLM gateway with multi-model fallback.
+    Never passes raw rupee figures to the prompt; only normalized scores,
+    category, confidence, and constraint metadata.
     """
-    # Build a structured context for the LLM
     context_parts = [
-        f"Risk Category: {risk_category}",
-        f"Final Risk Score: {final_risk_score}/100",
-        f"Risk Tolerance Score (questionnaire): {tolerance_score}/100",
+        f"Overall Risk Profile: {risk_category} (Score: {final_risk_score:.1f}/100)",
+        f"Risk Capacity (Financial Ability): {f'{capacity_score:.1f}/100' if capacity_score is not None else 'Estimated from declaration'}",
+        f"Assessment Confidence: {confidence}",
+        "Assessment Basis: Profile generated from financial situation and goal capacity.",
     ]
 
-    if capacity_score is not None:
-        context_parts.append(f"Risk Capacity Score (financial data): {capacity_score}/100")
-    else:
-        context_parts.append("Risk Capacity: Not available (insufficient financial data)")
+    if tolerance_score is not None:
+        context_parts.append(f"Risk Tolerance: {tolerance_score:.1f}/100")
 
     if factor_scores:
-        context_parts.append("Capacity Factor Scores:")
-        factor_labels = {
-            "income_stability": "Income Stability",
-            "expense_ratio": "Expense-to-Income Ratio",
-            "savings_buffer": "Savings Buffer",
-            "debt_ratio": "Debt-to-Income Ratio",
-        }
-        for key, label in factor_labels.items():
-            val = factor_scores.get(key)
-            if val is not None:
-                context_parts.append(f"  - {label}: {val}/100")
+        for factor_name, score in factor_scores.items():
+            if score is not None:
+                context_parts.append(
+                    f"- {factor_name.replace('_', ' ').title()}: {score_to_category(score)} ({score:.1f}/100)"
+                )
 
     if mismatch:
         context_parts.append(
-            "IMPORTANT: There is a significant mismatch (>30 points) between "
-            "the user's stated risk tolerance and their objective financial "
-            "capacity. Please explain this divergence clearly."
+            f"Note: A significant mismatch exists between stated risk tolerance and financial capacity. "
+            f"The {binding_constraint} constraint was applied to protect the user."
         )
 
     if used_tolerance_only:
         context_parts.append(
-            "Note: The capacity score was not available due to insufficient "
-            "financial data. The final score is based solely on the questionnaire."
+            "Note: Capacity score was not available. Profile is based solely on questionnaire responses."
         )
 
     user_prompt = "\n".join(context_parts)
 
-    # Try the LLM call (with multi-model fallback)
-    try:
-        from app.services.llm_gateway import call_llm_with_fallback, LLMGatewayError
+    if call_llm_with_fallback is not None:
+        try:
+            response, used_model = call_llm_with_fallback(
+                messages=[
+                    {"role": "system", "content": _EXPLANATION_SYSTEM_PROMPT},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=0.3,
+                max_tokens=300,
+            )
+            explanation = response.choices[0].message.content.strip()
+            if explanation:
+                logger.info("Risk explanation generated via model '%s'", used_model)
+                return explanation
+        except Exception as e:
+            logger.warning(
+                "LLM explanation generation failed, using deterministic fallback: %s", e
+            )
 
-        response, used_model = call_llm_with_fallback(
-            messages=[
-                {"role": "system", "content": _EXPLANATION_SYSTEM_PROMPT},
-                {"role": "user", "content": user_prompt},
-            ],
-            temperature=0.3,
-            max_tokens=300,
-        )
-
-        explanation = response.choices[0].message.content.strip()
-        if explanation:
-            logger.info("Risk explanation generated via model '%s'", used_model)
-            return explanation
-
-    except (LLMGatewayError, Exception) as e:
-        logger.warning(
-            "LLM explanation generation failed, using deterministic fallback: %s", e
-        )
-
-    # ── Deterministic fallback ──────────────────────────────────────────
     return _build_fallback_explanation(
         tolerance_score=tolerance_score,
         capacity_score=capacity_score,
@@ -564,115 +795,49 @@ def generate_risk_explanation(
         risk_category=risk_category,
         mismatch=mismatch,
         used_tolerance_only=used_tolerance_only,
+        confidence=confidence,
+        binding_constraint=binding_constraint,
     )
 
 
 def _build_fallback_explanation(
-    tolerance_score: float,
+    tolerance_score: Optional[float],
     capacity_score: Optional[float],
     final_risk_score: float,
     risk_category: str,
     mismatch: bool,
     used_tolerance_only: bool,
+    confidence: str = "medium",
+    binding_constraint: str = "none",
 ) -> str:
     """Deterministic fallback explanation when LLM is unavailable."""
-    parts = []
+    parts = [
+        f"Your overall risk profile is {risk_category} (score: {final_risk_score:.0f}/100)."
+    ]
 
-    parts.append(
-        f"Your overall risk profile is {risk_category} "
-        f"(score: {final_risk_score}/100)."
-    )
+    if confidence == "low":
+        parts.append(
+            "This assessment is based on your declared financial facts; uploading verified bank statements will refine your profile."
+        )
+    elif capacity_score is not None:
+        parts.append(
+            f"Your risk profile is calibrated to your objective financial capacity ({capacity_score:.0f}/100), accounting for income stability, emergency savings, and debt obligations."
+        )
 
     if used_tolerance_only:
         parts.append(
-            "This is based solely on your questionnaire responses, as we "
-            "don't yet have enough financial data to assess your objective "
-            "risk capacity. Upload more bank statements for a complete assessment."
+            "This score reflects your stated questionnaire preferences, as objective financial capacity could not be estimated."
         )
-    elif mismatch and capacity_score is not None:
-        if tolerance_score > capacity_score:
+    elif mismatch and capacity_score is not None and tolerance_score is not None:
+        if binding_constraint == "capacity":
             parts.append(
-                f"Your stated comfort with risk ({tolerance_score:.0f}/100) is "
-                f"higher than what your current financial position supports "
-                f"({capacity_score:.0f}/100). We've balanced both in your "
-                f"final score to ensure recommendations stay realistic."
+                f"Your stated comfort with risk ({tolerance_score:.0f}/100) is higher than what your current financial capacity supports ({capacity_score:.0f}/100). "
+                f"To protect your financial security, your final profile is anchored to your capacity."
             )
-        else:
+        elif binding_constraint == "tolerance":
             parts.append(
-                f"Your financial data shows strong capacity for risk "
-                f"({capacity_score:.0f}/100), but your stated comfort level "
-                f"is more cautious ({tolerance_score:.0f}/100). We respect "
-                f"your preference and have weighted the final score accordingly."
-            )
-    else:
-        if capacity_score is not None:
-            parts.append(
-                f"Your questionnaire score ({tolerance_score:.0f}/100) and "
-                f"financial capacity ({capacity_score:.0f}/100) are well "
-                f"aligned, giving us high confidence in this assessment."
+                f"Your financial numbers indicate capacity for higher risk ({capacity_score:.0f}/100), but your stated preference is {score_to_category(tolerance_score).lower()} ({tolerance_score:.0f}/100). "
+                f"We respect your preference and do not recommend aggressive exposure."
             )
 
     return " ".join(parts)
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# Part 5: Orchestration
-# ═══════════════════════════════════════════════════════════════════════════════
-
-def build_risk_profile(
-    user_id: str,
-    tolerance_responses: Dict[str, str],
-    financial_inputs: Dict[str, Any],
-) -> Dict[str, Any]:
-    """Pure orchestrator function.
-
-    Scores tolerance, computes capacity from pre-extracted financial
-    inputs, blends the two scores, and generates an explanation.
-
-    This function has NO side effects — it does not call the database
-    or any external services.  The API layer is responsible for
-    persistence and the LLM call for explanation.
-
-    Returns a dict ready to be persisted by the repository layer.
-    """
-    tolerance_result = score_risk_tolerance(tolerance_responses)
-    capacity_result = compute_risk_capacity(**financial_inputs)
-
-    blend_result = blend_risk_scores(
-        tolerance_score=tolerance_result["tolerance_score"],
-        capacity_score=capacity_result["capacity_score"],
-    )
-
-    # Generate explanation (calls LLM with fallback)
-    explanation = generate_risk_explanation(
-        tolerance_score=tolerance_result["tolerance_score"],
-        capacity_score=capacity_result["capacity_score"],
-        final_risk_score=blend_result["final_risk_score"],
-        risk_category=blend_result["risk_category"],
-        mismatch=blend_result["mismatch"],
-        used_tolerance_only=blend_result["used_tolerance_only"],
-        factor_scores=capacity_result.get("factor_scores"),
-    )
-
-    return {
-        "user_id": user_id,
-        "tolerance_responses": tolerance_responses,
-        "questionnaire_version": tolerance_result["questionnaire_version"],
-        # Tolerance scores
-        "tolerance_raw_score": tolerance_result["raw_score"],
-        "tolerance_score": tolerance_result["tolerance_score"],
-        "tolerance_category": tolerance_result["tolerance_category"],
-        # Capacity scores
-        "capacity_score": capacity_result["capacity_score"],
-        "capacity_category": capacity_result["capacity_category"],
-        "factor_scores": capacity_result.get("factor_scores", {}),
-        "factor_breakdown": capacity_result["factor_breakdown"],
-        "evidence": capacity_result["evidence"],
-        # Blended result
-        "final_risk_score": blend_result["final_risk_score"],
-        "final_category": blend_result["risk_category"],
-        "mismatch": blend_result["mismatch"],
-        "used_tolerance_only": blend_result["used_tolerance_only"],
-        # LLM explanation
-        "llm_explanation": explanation,
-    }

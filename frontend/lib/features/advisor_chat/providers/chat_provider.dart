@@ -7,6 +7,7 @@
 /// Graceful fallback: if backend endpoints don't exist yet (404), the
 /// provider surfaces an "endpoint unavailable" flag so the UI can show
 /// a clear "Chat isn't available yet" state instead of a broken screen.
+library;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/api_endpoints.dart';

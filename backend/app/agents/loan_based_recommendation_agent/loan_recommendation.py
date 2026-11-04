@@ -73,6 +73,10 @@ class FramingOut(BaseModel):
     framing_hint: str
     risk_category_used: str
     risk_profile_available: bool
+    emergency_fund_priority: Optional[bool] = False
+    high_debt_warning: Optional[bool] = False
+    confidence: Optional[str] = "medium"
+    binding_constraint: Optional[str] = "none"
 
 
 class LoanAssessResponse(BaseModel):
@@ -244,16 +248,16 @@ async def assess_loan(
     # ── Risk-aware framing (narration layer only) ────────────────────────
     # Fetch the user's risk profile to determine framing tone.
     # If no profile exists, get_loan_verdict_framing handles the fallback.
-    risk_category = None
+    risk_ctx = None
     try:
         from app.db.risk_profile_repository import get_current_risk_profile
+        from app.ml.risk_framing import RiskContext
         profile = await get_current_risk_profile(current_user.id)
-        if profile:
-            risk_category = profile.get("final_category")
+        risk_ctx = RiskContext.from_profile_doc(profile)
     except Exception:
         logger.debug("Could not fetch risk profile for framing; using default")
 
-    framing_result = get_loan_verdict_framing(result["verdict"], risk_category)
+    framing_result = get_loan_verdict_framing(result["verdict"], risk_ctx)
     framing = FramingOut(**framing_result)
 
     return LoanAssessResponse(

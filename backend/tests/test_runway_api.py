@@ -37,7 +37,7 @@ async def test_runway_api_stable(client, auth_headers, registered_user, mongo_db
     
     # Insert a statement job to provide closing balance
     stmt = {
-        "user_id": user_id,
+        "user_id": user_oid,
         "status": "done",
         "statement_period_end": "2026-09-30",
         "closing_balance": 25000.0,

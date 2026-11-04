@@ -311,6 +311,11 @@ def _process_statement(
         affected_months = {t["date"][:7] for t in transactions if len(t.get("date", "")) >= 7}
         if affected_months:
             _run_async(recompute_monthly_summaries(user_id, affected_months))
+            try:
+                from app.api.routes.risk_profile import recompute_profile_from_statements
+                _run_async(recompute_profile_from_statements(user_id))
+            except Exception as e:
+                logger.warning("Failed to trigger risk profile recomputation: %s", e)
 
         # ── Step F: Store Lightweight Metadata ───────────────────────────────
         dates = pd.to_datetime(df["transaction_date"], errors="coerce")

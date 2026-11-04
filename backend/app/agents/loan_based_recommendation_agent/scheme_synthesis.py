@@ -2,9 +2,8 @@ import json
 import logging
 from typing import List, Dict, Any, Tuple
 from pydantic import BaseModel, Field
-from tenacity import retry, stop_after_attempt
 
-from app.services.llm_gateway import call_llm_with_fallback, LLMGatewayError
+from app.services import llm_gateway
 
 logger = logging.getLogger(__name__)
 
@@ -48,19 +47,24 @@ def build_scheme_list_block(schemes: List[Dict[str, Any]]) -> str:
         )
     return "\n".join(lines)
 
-@retry(stop=stop_after_attempt(2))
 def _call_llm_synthesis(prompt: str) -> SynthesisOutput:
     # Use max_tokens=2048 and reasoning_effort="low" as it's a reasoning model
-    response, used_model = call_llm_with_fallback(
-        messages=[{"role": "system", "content": prompt}],
-        response_format={"type": "json_object"},
-        temperature=0.3,
-        max_tokens=2048,
-        reasoning_effort="low"
-    )
-    content = response.choices[0].message.content
-    logger.info("Loan scheme synthesis completed via model '%s'", used_model)
-    return SynthesisOutput.model_validate_json(content)
+    last_err = None
+    for _ in range(2):
+        try:
+            response, used_model = llm_gateway.call_llm_with_fallback(
+                messages=[{"role": "system", "content": prompt}],
+                response_format={"type": "json_object"},
+                temperature=0.3,
+                max_tokens=2048,
+                reasoning_effort="low"
+            )
+            content = response.choices[0].message.content
+            logger.info("Loan scheme synthesis completed via model '%s'", used_model)
+            return SynthesisOutput.model_validate_json(content)
+        except Exception as e:
+            last_err = e
+    raise last_err
 
 def synthesize_loan_schemes(
     schemes: List[Dict[str, Any]],

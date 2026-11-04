@@ -8,6 +8,7 @@
 /// If a category is not in the map (e.g. a new category added server-side),
 /// [CategoryColors.forCategory] falls back to a neutral grey so the UI never
 /// crashes on unmapped categories.
+library;
 import 'package:flutter/material.dart';
 
 class CategoryColors {

@@ -115,7 +115,7 @@ class AppTheme {
             fontWeight: FontWeight.w600,
           ),
           hintStyle: TextStyle(
-            color: Colors.white.withOpacity(0.4),
+            color: Colors.white.withValues(alpha: 0.4),
             fontSize: 14,
             fontWeight: FontWeight.w400,
           ),
@@ -224,7 +224,7 @@ class AppTheme {
             fontWeight: FontWeight.w600,
           ),
           hintStyle: TextStyle(
-            color: Colors.white.withOpacity(0.4),
+            color: Colors.white.withValues(alpha: 0.4),
             fontSize: 14,
             fontWeight: FontWeight.w400,
           ),

@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:fl_chart/fl_chart.dart';
+import 'package:intl/intl.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/theme/category_colors.dart';
 import '../models/risk_profile.dart';
+import '../models/tolerance_question.dart';
 import '../providers/risk_profile_provider.dart';
 
 class RiskProfileScreen extends ConsumerStatefulWidget {
@@ -16,6 +18,8 @@ class RiskProfileScreen extends ConsumerStatefulWidget {
 }
 
 class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
+  final _currency = NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 0);
+
   @override
   Widget build(BuildContext context) {
     final profileState = ref.watch(riskProfileProvider);
@@ -49,7 +53,8 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Icon(Icons.error_outline_rounded, color: AppColors.error, size: 48),
+                const Icon(Icons.error_outline_rounded,
+                    color: AppColors.error, size: 48),
                 const SizedBox(height: 16),
                 Text(
                   'Could not load risk profile',
@@ -60,6 +65,28 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
                   err.toString(),
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: Colors.grey),
+                ),
+                const SizedBox(height: 24),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () => ref.read(riskProfileProvider.notifier).loadProfile(),
+                      icon: const Icon(Icons.refresh_rounded),
+                      label: const Text('Retry'),
+                    ),
+                    const SizedBox(width: 12),
+                    FilledButton.icon(
+                      onPressed: () async {
+                        await context.push('/risk-questionnaire');
+                        if (context.mounted) {
+                          ref.read(riskProfileProvider.notifier).loadProfile();
+                        }
+                      },
+                      icon: const Icon(Icons.assignment_outlined),
+                      label: const Text('Take Assessment'),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -99,15 +126,15 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
             Text(
               'Personalized Risk Profile',
               style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                fontWeight: FontWeight.w800,
-                color: AppColors.textPrimaryLight,
-                letterSpacing: -0.5,
-              ),
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimaryLight,
+                    letterSpacing: -0.5,
+                  ),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 12),
             Text(
-              'Answer 6 quick questions to discover your risk profile and receive tailored recommendations for loans and investments. We will match your stated tolerance against your actual financial capacity.',
+              'Complete the assessment (Financial Situation and Financial Goals) to calibrate loan recommendations and surplus allocations to your actual capacity.',
               style: TextStyle(
                 fontSize: 15,
                 color: Colors.grey.shade600,
@@ -120,7 +147,12 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
               width: double.infinity,
               height: 56,
               child: FilledButton.icon(
-                onPressed: () => context.push('/risk-questionnaire'),
+                onPressed: () async {
+                  await context.push('/risk-questionnaire');
+                  if (context.mounted) {
+                    ref.read(riskProfileProvider.notifier).loadProfile();
+                  }
+                },
                 icon: const Icon(Icons.assignment_outlined, size: 20),
                 label: const Text(
                   'Take Risk Assessment',
@@ -147,25 +179,40 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _buildFinalScoreHero(profile),
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
+          if (profile.needsReassessment || profile.isReassessmentDue)
+            _buildReassessmentCallout(context, profile),
+          if (profile.needsReassessment || profile.isReassessmentDue)
+            const SizedBox(height: 20),
+          if (profile.declarationDiscrepancy != null)
+            _buildDiscrepancyCallout(profile.declarationDiscrepancy!),
+          if (profile.declarationDiscrepancy != null)
+            const SizedBox(height: 20),
           if (profile.mismatch) _buildMismatchCallout(profile),
-          if (profile.mismatch) const SizedBox(height: 24),
-          if (profile.isReassessmentDue) _buildReassessmentCallout(context),
-          if (profile.isReassessmentDue) const SizedBox(height: 24),
+          if (profile.mismatch) const SizedBox(height: 20),
           _buildToleranceVsCapacity(profile),
           const SizedBox(height: 24),
           _buildRadarChartSection(profile),
           const SizedBox(height: 24),
           _buildDetailedFactorBreakdown(profile),
-          const SizedBox(height: 40),
+          if (profile.goals.isNotEmpty) ...[
+            const SizedBox(height: 24),
+            _buildGoalsSection(profile.goals),
+          ],
+          const SizedBox(height: 36),
           SizedBox(
             width: double.infinity,
-            height: 56,
+            height: 54,
             child: OutlinedButton.icon(
-              onPressed: () => context.push('/risk-questionnaire'),
+              onPressed: () async {
+                await context.push('/risk-questionnaire');
+                if (context.mounted) {
+                  ref.read(riskProfileProvider.notifier).loadProfile();
+                }
+              },
               icon: const Icon(Icons.refresh_rounded, size: 20),
               label: const Text(
-                'Retake Questionnaire',
+                'Retake Assessment',
                 style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
               ),
               style: OutlinedButton.styleFrom(
@@ -185,59 +232,96 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
 
   Widget _buildFinalScoreHero(RiskProfile profile) {
     final color = CategoryColors.forRiskCategory(profile.finalCategory);
-    
+
+    final confidenceColor = profile.confidence == 'high'
+        ? AppColors.success
+        : (profile.confidence == 'medium' ? Colors.orange.shade700 : Colors.blue.shade700);
+
     return Container(
-      padding: const EdgeInsets.all(32),
+      padding: const EdgeInsets.all(28),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(32),
+        borderRadius: BorderRadius.circular(28),
         boxShadow: [
           BoxShadow(
             color: color.withValues(alpha: 0.1),
-            blurRadius: 30,
-            offset: const Offset(0, 10),
+            blurRadius: 24,
+            offset: const Offset(0, 8),
           ),
         ],
-        border: Border.all(color: color.withValues(alpha: 0.2), width: 2),
+        border: Border.all(color: color.withValues(alpha: 0.25), width: 2),
       ),
       child: Column(
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Text(
-              profile.usedToleranceOnly ? 'TOLERANCE ONLY' : 'RECONCILED PROFILE',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w800,
-                color: color,
-                letterSpacing: 1.0,
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.center,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                decoration: BoxDecoration(
+                  color: confidenceColor.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: confidenceColor.withValues(alpha: 0.3)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.verified_user_outlined, size: 14, color: confidenceColor),
+                    const SizedBox(width: 6),
+                    Text(
+                      '${profile.confidence.toUpperCase()} CONFIDENCE',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: confidenceColor,
+                        letterSpacing: 0.8,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
+              if (profile.bindingConstraint != 'none')
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.purple.shade50,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: Colors.purple.shade200),
+                  ),
+                  child: Text(
+                    '${profile.bindingConstraint.toUpperCase()} BINDING',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.purple.shade800,
+                      letterSpacing: 0.8,
+                    ),
+                  ),
+                ),
+            ],
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
           Text(
             profile.finalCategory.toUpperCase(),
             style: TextStyle(
-              fontSize: 32,
+              fontSize: 34,
               fontWeight: FontWeight.w900,
               color: color,
               letterSpacing: -1.0,
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Text(
-            'Your Final Risk Profile',
+            'Score: ${(profile.finalRiskScore ?? 0).toStringAsFixed(1)} / 100',
             style: TextStyle(
-              fontSize: 15,
+              fontSize: 14,
               fontWeight: FontWeight.w600,
-              color: Colors.grey.shade500,
+              color: Colors.grey.shade600,
             ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
           if (profile.llmExplanation != null && profile.llmExplanation!.isNotEmpty)
             Container(
               padding: const EdgeInsets.all(16),
@@ -248,10 +332,9 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
               child: Text(
                 profile.llmExplanation!,
                 style: TextStyle(
-                  fontSize: 14,
+                  fontSize: 13,
                   height: 1.5,
                   color: Colors.grey.shade700,
-                  fontStyle: FontStyle.italic,
                 ),
                 textAlign: TextAlign.center,
               ),
@@ -261,42 +344,109 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
     );
   }
 
-  Widget _buildToleranceVsCapacity(RiskProfile profile) {
+  Widget _buildDiscrepancyCallout(Map<String, dynamic> discrepancy) {
+    final declared = (discrepancy['declared_income'] as num?)?.toDouble() ?? 0;
+    final statement = (discrepancy['statement_income'] as num?)?.toDouble() ?? 0;
+    final diffPct = (discrepancy['difference_pct'] as num?)?.toDouble() ?? 0;
+
     return Container(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: Colors.grey.shade200),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.02),
-            blurRadius: 15,
-            offset: const Offset(0, 6),
+        color: Colors.blue.shade50,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.blue.shade200),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.compare_arrows_rounded, color: Colors.blue.shade800, size: 22),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Income Reconciliation Notice',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.blue.shade900,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Declared income (${_currency.format(declared)}) differs from verified statement income (${_currency.format(statement)}) by ${diffPct.toStringAsFixed(1)}%. Bank statement verification takes precedence in capacity scoring.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Colors.blue.shade900,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildToleranceVsCapacity(RiskProfile profile) {
+    final capScore = profile.capacityScore ?? profile.finalRiskScore;
+    final capCategory = profile.capacityCategory == 'insufficient_data'
+        ? profile.finalCategory
+        : profile.capacityCategory;
+    final color = CategoryColors.forRiskCategory(capCategory);
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.grey.shade200),
+      ),
       child: Row(
         children: [
-          Expanded(
-            child: _buildComparisonSide(
-              title: 'Stated Tolerance',
-              category: profile.toleranceCategory,
-              subtitle: 'Score: ${profile.toleranceScore.toStringAsFixed(1)}',
-              icon: Icons.psychology_outlined,
-            ),
-          ),
           Container(
-            width: 1,
-            height: 60,
-            color: Colors.grey.shade200,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Icon(Icons.account_balance_outlined, size: 28, color: color),
           ),
+          const SizedBox(width: 16),
           Expanded(
-            child: _buildComparisonSide(
-              title: 'Financial Capacity',
-              category: profile.capacityCategory == 'insufficient_data' ? 'Insufficient Data' : profile.capacityCategory,
-              subtitle: profile.capacityCategory == 'insufficient_data' ? 'Need \u2265 3 months history' : 'Based on 4 factors',
-              icon: Icons.account_balance_wallet_outlined,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Financial Capacity',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: AppColors.textMuted,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  capCategory,
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: color,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  capScore != null
+                      ? 'Capacity Score: ${capScore.toStringAsFixed(1)} / 100'
+                      : 'Estimated from declared financials',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Colors.grey.shade600,
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -313,12 +463,12 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
     final color = CategoryColors.forRiskCategory(category);
     return Column(
       children: [
-        Icon(icon, size: 28, color: Colors.grey.shade400),
-        const SizedBox(height: 12),
+        Icon(icon, size: 24, color: Colors.grey.shade500),
+        const SizedBox(height: 8),
         Text(
           title,
           style: const TextStyle(
-            fontSize: 13,
+            fontSize: 12,
             color: AppColors.textMuted,
             fontWeight: FontWeight.w600,
           ),
@@ -327,20 +477,18 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
         Text(
           category,
           style: TextStyle(
-            fontSize: 16,
+            fontSize: 15,
             fontWeight: FontWeight.w800,
             color: color,
           ),
-          textAlign: TextAlign.center,
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 2),
         Text(
           subtitle,
           style: TextStyle(
-            fontSize: 12,
+            fontSize: 11,
             color: Colors.grey.shade500,
           ),
-          textAlign: TextAlign.center,
         ),
       ],
     );
@@ -348,22 +496,27 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
 
   double _mapCategoryToValue(String category) {
     switch (category.toLowerCase()) {
-      case 'aggressive': return 3.0;
-      case 'moderate': return 2.0;
-      case 'conservative': return 1.0;
-      default: return 0.0;
+      case 'aggressive':
+        return 3.0;
+      case 'moderate':
+        return 2.0;
+      case 'conservative':
+        return 1.0;
+      default:
+        return 0.0;
     }
   }
 
   Widget _buildRadarChartSection(RiskProfile profile) {
-    if (profile.capacityCategory == 'insufficient_data' || profile.usedToleranceOnly) {
-      return const SizedBox.shrink(); // Hide radar chart if no capacity data
+    if (profile.capacityCategory == 'insufficient_data' ||
+        profile.usedToleranceOnly) {
+      return const SizedBox.shrink();
     }
 
     final income = _mapCategoryToValue(profile.factorBreakdown.incomeStability);
-    final debt = _mapCategoryToValue(profile.factorBreakdown.debtBurden);
-    final emergency = _mapCategoryToValue(profile.factorBreakdown.emergencyFund);
-    final disposable = _mapCategoryToValue(profile.factorBreakdown.disposableIncome);
+    final debt = _mapCategoryToValue(profile.factorBreakdown.debtRatio);
+    final emergency = _mapCategoryToValue(profile.factorBreakdown.savingsBuffer);
+    final expense = _mapCategoryToValue(profile.factorBreakdown.expenseRatio);
 
     return Container(
       padding: const EdgeInsets.all(24),
@@ -371,13 +524,6 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
         color: Colors.white,
         borderRadius: BorderRadius.circular(24),
         border: Border.all(color: Colors.grey.shade200),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.02),
-            blurRadius: 15,
-            offset: const Offset(0, 6),
-          ),
-        ],
       ),
       child: Column(
         children: [
@@ -391,7 +537,7 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
           ),
           const SizedBox(height: 24),
           SizedBox(
-            height: 240,
+            height: 220,
             child: RadarChart(
               RadarChartData(
                 dataSets: [
@@ -403,7 +549,7 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
                       RadarEntry(value: income),
                       RadarEntry(value: debt),
                       RadarEntry(value: emergency),
-                      RadarEntry(value: disposable),
+                      RadarEntry(value: expense),
                     ],
                     borderWidth: 2,
                   ),
@@ -412,61 +558,42 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
                 borderData: FlBorderData(show: false),
                 radarBorderData: const BorderSide(color: Colors.transparent),
                 titlePositionPercentageOffset: 0.2,
-                titleTextStyle: TextStyle(color: Colors.grey.shade600, fontSize: 10, fontWeight: FontWeight.w600),
+                titleTextStyle: TextStyle(
+                    color: Colors.grey.shade600,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600),
                 getTitle: (index, angle) {
                   switch (index) {
-                    case 0: return const RadarChartTitle(text: 'Income Stability');
-                    case 1: return const RadarChartTitle(text: 'Debt Burden');
-                    case 2: return const RadarChartTitle(text: 'Emergency Fund');
-                    case 3: return const RadarChartTitle(text: 'Disposable Inc.');
-                    default: return const RadarChartTitle(text: '');
+                    case 0:
+                      return const RadarChartTitle(text: 'Income Stability');
+                    case 1:
+                      return const RadarChartTitle(text: 'Debt Ratio');
+                    case 2:
+                      return const RadarChartTitle(text: 'Savings Buffer');
+                    case 3:
+                      return const RadarChartTitle(text: 'Expense Ratio');
+                    default:
+                      return const RadarChartTitle(text: '');
                   }
                 },
                 tickCount: 3,
-                ticksTextStyle: const TextStyle(color: Colors.transparent, fontSize: 10),
+                ticksTextStyle:
+                    const TextStyle(color: Colors.transparent, fontSize: 10),
                 tickBorderData: BorderSide(color: Colors.grey.shade200),
-                gridBorderData: BorderSide(color: Colors.grey.shade200, width: 2),
+                gridBorderData:
+                    BorderSide(color: Colors.grey.shade200, width: 2),
               ),
               duration: const Duration(milliseconds: 150),
               curve: Curves.linear,
             ),
-          ),
-          const SizedBox(height: 16),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              _buildLegendItem('Conservative', 1),
-              const SizedBox(width: 16),
-              _buildLegendItem('Moderate', 2),
-              const SizedBox(width: 16),
-              _buildLegendItem('Aggressive', 3),
-            ],
           ),
         ],
       ),
     );
   }
 
-  Widget _buildLegendItem(String label, int value) {
-    return Row(
-      children: [
-        Text(
-          value.toString(),
-          style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.grey.shade500),
-        ),
-        const SizedBox(width: 4),
-        Text(
-          label,
-          style: TextStyle(fontSize: 10, color: Colors.grey.shade600),
-        ),
-      ],
-    );
-  }
-
   Widget _buildDetailedFactorBreakdown(RiskProfile profile) {
-    if (profile.capacityCategory == 'insufficient_data' || profile.usedToleranceOnly) {
-      return const SizedBox.shrink();
-    }
+    final ds = profile.dataSource;
 
     return Container(
       padding: const EdgeInsets.all(24),
@@ -474,42 +601,73 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
         color: Colors.white,
         borderRadius: BorderRadius.circular(24),
         border: Border.all(color: Colors.grey.shade200),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.02),
-            blurRadius: 15,
-            offset: const Offset(0, 6),
-          ),
-        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'Capacity Breakdown',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w800,
-              color: AppColors.textPrimaryLight,
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'Financial Capacity Breakdown',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.textPrimaryLight,
+                ),
+              ),
+              Text(
+                'Data Sources',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.grey.shade500,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          _buildFactorBar(
+            'Income Stability',
+            profile.factorBreakdown.incomeStability,
+            Icons.trending_up_rounded,
+            ds['income_stability'] ?? (profile.usedToleranceOnly ? 'none' : 'declared'),
           ),
           const SizedBox(height: 16),
-          _buildFactorBar('Income Stability', profile.factorBreakdown.incomeStability, Icons.trending_up_rounded),
+          _buildFactorBar(
+            'Savings Buffer',
+            profile.factorBreakdown.savingsBuffer,
+            Icons.savings_outlined,
+            ds['savings_buffer'] ?? (profile.usedToleranceOnly ? 'none' : 'declared'),
+          ),
           const SizedBox(height: 16),
-          _buildFactorBar('Debt Burden', profile.factorBreakdown.debtBurden, Icons.account_balance_wallet_outlined),
+          _buildFactorBar(
+            'Expense Ratio',
+            profile.factorBreakdown.expenseRatio,
+            Icons.pie_chart_outline_rounded,
+            ds['expense_ratio'] ?? (profile.usedToleranceOnly ? 'none' : 'declared'),
+          ),
           const SizedBox(height: 16),
-          _buildFactorBar('Emergency Buffer', profile.factorBreakdown.emergencyFund, Icons.savings_outlined),
-          const SizedBox(height: 16),
-          _buildFactorBar('Disposable Income', profile.factorBreakdown.disposableIncome, Icons.pie_chart_outline_rounded),
+          _buildFactorBar(
+            'Debt Ratio',
+            profile.factorBreakdown.debtRatio,
+            Icons.account_balance_wallet_outlined,
+            ds['debt_ratio'] ?? (profile.usedToleranceOnly ? 'none' : 'declared'),
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildFactorBar(String label, String factorValue, IconData icon) {
+  Widget _buildFactorBar(
+      String label, String factorValue, IconData icon, String source) {
     final color = CategoryColors.forRiskCategory(factorValue);
     final value = _mapCategoryToValue(factorValue);
-    final displayValue = factorValue == 'insufficient_data' ? 'Incomplete' : factorValue.toUpperCase();
+    final displayValue = factorValue == 'insufficient_data'
+        ? 'Incomplete'
+        : factorValue.toUpperCase();
+
+    final isStatement = source.toLowerCase() == 'statements';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -521,9 +679,31 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
             Expanded(
               child: Text(
                 label,
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Colors.grey.shade800),
+                style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.grey.shade800),
               ),
             ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: isStatement ? Colors.teal.shade50 : Colors.indigo.shade50,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                  color: isStatement ? Colors.teal.shade200 : Colors.indigo.shade200,
+                ),
+              ),
+              child: Text(
+                source.toUpperCase(),
+                style: TextStyle(
+                  fontSize: 9,
+                  fontWeight: FontWeight.w800,
+                  color: isStatement ? Colors.teal.shade800 : Colors.indigo.shade800,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
             Text(
               displayValue,
               style: TextStyle(
@@ -549,19 +729,88 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
     );
   }
 
-  String _getMismatchExplanation(RiskProfile profile) {
-    final tol = profile.toleranceCategory.toLowerCase();
-    final cap = profile.capacityCategory.toLowerCase();
+  Widget _buildGoalsSection(List<GoalItemData> goals) {
+    final goalLabels = {
+      'emergency_fund': 'Emergency Fund',
+      'house': 'Home Purchase',
+      'education': 'Education',
+      'retirement': 'Retirement',
+      'wealth_growth': 'Wealth Growth',
+      'other': 'Other',
+    };
 
-    const rank = {'conservative': 1, 'moderate': 2, 'aggressive': 3};
-    final tolRank = rank[tol] ?? 2;
-    final capRank = rank[cap] ?? 2;
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: Colors.grey.shade200),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Financial Goals & Horizon Caps',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: AppColors.textPrimaryLight,
+            ),
+          ),
+          const SizedBox(height: 16),
+          ...goals.map((g) {
+            final effCat = g.effectiveCategory ?? 'Moderate';
+            final effColor = CategoryColors.forRiskCategory(effCat);
 
-    if (tolRank > capRank) {
-      return 'You indicated comfort with higher risk (${profile.toleranceCategory}), but your current financial data suggests a more cautious capacity (${profile.capacityCategory}). We use the more conservative approach to protect your funds.';
-    } else {
-      return 'Your financial numbers show capacity for higher risk (${profile.capacityCategory}), but your stated preference is ${profile.toleranceCategory}. We respect your stated preference and recommend conservative strategies.';
-    }
+            return Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.grey.shade50,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Colors.grey.shade200),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.flag_rounded, color: AppColors.primary, size: 20),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          goalLabels[g.goalType] ?? g.goalType,
+                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                        ),
+                        Text(
+                          'Horizon: ${g.horizonYears.toStringAsFixed(1)} yrs ${g.mayNeedEarlyWithdrawal ? "• Early Liquidity" : ""}',
+                          style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: effColor.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      effCat.toUpperCase(),
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: effColor,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+        ],
+      ),
+    );
   }
 
   Widget _buildMismatchCallout(RiskProfile profile) {
@@ -579,12 +828,14 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
           const SizedBox(width: 12),
           Expanded(
             child: Text(
-              _getMismatchExplanation(profile),
+              profile.bindingConstraint == 'capacity'
+                  ? 'Tolerance vs Capacity Mismatch: You indicated higher risk tolerance (${profile.toleranceCategory}), but your financial capacity is ${profile.capacityCategory}. To protect your capital, recommendations are capped at Capacity + 10 points.'
+                  : 'Tolerance vs Capacity Mismatch: Your financial capacity is ${profile.capacityCategory}, but your stated attitude is ${profile.toleranceCategory}. We respect your stated preference and apply conservative strategies.',
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w500,
                 color: Colors.amber.shade900,
-                height: 1.5,
+                height: 1.45,
               ),
             ),
           ),
@@ -593,7 +844,7 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
     );
   }
 
-  Widget _buildReassessmentCallout(BuildContext context) {
+  Widget _buildReassessmentCallout(BuildContext context, RiskProfile profile) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -603,17 +854,28 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
       ),
       child: Row(
         children: [
-          const Icon(Icons.update_rounded, color: AppColors.warning, size: 20),
+          const Icon(Icons.update_rounded, color: AppColors.warning, size: 22),
           const SizedBox(width: 12),
           Expanded(
             child: Text(
-              'Your risk profile may be out of date.',
+              profile.needsReassessment
+                  ? 'New Assessment Available: Please complete the updated questionnaire (Financial Situation & Goals).'
+                  : 'Scheduled 6-month reassessment is due. Retake the questionnaire to refresh your profile.',
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
                 color: Colors.amber.shade900,
               ),
             ),
+          ),
+          TextButton(
+            onPressed: () async {
+              await context.push('/risk-questionnaire');
+              if (context.mounted) {
+                ref.read(riskProfileProvider.notifier).loadProfile();
+              }
+            },
+            child: const Text('Update', style: TextStyle(fontWeight: FontWeight.w700)),
           ),
         ],
       ),

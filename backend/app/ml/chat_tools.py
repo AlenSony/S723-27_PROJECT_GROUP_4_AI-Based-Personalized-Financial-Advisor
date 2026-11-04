@@ -172,14 +172,14 @@ async def assess_loan_affordability_tool(
     result["hypothetical_emi_calculated"] = emi
 
     # ── Risk-aware framing (narration layer only) ────────────────────────
-    risk_category = None
+    risk_ctx = None
     try:
+        from app.ml.risk_framing import RiskContext
         profile = await get_current_risk_profile(user_id)
-        if profile:
-            risk_category = profile.get("final_category")
+        risk_ctx = RiskContext.from_profile_doc(profile)
     except Exception:
         logger.debug("Could not fetch risk profile for chat framing; using default")
-    result["framing"] = get_loan_verdict_framing(result["verdict"], risk_category)
+    result["framing"] = get_loan_verdict_framing(result["verdict"], risk_ctx)
 
     return result
 
@@ -347,15 +347,25 @@ async def get_risk_profile(user_id: str) -> dict:
     next_due = profile.get("next_reassessment_due")
     next_due_str = next_due.isoformat() if isinstance(next_due, datetime) else str(next_due) if next_due else None
 
+    from app.ml.risk_framing import RiskContext
+    ctx = RiskContext.from_profile_doc(profile)
+
     return {
         "final_category": profile.get("final_category"),
+        "final_score": profile.get("final_risk_score"),
         "tolerance_category": profile.get("tolerance_category"),
         "tolerance_score": profile.get("tolerance_score"),
         "capacity_category": profile.get("capacity_category"),
+        "capacity_score": profile.get("capacity_score"),
+        "confidence": profile.get("confidence", "medium"),
+        "binding_constraint": profile.get("binding_constraint", "none"),
         "factor_breakdown": profile.get("factor_breakdown", {}),
         "mismatch": profile.get("mismatch", False),
         "used_tolerance_only": profile.get("used_tolerance_only", False),
         "next_reassessment_due": next_due_str,
+        "emergency_fund_priority": (ctx.buffer_months is not None and ctx.buffer_months < 3.0),
+        "high_debt_burden": (ctx.debt_ratio is not None and ctx.debt_ratio >= 0.40),
+        "goals": ctx.to_sanitized_prompt_dict().get("goals_summary", []),
     }
 
 GET_RISK_PROFILE_SCHEMA = {

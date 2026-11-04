@@ -18,17 +18,17 @@ class DashboardScreen extends StatelessWidget {
           final isWide = constraints.maxWidth > 800;
 
           if (isWide) {
-            return SingleChildScrollView(
+            return const SingleChildScrollView(
               child: Padding(
-                padding: const EdgeInsets.all(16.0),
+                padding: EdgeInsets.all(16.0),
                 child: Column(
                   children: [
-                    const SankeyFlowWidget(),
+                    SankeyFlowWidget(),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Expanded(child: DiscretionarySpendDonutWidget()),
-                        const Expanded(child: RunwayBurnRateWidget()),
+                        Expanded(child: DiscretionarySpendDonutWidget()),
+                        Expanded(child: RunwayBurnRateWidget()),
                       ],
                     ),
                   ],

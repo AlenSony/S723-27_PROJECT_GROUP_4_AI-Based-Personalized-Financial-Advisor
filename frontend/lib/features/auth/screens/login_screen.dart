@@ -67,7 +67,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),
-        borderSide: BorderSide(color: AppColors.error.withOpacity(0.5)),
+        borderSide: BorderSide(color: AppColors.error.withValues(alpha: 0.5)),
       ),
       // Default label color when inactive
       labelStyle: TextStyle(color: Colors.grey.shade600, fontSize: 14),
@@ -100,7 +100,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         width: 64,
                         height: 64,
                         decoration: BoxDecoration(
-                          color: AppColors.primary.withOpacity(0.1),
+                          color: AppColors.primary.withValues(alpha: 0.1),
                           shape: BoxShape.circle,
                         ),
                         child: Center(
@@ -151,7 +151,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           color: AppColors.errorSubtle,
                           borderRadius: BorderRadius.circular(16),
                           border: Border.all(
-                            color: AppColors.error.withOpacity(0.1),
+                            color: AppColors.error.withValues(alpha: 0.1),
                           ),
                         ),
                         child: Row(

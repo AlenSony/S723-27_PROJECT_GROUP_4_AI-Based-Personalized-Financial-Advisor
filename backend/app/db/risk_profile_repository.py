@@ -11,6 +11,11 @@ from typing import Any, Dict, Optional
 from bson import ObjectId
 
 from app.db.mongo import get_database
+from app.ml.risk_tolerance_config import (
+    OLD_QUESTIONNAIRE_VERSIONS,
+    RETAINED_ATTITUDE_QUESTION_IDS,
+    CANONICAL_FACTOR_KEYS,
+)
 
 RISK_REASSESSMENT_INTERVAL_MONTHS = 6
 """Default interval in months before a risk profile is flagged as due for review."""
@@ -25,22 +30,101 @@ def _ensure_object_id(user_id: ObjectId | str) -> ObjectId:
     return user_id
 
 
+def normalize_legacy_profile_doc(doc: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Normalize legacy risk profile documents for backward compatibility.
+
+    Maps legacy factor breakdown keys (debt_burden, emergency_fund, disposable_income)
+    to canonical keys (debt_ratio, savings_buffer, expense_ratio).
+    Flags needs_reassessment if Section A/B declaration is missing or legacy version.
+    """
+    if not doc:
+        return None
+
+    normalized = dict(doc)
+
+    # Normalize factor breakdown keys
+    breakdown = dict(normalized.get("factor_breakdown") or {})
+    if "debt_burden" in breakdown and "debt_ratio" not in breakdown:
+        breakdown["debt_ratio"] = breakdown["debt_burden"]
+    if "emergency_fund" in breakdown and "savings_buffer" not in breakdown:
+        breakdown["savings_buffer"] = breakdown["emergency_fund"]
+    if "disposable_income" in breakdown and "expense_ratio" not in breakdown:
+        breakdown["expense_ratio"] = breakdown["disposable_income"]
+    for k in CANONICAL_FACTOR_KEYS:
+        if k not in breakdown:
+            breakdown[k] = "insufficient_data"
+    normalized["factor_breakdown"] = breakdown
+
+    # Normalize factor scores
+    scores = dict(normalized.get("factor_scores") or {})
+    for k in CANONICAL_FACTOR_KEYS:
+        if k not in scores:
+            scores[k] = None
+    normalized["factor_scores"] = scores
+
+    # Normalize final_risk_score and tolerance_score
+    if normalized.get("tolerance_score") is None:
+        normalized["tolerance_score"] = 50.0
+    if not normalized.get("tolerance_category"):
+        normalized["tolerance_category"] = "Moderate"
+    if normalized.get("final_risk_score") is None:
+        normalized["final_risk_score"] = (
+            normalized.get("tolerance_score")
+            or normalized.get("capacity_score")
+            or 50.0
+        )
+
+    # Normalize llm_explanation
+    if not normalized.get("llm_explanation"):
+        cat = normalized.get("final_category", "Moderate")
+        normalized["llm_explanation"] = (
+            f"Your risk profile is classified as {cat} based on your assessed responses."
+        )
+
+    # Backward compatibility for legacy versions
+    version = normalized.get("questionnaire_version", "v1")
+    has_declaration = bool(normalized.get("financial_declaration"))
+
+    if version in OLD_QUESTIONNAIRE_VERSIONS or not has_declaration:
+        normalized["needs_reassessment"] = True
+    else:
+        normalized["needs_reassessment"] = False
+
+    if "confidence" not in normalized:
+        normalized["confidence"] = "low" if not has_declaration else "medium"
+    if "binding_constraint" not in normalized:
+        normalized["binding_constraint"] = "none"
+    if "data_source" not in normalized:
+        normalized["data_source"] = {}
+    if "goals" not in normalized or normalized["goals"] is None:
+        normalized["goals"] = []
+
+    return normalized
+
+
 async def get_current_risk_profile(user_id: ObjectId | str) -> Optional[Dict[str, Any]]:
     """Fetch the active risk profile for the given user, or None if unassessed."""
     uid = _ensure_object_id(user_id)
     db = get_database()
     doc = await db.user_risk_profiles.find_one({"user_id": uid})
-    return doc
+    return normalize_legacy_profile_doc(doc)
 
 
-async def upsert_risk_profile(user_id: ObjectId | str, profile_dict: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    Upsert the current risk profile for a user.
+async def upsert_risk_profile(
+    user_id: ObjectId | str,
+    profile_dict: Dict[str, Any],
+    is_recomputation: bool = False,
+) -> Dict[str, Any]:
+    """Upsert the current risk profile for a user.
 
     If an existing current profile is present, copies the existing document
     to ``user_risk_profile_history`` before overwriting to preserve full
-    audit history. Sets ``computed_at`` to now (UTC) and ``next_reassessment_due``
-    to computed_at + 6 months.
+    audit history.
+
+    When is_recomputation=True (e.g. after statement upload):
+      Preserves original computed_at and next_reassessment_due, setting updated_at.
+    Otherwise:
+      Sets computed_at to now and next_reassessment_due to +6 months.
     """
     uid = _ensure_object_id(user_id)
     db = get_database()
@@ -59,8 +143,15 @@ async def upsert_risk_profile(user_id: ObjectId | str, profile_dict: Dict[str, A
     save_doc = dict(profile_dict)
     save_doc.pop("_id", None)
     save_doc["user_id"] = uid
-    save_doc["computed_at"] = now
-    save_doc["next_reassessment_due"] = next_due
+
+    if is_recomputation and existing_doc:
+        save_doc["computed_at"] = existing_doc.get("computed_at", now)
+        save_doc["next_reassessment_due"] = existing_doc.get("next_reassessment_due", next_due)
+        save_doc["updated_at"] = now
+    else:
+        save_doc["computed_at"] = now
+        save_doc["next_reassessment_due"] = next_due
+        save_doc["updated_at"] = None
 
     await db.user_risk_profiles.update_one(
         {"user_id": uid},
@@ -68,4 +159,4 @@ async def upsert_risk_profile(user_id: ObjectId | str, profile_dict: Dict[str, A
         upsert=True,
     )
 
-    return save_doc
+    return normalize_legacy_profile_doc(save_doc) or save_doc

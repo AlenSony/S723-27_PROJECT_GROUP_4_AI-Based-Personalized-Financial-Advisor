@@ -4,6 +4,7 @@
 /// This does NOT make a separate network call — the financial_summary data
 /// arrives as part of the same /statements/result response that the
 /// statement_upload feature already fetches.
+library;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../statement_upload/providers/statement_upload_provider.dart';

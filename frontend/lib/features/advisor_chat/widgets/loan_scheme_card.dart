@@ -11,11 +11,13 @@ class LoanSchemeCard extends StatelessWidget {
   final Map<String, dynamic> scheme;
 
   void _launchUrl(BuildContext context, String urlString) async {
+    final messenger = ScaffoldMessenger.of(context);
     final url = Uri.tryParse(urlString);
     if (url != null && await canLaunchUrl(url)) {
       await launchUrl(url, mode: LaunchMode.externalApplication);
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
+      if (!context.mounted) return;
+      messenger.showSnackBar(
         const SnackBar(content: Text('Could not open the official page.')),
       );
     }
@@ -49,7 +51,7 @@ class LoanSchemeCard extends StatelessWidget {
         border: Border.all(color: Colors.grey.shade200),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.04),
+            color: Colors.black.withValues(alpha: 0.04),
             blurRadius: 8,
             offset: const Offset(0, 4),
           ),
@@ -62,7 +64,7 @@ class LoanSchemeCard extends StatelessWidget {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             decoration: BoxDecoration(
-              color: AppColors.primary.withOpacity(0.05),
+              color: AppColors.primary.withValues(alpha: 0.05),
               borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
             ),
             child: Row(

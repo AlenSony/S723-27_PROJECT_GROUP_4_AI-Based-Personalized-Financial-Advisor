@@ -3,6 +3,7 @@
 /// Modernized: subtle entrance animation, gradient user bubble, lightweight
 /// inline markdown (bold) rendering for assistant text, long-press to copy,
 /// and a refined "glass" insight embed card.
+library;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -136,7 +137,7 @@ class _ChatBubbleState extends State<ChatBubble> {
                 end: Alignment.bottomRight,
                 colors: [
                   AppColors.primary,
-                  AppColors.primary.withOpacity(0.85),
+                  AppColors.primary.withValues(alpha: 0.85),
                 ],
               ),
               borderRadius: const BorderRadius.only(
@@ -147,7 +148,7 @@ class _ChatBubbleState extends State<ChatBubble> {
               ),
               boxShadow: [
                 BoxShadow(
-                  color: AppColors.primary.withOpacity(0.18),
+                  color: AppColors.primary.withValues(alpha: 0.18),
                   blurRadius: 12,
                   offset: const Offset(0, 6),
                 ),
@@ -170,7 +171,7 @@ class _ChatBubbleState extends State<ChatBubble> {
                 Icon(
                   Icons.done_all_rounded,
                   size: 14,
-                  color: Colors.white.withOpacity(0.65),
+                  color: Colors.white.withValues(alpha: 0.65),
                 ),
               ],
             ),
@@ -211,7 +212,7 @@ class _ChatBubbleState extends State<ChatBubble> {
                       ),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withOpacity(0.03),
+                          color: Colors.black.withValues(alpha: 0.03),
                           blurRadius: 14,
                           offset: const Offset(0, 6),
                         ),
@@ -272,12 +273,12 @@ class _ChatBubbleState extends State<ChatBubble> {
               color: Colors.white,
               borderRadius: BorderRadius.circular(14),
               border: Border.all(
-                color: AppColors.primary.withOpacity(0.28),
+                color: AppColors.primary.withValues(alpha: 0.28),
                 width: 1.2,
               ),
               boxShadow: [
                 BoxShadow(
-                  color: AppColors.primary.withOpacity(0.04),
+                  color: AppColors.primary.withValues(alpha: 0.04),
                   blurRadius: 6,
                   offset: const Offset(0, 2),
                 ),
@@ -316,7 +317,7 @@ class _ChatBubbleState extends State<ChatBubble> {
       height: 32,
       margin: const EdgeInsets.only(top: 2),
       decoration: BoxDecoration(
-        color: AppColors.primary.withOpacity(0.1),
+        color: AppColors.primary.withValues(alpha: 0.1),
         shape: BoxShape.circle,
       ),
       child: Center(
@@ -458,13 +459,13 @@ class _FinancialInsightCard extends StatelessWidget {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            accentColor.withOpacity(0.07),
-            accentColor.withOpacity(0.02),
+            accentColor.withValues(alpha: 0.07),
+            accentColor.withValues(alpha: 0.02),
           ],
         ),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: accentColor.withOpacity(0.15),
+          color: accentColor.withValues(alpha: 0.15),
           width: 1.5,
         ),
       ),

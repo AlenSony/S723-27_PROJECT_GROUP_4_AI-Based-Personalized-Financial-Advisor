@@ -14,6 +14,7 @@ import '../features/loan_based_recommendation_agent/screens/loans_screen.dart';
 import '../features/monthly_report/screens/monthly_report_screen.dart';
 import '../features/profile/screens/profile_screen.dart';
 import '../features/risk_profile/screens/risk_profile_screen.dart';
+import '../features/risk_profile/screens/risk_questionnaire_screen.dart';
 import '../features/statement_upload/screens/statement_upload_screen.dart';
 
 import '../core/navigation/app_navigation_shell.dart';
@@ -79,8 +80,8 @@ final routerProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(
-                path: '/risk-questionnaire',
-                name: 'riskQuestionnaire',
+                path: '/risk-profile',
+                name: 'riskProfile',
                 builder: (context, state) => const RiskProfileScreen(),
               ),
             ],
@@ -132,6 +133,11 @@ final routerProvider = Provider<GoRouter>((ref) {
             recommendationTitle: extra?['recommendation_title'] as String?,
           );
         },
+      ),
+      GoRoute(
+        path: '/risk-questionnaire',
+        name: 'riskQuestionnaire',
+        builder: (context, state) => const RiskQuestionnaireScreen(),
       ),
     ],
     errorBuilder: (context, state) => Scaffold(
