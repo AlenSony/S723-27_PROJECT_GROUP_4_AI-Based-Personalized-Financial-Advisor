@@ -1,25 +1,31 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/constants/api_endpoints.dart';
 import '../../../core/network/api_client.dart';
 import '../models/dashboard_models.dart';
 
+/// Currently active statement month in YYYY-MM format.
 final dashboardMonthProvider = StateProvider<String>((ref) {
   final now = DateTime.now();
   return '${now.year}-${now.month.toString().padLeft(2, '0')}';
 });
 
-final sankeyDataProvider = FutureProvider.autoDispose<SankeyData>((ref) async {
+/// Fetches comprehensive 10-widget decision-focused summary for the selected month.
+final dashboardSummaryProvider =
+    FutureProvider.autoDispose<DashboardSummaryData>((ref) async {
   final month = ref.watch(dashboardMonthProvider);
-  final result = await ApiClient.instance.get('/analytics/sankey?month=$month');
-  return SankeyData.fromJson(result);
+  final endpoint = ApiEndpoints.dashboardSummary(month);
+  final result = await ApiClient.instance.get(endpoint);
+  return DashboardSummaryData.fromJson(result);
 });
 
-final spendTypeBreakdownProvider = FutureProvider.autoDispose<SpendTypeBreakdown>((ref) async {
+/// Fetches balanced Cash Flow Sankey network for the selected month.
+final dashboardCashflowProvider =
+    FutureProvider.autoDispose<DashboardCashflowData>((ref) async {
   final month = ref.watch(dashboardMonthProvider);
-  final result = await ApiClient.instance.get('/analytics/spend-type-breakdown?month=$month');
-  return SpendTypeBreakdown.fromJson(result);
+  final endpoint = ApiEndpoints.dashboardCashflow(month);
+  final result = await ApiClient.instance.get(endpoint);
+  return DashboardCashflowData.fromJson(result);
 });
 
-final runwayDataProvider = FutureProvider.autoDispose<RunwayData>((ref) async {
-  final result = await ApiClient.instance.get('/analytics/runway?n_months=3');
-  return RunwayData.fromJson(result);
-});
+/// Alias provider for existing Sankey callers.
+final sankeyDataProvider = dashboardCashflowProvider;

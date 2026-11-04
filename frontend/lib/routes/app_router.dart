@@ -9,6 +9,7 @@ import '../features/auth/providers/auth_provider.dart';
 import '../features/auth/screens/login_screen.dart';
 import '../features/auth/screens/signup_screen.dart';
 import '../features/dashboard/screens/dashboard_screen.dart';
+import '../features/dashboard/screens/cashflow_detail_screen.dart';
 import '../features/financial_summary/screens/financial_summary_screen.dart';
 import '../features/loan_based_recommendation_agent/screens/loans_screen.dart';
 import '../features/monthly_report/screens/monthly_report_screen.dart';
@@ -133,6 +134,11 @@ final routerProvider = Provider<GoRouter>((ref) {
             recommendationTitle: extra?['recommendation_title'] as String?,
           );
         },
+      ),
+      GoRoute(
+        path: '/cashflow',
+        name: 'cashflow',
+        builder: (context, state) => const CashflowDetailScreen(),
       ),
       GoRoute(
         path: '/risk-questionnaire',
