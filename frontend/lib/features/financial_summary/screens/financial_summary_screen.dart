@@ -3,9 +3,9 @@
 /// Header: Average monthly income and average savings rate (across complete
 /// months only).
 /// Body: MonthlyBarChart, SavingsRateTrend, and scrollable MonthDetailCards.
+library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/utils/currency_format.dart';
@@ -213,7 +213,7 @@ class _HeadlineStat extends StatelessWidget {
         borderRadius: BorderRadius.circular(24),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.03), // Subtle shadow
+            color: Colors.black.withValues(alpha: 0.03), // Subtle shadow
             blurRadius: 20,
             offset: const Offset(0, 8),
           ),
@@ -244,7 +244,7 @@ class _HeadlineStat extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: baseColor.withOpacity(0.1), // Soft tinted background
+                  color: baseColor.withValues(alpha: 0.1), // Soft tinted background
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Text(

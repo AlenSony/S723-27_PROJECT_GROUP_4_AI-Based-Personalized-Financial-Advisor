@@ -7,21 +7,23 @@ import '../../auth/providers/auth_provider.dart';
 import '../models/risk_profile.dart';
 import '../models/tolerance_question.dart';
 
-/// Fetches the versioned questionnaire structure and display copy (public endpoint).
+/// Fetches the versioned 3-part questionnaire structure and display copy (public endpoint).
 final riskQuestionnaireProvider =
     FutureProvider.autoDispose<QuestionnaireResponse>((ref) async {
-  final url = Uri.parse('${ApiEndpoints.baseUrl}${ApiEndpoints.riskQuestionnaire}');
+  final url =
+      Uri.parse('${ApiEndpoints.baseUrl}${ApiEndpoints.riskQuestionnaire}');
   final response = await http.get(url);
 
   if (response.statusCode == 200) {
     return QuestionnaireResponse.fromJson(json.decode(response.body));
   } else {
-    throw Exception('Failed to load risk tolerance questionnaire');
+    throw Exception('Failed to load risk questionnaire');
   }
 });
 
 /// State notifier for the user's stored risk profile.
-class RiskProfileNotifier extends StateNotifier<AsyncValue<RiskProfileMeResponse?>> {
+class RiskProfileNotifier
+    extends StateNotifier<AsyncValue<RiskProfileMeResponse?>> {
   final Ref ref;
 
   RiskProfileNotifier(this.ref) : super(const AsyncValue.loading()) {
@@ -58,7 +60,11 @@ class RiskProfileNotifier extends StateNotifier<AsyncValue<RiskProfileMeResponse
     }
   }
 
-  Future<RiskProfile> submitAssessment(Map<String, String> responses) async {
+  Future<RiskProfile> submitAssessment({
+    Map<String, dynamic>? financialDeclaration,
+    List<Map<String, dynamic>>? goals,
+    Map<String, String> responses = const {},
+  }) async {
     final authState = ref.read(authProvider);
     final token = authState is AuthAuthenticated ? authState.token : null;
     if (token == null) {
@@ -66,30 +72,39 @@ class RiskProfileNotifier extends StateNotifier<AsyncValue<RiskProfileMeResponse
     }
 
     final url = Uri.parse('${ApiEndpoints.baseUrl}${ApiEndpoints.riskAssess}');
+    final payload = {
+      'tolerance_responses': responses,
+      if (financialDeclaration != null)
+        'financial_declaration': financialDeclaration,
+      if (goals != null) 'goals': goals,
+    };
+
     final response = await http.post(
       url,
       headers: {
         'Authorization': 'Bearer $token',
         'Content-Type': 'application/json',
       },
-      body: json.encode({'tolerance_responses': responses}),
+      body: json.encode(payload),
     );
 
     if (response.statusCode == 200) {
       final profile = RiskProfile.fromJson(json.decode(response.body));
-      state = AsyncValue.data(RiskProfileMeResponse(hasProfile: true, profile: profile));
+      state = AsyncValue.data(
+        RiskProfileMeResponse(hasProfile: true, profile: profile),
+      );
       return profile;
-    } else if (response.statusCode == 400) {
+    } else if (response.statusCode == 400 || response.statusCode == 422) {
       final errorData = json.decode(response.body);
       final detail = errorData['detail'] ?? 'Validation failed';
-      throw Exception(detail);
+      throw Exception(detail.toString());
     } else {
       throw Exception('Failed to submit risk assessment');
     }
   }
 }
 
-final riskProfileProvider =
-    StateNotifierProvider<RiskProfileNotifier, AsyncValue<RiskProfileMeResponse?>>(
+final riskProfileProvider = StateNotifierProvider<RiskProfileNotifier,
+    AsyncValue<RiskProfileMeResponse?>>(
   (ref) => RiskProfileNotifier(ref),
 );

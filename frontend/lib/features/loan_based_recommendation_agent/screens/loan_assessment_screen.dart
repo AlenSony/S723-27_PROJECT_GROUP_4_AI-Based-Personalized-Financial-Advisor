@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/constants/app_colors.dart';
-import '../../../core/theme/category_colors.dart';
 import '../../../core/utils/currency_format.dart';
 import '../providers/loan_recommendation_provider.dart';
 
@@ -103,7 +102,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),
-        borderSide: BorderSide(color: AppColors.error.withOpacity(0.5)),
+        borderSide: BorderSide(color: AppColors.error.withValues(alpha: 0.5)),
       ),
       labelStyle: TextStyle(color: Colors.grey.shade500, fontSize: 14),
       floatingLabelStyle: const TextStyle(
@@ -120,7 +119,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
         borderRadius: BorderRadius.circular(24),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.03),
+            color: Colors.black.withValues(alpha: 0.03),
             blurRadius: 20,
             offset: const Offset(0, 8),
           ),
@@ -369,9 +368,9 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
     return Container(
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.05),
+        color: color.withValues(alpha: 0.05),
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: color.withOpacity(0.2), width: 1.5),
+        border: Border.all(color: color.withValues(alpha: 0.2), width: 1.5),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -381,7 +380,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: color.withOpacity(0.15),
+                  color: color.withValues(alpha: 0.15),
                   shape: BoxShape.circle,
                 ),
                 child: Icon(icon, color: color, size: 24),
@@ -422,7 +421,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
         borderRadius: BorderRadius.circular(24),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.02),
+            color: Colors.black.withValues(alpha: 0.02),
             blurRadius: 10,
             offset: const Offset(0, 4),
           ),
@@ -572,21 +571,21 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               decoration: BoxDecoration(
-                color: AppColors.accent.withOpacity(0.06),
+                color: AppColors.accent.withValues(alpha: 0.06),
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
-                  color: AppColors.accent.withOpacity(0.2),
+                  color: AppColors.accent.withValues(alpha: 0.2),
                   width: 1,
                 ),
               ),
-              child: Row(
+              child: const Row(
                 children: [
                   Icon(
                     Icons.person_outline_rounded,
                     size: 18,
                     color: AppColors.accent,
                   ),
-                  const SizedBox(width: 10),
+                  SizedBox(width: 10),
                   Expanded(
                     child: Text(
                       'Complete your risk profile for more personalized guidance',

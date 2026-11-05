@@ -83,6 +83,19 @@ class BudgetCapDeleteRequest(BaseModel):
     category: str = Field(..., description="Category name to remove cap for")
 
 
+class SankeyNode(BaseModel):
+    id: str
+
+class SankeyLink(BaseModel):
+    source: str
+    target: str
+    value: float
+
+class SankeyResponse(BaseModel):
+    nodes: List[SankeyNode]
+    links: List[SankeyLink]
+
+
 # ── Helper: Build monthly history ────────────────────────────────────────────
 
 def _build_monthly_history(
@@ -258,3 +271,94 @@ async def remove_budget_cap(
             detail=f"No budget cap found for category '{body.category}'",
         )
     return {"detail": f"Budget cap for '{body.category}' removed"}
+@router.get(
+    "/sankey",
+    response_model=SankeyResponse,
+    summary="Get Sankey cashflow data for a specific month",
+)
+async def get_sankey(
+    month: Optional[str] = Query(
+        None,
+        description="Month to analyze in YYYY-MM format. Defaults to current month.",
+        pattern=r"^\d{4}-\d{2}$",
+    ),
+    current_user: UserOut = Depends(get_current_user),
+) -> SankeyResponse:
+    from datetime import date as _date
+    from app.db.transactions_repository import get_sankey_data
+    
+    if month is None:
+        month = _date.today().strftime("%Y-%m")
+
+    user_id = str(current_user.id)
+    raw_data = await get_sankey_data(user_id, month)
+    
+    total_income = 0.0
+    total_expense = 0.0
+    
+    nodes_set = set()
+    links = []
+    
+    # We will aggregate all income into "Total Income" node, or individual source nodes?
+    # The prompt says: "Income sources (from transaction income tags ...) become source nodes."
+    # So each income category becomes a source node, and links directly to expenses? 
+    # Sankey normally flows: Source -> Total Income -> Expenses -> Surplus
+    # Let's link Income Sources -> "Income Pool". Then "Income Pool" -> Expense Categories.
+    # Actually, the prompt says:
+    # "Income sources become source nodes. Spending categories become intermediate nodes.
+    # Whatever is left over becomes a link into a Surplus/Deficit terminal node."
+    
+    # To keep it simple: 
+    # Source Node for all Income: we can just use the income categories, but if we link them 
+    # directly to expenses, we don't know which income pays for which expense. 
+    # Usually, we route all income to a central node, e.g. "Budget" or "Available Funds", 
+    # then from "Available Funds" to Expenses.
+    # Or, the user just wants: "Salary" -> "Rent". But wait, "Salary" to "Rent" means we assume 
+    # Salary pays for Rent. If there are multiple incomes, it's complex.
+    # Let's route all income to a central "Income" node, then from "Income" to all expenses.
+    # Then "Income" -> "Surplus".
+    
+    income_categories = []
+    expense_categories = []
+    
+    for row in raw_data["data"]:
+        cat = row["_id"]["category"]
+        is_expense = row["_id"]["is_expense"]
+        total = float(row["total"])
+        
+        if total <= 0:
+            continue
+            
+        if not is_expense:
+            total_income += total
+            income_categories.append((cat, total))
+        else:
+            total_expense += total
+            expense_categories.append((cat, total))
+            
+    nodes_set.add("Available Funds")
+    
+    for cat, total in income_categories:
+        nodes_set.add(cat)
+        links.append(SankeyLink(source=cat, target="Available Funds", value=total))
+        
+    for cat, total in expense_categories:
+        nodes_set.add(cat)
+        links.append(SankeyLink(source="Available Funds", target=cat, value=total))
+        
+    surplus = total_income - total_expense
+    if surplus > 0:
+        nodes_set.add("Surplus")
+        links.append(SankeyLink(source="Available Funds", target="Surplus", value=surplus))
+    elif surplus < 0:
+        nodes_set.add("Deficit")
+        # Deficit means expenses exceeded income. So funds came from Deficit to Available Funds?
+        # Or Available Funds -> Deficit? Usually, we link "Deficit" -> "Available Funds" to balance.
+        links.append(SankeyLink(source="Deficit", target="Available Funds", value=abs(surplus)))
+        
+    return SankeyResponse(
+        nodes=[SankeyNode(id=n) for n in nodes_set],
+        links=links
+    )
+
+

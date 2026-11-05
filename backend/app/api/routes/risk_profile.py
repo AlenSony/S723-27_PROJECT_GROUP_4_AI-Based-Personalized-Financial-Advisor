@@ -1,17 +1,18 @@
 """
 Risk Profile API Endpoints.
 
-  GET  /risk-profile/questionnaire  — Public questionnaire structure and display copy
+  GET  /risk-profile/questionnaire  — 3-Part questionnaire schema and display copy
   POST /risk-profile/assess         — Assess risk profile (auth required)
   GET  /risk-profile/me             — Current stored profile or unassessed status (auth required)
 """
 
 from datetime import datetime
+import logging
 from statistics import pstdev
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.core.security import get_current_user
 from app.models.user import UserOut, PyObjectId
@@ -20,15 +21,22 @@ from app.db.risk_profile_repository import (
     get_current_risk_profile,
     upsert_risk_profile,
 )
-from app.ml.risk_profiler import (
+from app.ml.risk_tolerance_config import (
     RISK_TOLERANCE_QUESTIONNAIRE_VERSION,
     TOLERANCE_QUESTIONS,
     QUESTION_DISPLAY_TEXT,
+    VALID_EMPLOYMENT_TYPES,
+    VALID_GOAL_TYPES,
+)
+from app.ml.risk_profiler import (
     RiskToleranceValidationError,
     score_risk_tolerance,
     build_risk_profile,
+    generate_risk_explanation,
 )
 from app.agents.loan_based_recommendation_agent.loan_affordability import MIN_COMPLETE_MONTHS
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/risk-profile", tags=["risk-profile"])
 
@@ -46,23 +54,80 @@ class ToleranceQuestionOut(BaseModel):
     options: List[QuestionOptionOut]
 
 
+class SectionASchemaOut(BaseModel):
+    employment_types: List[str]
+    fields: List[Dict[str, Any]]
+
+
+class SectionBSchemaOut(BaseModel):
+    goal_types: List[str]
+
+
 class QuestionnaireResponse(BaseModel):
     version: str
-    questions: List[ToleranceQuestionOut]
+    section_a: SectionASchemaOut
+    section_b: SectionBSchemaOut
+    questions: List[ToleranceQuestionOut]  # Section C
+
+
+class FinancialDeclarationIn(BaseModel):
+    monthly_income: float = Field(..., gt=0, description="Monthly take-home income in INR")
+    employment_type: str = Field(..., description="Employment type (govt, private, business, freelance, student, other)")
+    essential_expenses: float = Field(..., ge=0, description="Monthly essential living expenses")
+    monthly_emi: float = Field(..., ge=0, description="Current monthly loan/EMI obligations")
+    liquid_savings: float = Field(..., ge=0, description="Liquid savings (cash, savings account, FD)")
+    existing_investments: Optional[float] = Field(0.0, ge=0, description="Existing investments")
+    dependents: int = Field(0, ge=0, le=10, description="Number of financial dependents")
+    has_health_insurance: bool = Field(True, description="Whether user has health insurance")
+    has_life_insurance: bool = Field(True, description="Whether user has life insurance")
+    age: int = Field(25, ge=18, le=100, description="Age in years")
+
+    @model_validator(mode="after")
+    def validate_expenses_vs_income(self):
+        emp = self.employment_type.lower()
+        if emp not in VALID_EMPLOYMENT_TYPES:
+            raise ValueError(f"Invalid employment_type '{self.employment_type}'. Must be one of {VALID_EMPLOYMENT_TYPES}.")
+        if (self.essential_expenses + self.monthly_emi) > self.monthly_income:
+            logger.warning(
+                "Declared expenses + EMI (%.2f) exceed income (%.2f)",
+                self.essential_expenses + self.monthly_emi,
+                self.monthly_income,
+            )
+        return self
+
+
+class GoalIn(BaseModel):
+    goal_type: str = Field(..., description="Goal category")
+    target_amount: Optional[float] = Field(None, ge=0, description="Target amount in INR")
+    horizon_years: float = Field(..., gt=0, description="Time horizon in years")
+    may_need_early_withdrawal: bool = Field(False, description="Liquidity need flag")
+
+    @model_validator(mode="after")
+    def validate_goal_type(self):
+        gt = self.goal_type.lower()
+        if gt not in VALID_GOAL_TYPES:
+            raise ValueError(f"Invalid goal_type '{self.goal_type}'. Must be one of {VALID_GOAL_TYPES}.")
+        return self
 
 
 class RiskAssessRequest(BaseModel):
-    tolerance_responses: Dict[str, str] = Field(
-        ...,
-        description="Map of question_id -> selected option_id",
+    financial_declaration: Optional[FinancialDeclarationIn] = None
+    goals: Optional[List[GoalIn]] = Field(default_factory=list)
+    tolerance_responses: Optional[Dict[str, str]] = Field(
+        default_factory=dict,
+        description="Optional map of question_id -> selected option_id",
     )
 
 
 class FactorBreakdownOut(BaseModel):
-    income_stability: str
-    debt_burden: str
-    emergency_fund: str
-    disposable_income: str
+    income_stability: str = "insufficient_data"
+    expense_ratio: str = "insufficient_data"
+    savings_buffer: str = "insufficient_data"
+    debt_ratio: str = "insufficient_data"
+    # Backward compatibility aliases for legacy clients
+    debt_burden: Optional[str] = None
+    emergency_fund: Optional[str] = None
+    disposable_income: Optional[str] = None
 
 
 class FactorScoresOut(BaseModel):
@@ -72,30 +137,46 @@ class FactorScoresOut(BaseModel):
     debt_ratio: Optional[float] = None
 
 
+class GoalOut(BaseModel):
+    goal_type: str
+    target_amount: Optional[float] = None
+    horizon_years: float
+    may_need_early_withdrawal: bool = False
+    effective_category: Optional[str] = None
+
+
 class RiskProfileOut(BaseModel):
     user_id: PyObjectId
-    tolerance_responses: Dict[str, str]
-    questionnaire_version: str
+    tolerance_responses: Dict[str, str] = Field(default_factory=dict)
+    financial_declaration: Optional[Dict[str, Any]] = None
+    goals: List[GoalOut] = Field(default_factory=list)
+    questionnaire_version: str = RISK_TOLERANCE_QUESTIONNAIRE_VERSION
     # Tolerance scores
-    tolerance_raw_score: int
-    tolerance_score: float
-    tolerance_category: str
+    tolerance_raw_score: Optional[int] = None
+    tolerance_score: Optional[float] = 50.0
+    tolerance_category: Optional[str] = "Moderate"
     # Capacity scores
     capacity_score: Optional[float] = None
-    capacity_category: str
-    factor_scores: FactorScoresOut
-    factor_breakdown: FactorBreakdownOut
-    evidence: Dict[str, Any]
+    capacity_category: str = "insufficient_data"
+    factor_scores: FactorScoresOut = Field(default_factory=FactorScoresOut)
+    factor_breakdown: FactorBreakdownOut = Field(default_factory=FactorBreakdownOut)
+    confidence: str = "medium"
+    data_source: Dict[str, str] = Field(default_factory=dict)
+    declaration_discrepancy: Optional[Dict[str, Any]] = None
+    binding_constraint: str = "none"
+    evidence: Dict[str, Any] = Field(default_factory=dict)
     # Blended result
-    final_risk_score: float
-    final_category: str
-    mismatch: bool
-    used_tolerance_only: bool
+    final_risk_score: Optional[float] = None
+    final_category: str = "Moderate"
+    mismatch: bool = False
+    used_tolerance_only: bool = False
     # LLM explanation
-    llm_explanation: str
+    llm_explanation: Optional[str] = ""
     # Timestamps
-    computed_at: datetime
-    next_reassessment_due: datetime
+    computed_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+    next_reassessment_due: Optional[datetime] = None
+    needs_reassessment: bool = False
 
 
 class RiskProfileMeResponse(BaseModel):
@@ -103,7 +184,7 @@ class RiskProfileMeResponse(BaseModel):
     profile: Optional[RiskProfileOut] = None
 
 
-# ── Helper: Extract financial inputs ─────────────────────────────────────────
+# ── Helper: Extract financial inputs from bank statements ────────────────────
 
 def _extract_financial_inputs(summaries: List[Dict[str, Any]]) -> Dict[str, Any]:
     """
@@ -151,83 +232,149 @@ def _extract_financial_inputs(summaries: List[Dict[str, Any]]) -> Dict[str, Any]
     }
 
 
+async def recompute_profile_from_statements(user_id: Any) -> Optional[Dict[str, Any]]:
+    """Recomputes Capacity after bank statement ingestion.
+
+    Invoked by statements pipeline when new statements/monthly summaries are processed.
+    Preserves original tolerance responses and computed_at timestamp, setting updated_at.
+    """
+    profile = await get_current_risk_profile(user_id)
+    if not profile:
+        return None
+
+    summaries = await get_monthly_summaries(user_id)
+    financial_inputs = _extract_financial_inputs(summaries)
+
+    decl = profile.get("financial_declaration")
+    goals = profile.get("goals")
+    responses = profile.get("tolerance_responses") or {}
+
+    try:
+        new_profile_dict = build_risk_profile(
+            user_id=str(user_id),
+            tolerance_responses=responses,
+            financial_inputs=financial_inputs,
+            financial_declaration=decl,
+            goals=goals,
+        )
+
+        explanation = generate_risk_explanation(
+            tolerance_score=new_profile_dict["tolerance_score"],
+            capacity_score=new_profile_dict["capacity_score"],
+            final_risk_score=new_profile_dict["final_risk_score"],
+            risk_category=new_profile_dict["final_category"],
+            mismatch=new_profile_dict["mismatch"],
+            used_tolerance_only=new_profile_dict["used_tolerance_only"],
+            confidence=new_profile_dict.get("confidence", "medium"),
+            binding_constraint=new_profile_dict.get("binding_constraint", "none"),
+            factor_scores=new_profile_dict.get("factor_scores"),
+        )
+        new_profile_dict["llm_explanation"] = explanation
+
+        saved = await upsert_risk_profile(user_id, new_profile_dict, is_recomputation=True)
+        logger.info("Successfully recomputed risk profile for user %s following statement update", user_id)
+        return saved
+    except Exception as e:
+        logger.warning("Could not recompute risk profile for user %s: %s", user_id, e)
+        return None
+
+
 # ── Endpoints ────────────────────────────────────────────────────────────────
 
 @router.get(
     "/questionnaire",
     response_model=QuestionnaireResponse,
-    summary="Get public risk tolerance questionnaire structure and copy",
+    summary="Get 2-part questionnaire structure and display copy",
 )
 def get_questionnaire() -> QuestionnaireResponse:
     """
-    Returns the versioned risk tolerance questionnaire in a frontend-ready shape,
-    combining structured question identifiers with human-readable text.
-    Option point values are intentionally omitted.
+    Returns the questionnaire schemas:
+      Section A: Financial situation schema & options
+      Section B: Financial goals schema & options
+      Section C: Attitude questions removed (empty list)
     """
-    questions_out: List[ToleranceQuestionOut] = []
+    section_a = SectionASchemaOut(
+        employment_types=VALID_EMPLOYMENT_TYPES,
+        fields=[
+            {"name": "monthly_income", "type": "currency", "label": "Monthly Take-Home Income (₹)", "required": True},
+            {"name": "employment_type", "type": "select", "label": "Employment Type", "options": VALID_EMPLOYMENT_TYPES, "required": True},
+            {"name": "essential_expenses", "type": "currency", "label": "Essential Living Expenses (Rent, Food, Utilities) (₹)", "required": True},
+            {"name": "monthly_emi", "type": "currency", "label": "Existing Monthly Loan / EMI Payments (₹)", "required": True},
+            {"name": "liquid_savings", "type": "currency", "label": "Total Liquid Savings (Bank, FD) (₹)", "required": True},
+            {"name": "existing_investments", "type": "currency", "label": "Existing Investments (MFs, Stocks, PPF) (₹)", "required": False},
+            {"name": "dependents", "type": "integer", "label": "Financial Dependents", "min": 0, "max": 10, "required": True},
+            {"name": "has_health_insurance", "type": "boolean", "label": "Do you have active health insurance?", "required": True},
+            {"name": "has_life_insurance", "type": "boolean", "label": "Do you have active term/life insurance?", "required": True},
+            {"name": "age", "type": "integer", "label": "Age", "min": 18, "max": 100, "required": True},
+        ],
+    )
 
-    for q in TOLERANCE_QUESTIONS:
-        qid = q["id"]
-        q_copy = QUESTION_DISPLAY_TEXT.get(qid, {})
-        q_text = q_copy.get("text", qid)
-        options_copy = q_copy.get("options", {})
-
-        options_out = [
-            QuestionOptionOut(
-                id=opt_id,
-                text=options_copy.get(opt_id, opt_id),
-            )
-            for opt_id, _ in q["options"]
-        ]
-
-        questions_out.append(
-            ToleranceQuestionOut(
-                id=qid,
-                text=q_text,
-                options=options_out,
-            )
-        )
+    section_b = SectionBSchemaOut(
+        goal_types=VALID_GOAL_TYPES,
+    )
 
     return QuestionnaireResponse(
         version=RISK_TOLERANCE_QUESTIONNAIRE_VERSION,
-        questions=questions_out,
+        section_a=section_a,
+        section_b=section_b,
+        questions=[],
     )
 
 
 @router.post(
     "/assess",
     response_model=RiskProfileOut,
-    summary="Submit tolerance questionnaire and compute reconciled risk profile",
+    summary="Submit assessment and compute risk profile based on financial capacity",
 )
 async def assess_risk_profile(
     body: RiskAssessRequest,
     current_user: UserOut = Depends(get_current_user),
 ) -> RiskProfileOut:
     """
-    Validates tolerance responses, gathers user financials, computes capacity
-    and tolerance, blends them, generates an LLM explanation, and persists.
+    Evaluates financial situation and goals, extracts verified statement data,
+    computes capacity, generates explanation, and persists the risk profile.
     """
-    # 1. Validate questionnaire input
-    try:
-        score_risk_tolerance(body.tolerance_responses)
-    except RiskToleranceValidationError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    # 1. Optional questionnaire validation if responses provided
+    if body.tolerance_responses:
+        try:
+            score_risk_tolerance(body.tolerance_responses)
+        except RiskToleranceValidationError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            )
 
     # 2. Extract financials from existing monthly summaries
     summaries = await get_monthly_summaries(current_user.id)
     financial_inputs = _extract_financial_inputs(summaries)
 
-    # 3. Pure orchestration (includes LLM explanation generation)
+    decl_dict = body.financial_declaration.model_dump() if body.financial_declaration else None
+    goals_list = [g.model_dump() for g in body.goals] if body.goals else []
+
+    # 3. Pure orchestration
     profile_dict = build_risk_profile(
         user_id=str(current_user.id),
         tolerance_responses=body.tolerance_responses,
         financial_inputs=financial_inputs,
+        financial_declaration=decl_dict,
+        goals=goals_list,
     )
 
-    # 4. Save to MongoDB
+    # 4. Generate LLM explanation
+    explanation = generate_risk_explanation(
+        tolerance_score=profile_dict["tolerance_score"],
+        capacity_score=profile_dict["capacity_score"],
+        final_risk_score=profile_dict["final_risk_score"],
+        risk_category=profile_dict["final_category"],
+        mismatch=profile_dict["mismatch"],
+        used_tolerance_only=profile_dict["used_tolerance_only"],
+        confidence=profile_dict.get("confidence", "medium"),
+        binding_constraint=profile_dict.get("binding_constraint", "none"),
+        factor_scores=profile_dict.get("factor_scores"),
+    )
+    profile_dict["llm_explanation"] = explanation
+
+    # 5. Save to MongoDB
     saved_doc = await upsert_risk_profile(current_user.id, profile_dict)
     return RiskProfileOut(**saved_doc)
 
@@ -242,14 +389,17 @@ async def get_my_risk_profile(
 ) -> RiskProfileMeResponse:
     """
     Returns the stored risk profile for the current user.
-    If the user has not taken the questionnaire yet, returns has_profile=False
-    with HTTP 200 (not 404), allowing the UI to show the questionnaire prompt.
+    If the user has not completed assessment, returns has_profile=False with HTTP 200.
     """
-    doc = await get_current_risk_profile(current_user.id)
-    if not doc:
-        return RiskProfileMeResponse(has_profile=False, profile=None)
+    try:
+        doc = await get_current_risk_profile(current_user.id)
+        if not doc:
+            return RiskProfileMeResponse(has_profile=False, profile=None)
 
-    return RiskProfileMeResponse(
-        has_profile=True,
-        profile=RiskProfileOut(**doc),
-    )
+        return RiskProfileMeResponse(
+            has_profile=True,
+            profile=RiskProfileOut(**doc),
+        )
+    except Exception as exc:
+        logger.exception("Error serializing risk profile for user %s: %s", current_user.id, exc)
+        return RiskProfileMeResponse(has_profile=False, profile=None)

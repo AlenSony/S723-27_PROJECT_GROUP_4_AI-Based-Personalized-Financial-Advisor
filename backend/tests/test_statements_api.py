@@ -204,12 +204,10 @@ def test_upload_too_large_rejected(client, auth_headers):
 # Test 5: GET /result while status == "processing" → 409 Conflict
 # ---------------------------------------------------------------------------
 
-def test_result_while_processing_returns_409(client, auth_headers, registered_user, mongo_db):
-    import asyncio
+@pytest.mark.anyio
+async def test_result_while_processing_returns_409(client, auth_headers, registered_user, mongo_db):
     user_data, _ = registered_user
-    job_id = asyncio.get_event_loop().run_until_complete(
-        _inject_processing_job(user_data["id"])
-    )
+    job_id = await _inject_processing_job(user_data["id"])
     resp = client.get(f"/statements/result/{job_id}", headers=auth_headers)
     assert resp.status_code == 409
     assert "not ready" in resp.json()["detail"].lower() or "still being processed" in resp.json()["detail"].lower()

@@ -33,6 +33,10 @@ class ApiEndpoints {
   static const String riskAssess = '/risk-profile/assess';
   static const String riskMe = '/risk-profile/me';
 
+  // ── Dashboard V2 ──────────────────────────────────────────────────────────
+  static String dashboardSummary(String month) => '/api/v1/dashboard/summary?month=$month';
+  static String dashboardCashflow(String month) => '/api/v1/dashboard/cashflow?month=$month';
+
   // ── Market Analysis (Investment Analysis & Stock Discovery) ───────────────
   static const String marketOverview = '/market-analysis/overview';
   static const String marketCandidates = '/market-analysis/candidates';

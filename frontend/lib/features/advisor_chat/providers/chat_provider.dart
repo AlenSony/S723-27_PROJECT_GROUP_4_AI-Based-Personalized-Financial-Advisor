@@ -7,6 +7,7 @@
 /// Graceful fallback: if backend endpoints don't exist yet (404), the
 /// provider surfaces an "endpoint unavailable" flag so the UI can show
 /// a clear "Chat isn't available yet" state instead of a broken screen.
+library;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/api_endpoints.dart';
@@ -82,9 +83,8 @@ class ChatNotifier extends StateNotifier<ChatState> {
 
   /// System intro message shown at the start of every new conversation.
   static const _introContent =
-      'I can help explain your spending patterns and recommendations. '
-      'I don\'t provide specific investment or loan product advice — '
-      'for that, please consult a licensed advisor.';
+      'I can help explain your spending patterns and recommend loan schemes '
+      'based on your financial history.';
 
 
   /// Initialize chat state. Called when the chat screen opens.

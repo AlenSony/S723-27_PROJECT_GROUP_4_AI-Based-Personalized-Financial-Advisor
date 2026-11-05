@@ -9,15 +9,20 @@ import '../features/auth/providers/auth_provider.dart';
 import '../features/auth/screens/login_screen.dart';
 import '../features/auth/screens/signup_screen.dart';
 import '../features/dashboard/screens/dashboard_screen.dart';
+import '../features/dashboard/screens/cashflow_detail_screen.dart';
 import '../features/financial_summary/screens/financial_summary_screen.dart';
+import '../features/loan_based_recommendation_agent/screens/loans_screen.dart';
 import '../features/investments/screens/analysis_screen.dart';
 import '../features/investments/screens/investment_recommendations_screen.dart';
 import '../features/investments/screens/ticker_comparison_screen.dart';
 import '../features/investments/screens/ticker_detail_screen.dart';
 import '../features/monthly_report/screens/monthly_report_screen.dart';
 import '../features/profile/screens/profile_screen.dart';
+import '../features/risk_profile/screens/risk_profile_screen.dart';
 import '../features/risk_profile/screens/risk_questionnaire_screen.dart';
 import '../features/statement_upload/screens/statement_upload_screen.dart';
+
+import '../core/navigation/app_navigation_shell.dart';
 
 // Provider to expose the router, allowing it to react to auth state changes
 final routerProvider = Provider<GoRouter>((ref) {
@@ -54,15 +59,48 @@ final routerProvider = Provider<GoRouter>((ref) {
         name: 'signup',
         builder: (context, state) => const SignupScreen(),
       ),
-      GoRoute(
-        path: '/profile',
-        name: 'profile',
-        builder: (context, state) => const ProfileScreen(),
-      ),
-      GoRoute(
-        path: '/dashboard', // Kept for backwards compatibility if needed
-        name: 'dashboard',
-        builder: (context, state) => const DashboardScreen(),
+      StatefulShellRoute.indexedStack(
+        builder: (context, state, navigationShell) {
+          return AppNavigationShell(navigationShell: navigationShell);
+        },
+        branches: [
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/dashboard',
+                name: 'dashboard',
+                builder: (context, state) => const DashboardScreen(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/profile',
+                name: 'profile',
+                builder: (context, state) => const ProfileScreen(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/risk-profile',
+                name: 'riskProfile',
+                builder: (context, state) => const RiskProfileScreen(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/loans',
+                name: 'loans',
+                builder: (context, state) => const LoansScreen(),
+              ),
+            ],
+          ),
+        ],
       ),
       GoRoute(
         path: '/statement-upload',
@@ -100,6 +138,11 @@ final routerProvider = Provider<GoRouter>((ref) {
             recommendationTitle: extra?['recommendation_title'] as String?,
           );
         },
+      ),
+      GoRoute(
+        path: '/cashflow',
+        name: 'cashflow',
+        builder: (context, state) => const CashflowDetailScreen(),
       ),
       GoRoute(
         path: '/risk-questionnaire',

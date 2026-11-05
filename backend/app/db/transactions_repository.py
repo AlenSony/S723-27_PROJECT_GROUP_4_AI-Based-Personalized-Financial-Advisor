@@ -3,6 +3,7 @@ from pymongo import UpdateOne
 from bson import ObjectId
 
 from app.db.mongo import get_database
+from app.ml.rules import get_spend_type
 
 
 async def upsert_transactions(
@@ -48,8 +49,10 @@ async def upsert_transactions(
         }
         
         # Build the categorization fields
+        cat_str = txn.get("category", "Uncategorized")
         categorization_data = {
-            "category": txn.get("category", "Uncategorized"),
+            "category": cat_str,
+            "spend_type": get_spend_type(cat_str),
             "source": txn.get("source", "error"),
             "confidence": float(txn.get("confidence", 0.0)),
             "expense_pattern": txn.get("expense_pattern", "one_off"),
@@ -97,6 +100,13 @@ async def upsert_transactions(
                             "if": {"$lt": [{"$ifNull": ["$rules_version", "0.0.0"]}, rules_version]},
                             "then": categorization_data["category"],
                             "else": {"$ifNull": ["$category", categorization_data["category"]]}
+                        }
+                    },
+                    "spend_type": {
+                        "$cond": {
+                            "if": {"$lt": [{"$ifNull": ["$rules_version", "0.0.0"]}, rules_version]},
+                            "then": categorization_data["spend_type"],
+                            "else": {"$ifNull": ["$spend_type", categorization_data["spend_type"]]}
                         }
                     },
                     "source": {
@@ -199,3 +209,37 @@ async def get_transactions_by_job_id(user_id: ObjectId | str, job_id: str) -> li
         doc["transaction_id"] = doc.pop("_id")
         
     return docs
+
+
+async def get_sankey_data(user_id: ObjectId | str, month: str) -> dict:
+    """
+    Returns aggregated income and categorized expenses for a Sankey diagram.
+    """
+    if isinstance(user_id, str):
+        user_id = ObjectId(user_id)
+
+    db = get_database()
+    
+    pipeline = [
+        {
+            "$match": {
+                "user_id": user_id,
+                "date": {"$regex": f"^{month}"}
+            }
+        },
+        {
+            "$group": {
+                "_id": {
+                    "category": "$category",
+                    "is_expense": "$is_expense"
+                },
+                "total": {"$sum": "$amount"}
+            }
+        }
+    ]
+    
+    cursor = db.transactions.aggregate(pipeline)
+    results = await cursor.to_list(length=None)
+    
+    return {"data": results}
+

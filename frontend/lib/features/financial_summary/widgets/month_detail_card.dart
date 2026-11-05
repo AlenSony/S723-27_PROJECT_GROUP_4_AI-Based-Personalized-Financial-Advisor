@@ -3,6 +3,7 @@
 /// Collapsed: month label, total income, total expense (net_expense),
 /// savings amount, savings rate.
 /// Expanded: full bucket breakdown table with amounts and % of net_expense.
+library;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 

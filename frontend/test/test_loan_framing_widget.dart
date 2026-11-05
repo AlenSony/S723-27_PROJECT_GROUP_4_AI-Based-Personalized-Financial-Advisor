@@ -1,19 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:frontend/features/loan_based_recommendation_agent/models/loan_assessment.dart';
-import 'package:frontend/features/loan_based_recommendation_agent/screens/loan_assessment_screen.dart';
-
-/// Helper to wrap a widget in the required providers and router context.
-Widget _wrapWithApp(Widget child) {
-  return ProviderScope(
-    child: MaterialApp(
-      home: Scaffold(
-        body: SingleChildScrollView(child: child),
-      ),
-    ),
-  );
-}
 
 void main() {
   group('FramingOut model', () {

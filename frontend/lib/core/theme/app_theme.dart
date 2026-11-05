@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 
 import '../constants/app_colors.dart';
+import 'dashboard_theme_tokens.dart';
 
 class AppTheme {
   AppTheme._();
@@ -115,7 +116,7 @@ class AppTheme {
             fontWeight: FontWeight.w600,
           ),
           hintStyle: TextStyle(
-            color: Colors.white.withOpacity(0.4),
+            color: Colors.white.withValues(alpha: 0.4),
             fontSize: 14,
             fontWeight: FontWeight.w400,
           ),
@@ -143,6 +144,9 @@ class AppTheme {
             borderSide: const BorderSide(color: AppColors.error, width: 1.5),
           ),
         ),
+        extensions: const [
+          DashboardThemeTokens(),
+        ],
       );
 
   // ── Dark Theme ─────────────────────────────────────────────────────────────
@@ -224,7 +228,7 @@ class AppTheme {
             fontWeight: FontWeight.w600,
           ),
           hintStyle: TextStyle(
-            color: Colors.white.withOpacity(0.4),
+            color: Colors.white.withValues(alpha: 0.4),
             fontSize: 14,
             fontWeight: FontWeight.w400,
           ),
@@ -244,6 +248,9 @@ class AppTheme {
             borderSide: const BorderSide(color: AppColors.primaryLight, width: 1.5),
           ),
         ),
+        extensions: const [
+          DashboardThemeTokens.dark(),
+        ],
       );
 
   static TextTheme _textTheme(Color primary, Color secondary) => TextTheme(

@@ -20,6 +20,7 @@ class CategorizeRequest(BaseModel):
 
 class CategorizeResponse(BaseModel):
     category: str | None
+    spend_type: str | None = None
     source: str          # "rule" | "ml" | "needs_llm_fallback"
     confidence: float
     normalized_text: str

@@ -7,23 +7,20 @@ This module is consumed by:
     loan_recommendation.py) to add tonal context to loan verdicts.
   - The chat tools (app/ml/chat_tools.py) so the chatbot's narration
     can follow the same framing guidance.
-  - (Future) app/ml/recommendation_engine.py's surplus-allocation
-    waterfall step, via get_surplus_allocation_framing().
+  - The surplus allocation and financial planning modules.
 
-IMPORTANT: Nothing in this module changes WHAT a verdict is — it only
-controls HOW that verdict is communicated.  The loan math in
-loan_affordability.py is the sole authority on verdicts; this module
-only adds tonal context alongside them.
-
-Design principle: every framing hint is a deterministic table lookup,
-not something an LLM decides at narration time.  If a user reads a
-cautious-toned message, that tone is traceable to a specific table
-entry below.
+Defines the shared RiskContext structure passed to every consumer.
 """
 
 from __future__ import annotations
 
-from typing import Optional
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Union
+
+from .risk_tolerance_config import (
+    RULE_EMERGENCY_FUND_FIRST_BUFFER_MONTHS,
+    RULE_HIGH_DEBT_RATIO_THRESHOLD,
+)
 
 
 # ── Ordinal risk categories ─────────────────────────────────────────────────
@@ -33,37 +30,104 @@ RISK_CATEGORIES_ORDINAL = ["Conservative", "Moderate", "Aggressive"]
 
 DEFAULT_RISK_CATEGORY_WHEN_UNASSESSED = "Moderate"
 """When a user has not completed the risk questionnaire, framing defaults
-to Moderate — a neutral middle-ground rather than guessing that a person
-is more or less risk-tolerant than they've actually indicated.
+to Moderate — a neutral middle-ground."""
 
-Rationale: Conservative would add unnecessary alarm to borderline verdicts
-for users who might well turn out to be Moderate or Aggressive once
-assessed.  Aggressive would downplay caution for users who might turn out
-to be Conservative.  Moderate produces the most balanced, least presumptuous
-framing until we have real data."""
+
+# ── RiskContext Data Structure ──────────────────────────────────────────────
+
+@dataclass
+class RiskContext:
+    """Shared immutable risk context passed to all recommendation consumers."""
+
+    final_category: str = DEFAULT_RISK_CATEGORY_WHEN_UNASSESSED
+    final_score: float = 50.0
+    tolerance_score: float = 50.0
+    capacity_score: Optional[float] = None
+    confidence: str = "medium"  # "high" | "medium" | "low"
+    data_source: Dict[str, str] = field(default_factory=dict)
+    mismatch: bool = False
+    binding_constraint: str = "none"  # "tolerance" | "capacity" | "none"
+    buffer_months: Optional[float] = None
+    debt_ratio: Optional[float] = None
+    dependents: int = 0
+    has_health_insurance: bool = True
+    has_life_insurance: bool = True
+    goals: List[Dict[str, Any]] = field(default_factory=list)
+    profile_available: bool = True
+
+    @classmethod
+    def from_profile_doc(cls, doc: Optional[Dict[str, Any]]) -> "RiskContext":
+        """Build RiskContext from a MongoDB risk profile document."""
+        if not doc:
+            return cls(
+                final_category=DEFAULT_RISK_CATEGORY_WHEN_UNASSESSED,
+                profile_available=False,
+                confidence="low",
+            )
+
+        decl = doc.get("financial_declaration") or {}
+        evidence = doc.get("evidence") or {}
+        goals = doc.get("goals") or []
+
+        # Resolve buffer_months
+        buffer_months = evidence.get("emergency_fund_months")
+        if buffer_months is None and "liquid_savings" in decl and "essential_expenses" in decl:
+            ess = float(decl.get("essential_expenses", 0.0) or 0.0)
+            if ess > 0:
+                buffer_months = float(decl.get("liquid_savings", 0.0) or 0.0) / ess
+
+        # Resolve debt_ratio
+        debt_ratio = evidence.get("debt_to_income_ratio")
+        if debt_ratio is None and "monthly_emi" in decl and "monthly_income" in decl:
+            inc = float(decl.get("monthly_income", 0.0) or 0.0)
+            if inc > 0:
+                debt_ratio = float(decl.get("monthly_emi", 0.0) or 0.0) / inc
+
+        return cls(
+            final_category=doc.get("final_category", DEFAULT_RISK_CATEGORY_WHEN_UNASSESSED),
+            final_score=float(doc.get("final_risk_score", 50.0) or 50.0),
+            tolerance_score=float(doc.get("tolerance_score", 50.0) or 50.0),
+            capacity_score=doc.get("capacity_score"),
+            confidence=doc.get("confidence", "medium"),
+            data_source=doc.get("data_source", {}),
+            mismatch=bool(doc.get("mismatch", False)),
+            binding_constraint=doc.get("binding_constraint", "none"),
+            buffer_months=buffer_months,
+            debt_ratio=debt_ratio,
+            dependents=int(decl.get("dependents", 0) or 0),
+            has_health_insurance=bool(decl.get("has_health_insurance", True)),
+            has_life_insurance=bool(decl.get("has_life_insurance", True)),
+            goals=goals,
+            profile_available=True,
+        )
+
+    def to_sanitized_prompt_dict(self) -> Dict[str, Any]:
+        """Convert to a non-sensitive dictionary safe for LLM prompt injection."""
+        return {
+            "risk_category": self.final_category,
+            "confidence": self.confidence,
+            "emergency_fund_priority": bool(
+                self.buffer_months is not None
+                and self.buffer_months < RULE_EMERGENCY_FUND_FIRST_BUFFER_MONTHS
+            ),
+            "high_debt_burden": bool(
+                self.debt_ratio is not None
+                and self.debt_ratio >= RULE_HIGH_DEBT_RATIO_THRESHOLD
+            ),
+            "mismatch": self.mismatch,
+            "binding_constraint": self.binding_constraint,
+            "goals_summary": [
+                {
+                    "goal_type": g.get("goal_type"),
+                    "horizon_years": g.get("horizon_years"),
+                    "effective_category": g.get("effective_category", self.final_category),
+                }
+                for g in self.goals
+            ],
+        }
 
 
 # ── Loan verdict framing table ──────────────────────────────────────────────
-#
-# ASYMMETRY RULE (deliberate design choice, not an oversight):
-#
-#   - "recommended" and "not_recommended" are UNAMBIGUOUS verdicts.  The
-#     FOIR math has already spoken clearly: the loan is either clearly
-#     affordable or clearly not.  Risk appetite should NOT change how
-#     firmly these are communicated — a recommended loan is recommended
-#     regardless of whether the user is Conservative or Aggressive, and
-#     a not_recommended loan is not advisable regardless of appetite.
-#     All three category entries for each of these verdicts are therefore
-#     intentionally near-identical.
-#
-#   - "consider_with_caution" is the GENUINELY AMBIGUOUS verdict (FOIR
-#     between 40% and 50%).  This is where risk category meaningfully
-#     changes the framing: a Conservative user should hear more caution,
-#     an Aggressive user should hear that it's borderline but within a
-#     range they might be comfortable with.
-#
-#   If you notice two categories producing similar framing for
-#   "recommended" or "not_recommended", that is by design per above.
 
 LOAN_VERDICT_FRAMING: dict[tuple[str, str], str] = {
     # ── recommended (unambiguous positive — consistent across categories) ──
@@ -100,9 +164,6 @@ LOAN_VERDICT_FRAMING: dict[tuple[str, str], str] = {
     ),
 
     # ── not_recommended (unambiguous negative — consistent across categories)
-    # A hard "no" from the FOIR math should not be softened by risk appetite.
-    # Risk category may soften or sharpen CAUTIOUS framing, but must never
-    # change how firmly a not_recommended verdict is communicated.
     ("not_recommended", "Conservative"): (
         "State clearly that this loan is not advisable right now regardless "
         "of risk appetite — a not_recommended verdict reflects the numbers "
@@ -124,13 +185,9 @@ _INSUFFICIENT_DATA_FRAMING_HINT = (
     "Explain that not enough financial data is available yet to assess "
     "affordability — do not apply any risk-based tone."
 )
-"""Framing hint for the 'insufficient_data' verdict.  This is handled
-as a special case (not in the table) because insufficient data means
-the verdict itself is indeterminate — risk-based tonal variation would
-be meaningless."""
 
 
-# ── Surplus allocation framing (stub for future recommendation engine) ──────
+# ── Surplus allocation framing ──────────────────────────────────────────────
 
 _SURPLUS_ALLOCATION_FRAMING: dict[str, str] = {
     "Conservative": (
@@ -157,105 +214,127 @@ _SURPLUS_ALLOCATION_FRAMING: dict[str, str] = {
 
 def get_loan_verdict_framing(
     verdict: str,
-    risk_category: str | None,
+    risk_category_or_context: Union[str, RiskContext, None] = None,
 ) -> dict:
-    """Look up the framing hint for a (verdict, risk_category) pair.
+    """Look up the framing hint for a (verdict, risk_category/context) pair.
 
     Parameters
     ----------
     verdict : str
         One of "recommended", "consider_with_caution", "not_recommended",
         or "insufficient_data".
-    risk_category : str | None
-        The user's final_category from their risk profile, or None if
-        the user has never completed the risk questionnaire.
-
-    Returns
-    -------
-    dict
-        {
-            "framing_hint": str,
-            "risk_category_used": str,
-            "risk_profile_available": bool,
-        }
+    risk_category_or_context : str | RiskContext | None
+        The user's RiskContext, final_category string, or None if unassessed.
     """
-    # Resolve risk category
-    if risk_category is None:
+    if isinstance(risk_category_or_context, RiskContext):
+        context = risk_category_or_context
+        resolved_category = context.final_category
+        profile_available = context.profile_available
+    elif isinstance(risk_category_or_context, str):
+        resolved_category = risk_category_or_context
+        profile_available = True
+        context = RiskContext(final_category=resolved_category, profile_available=True)
+    else:
         resolved_category = DEFAULT_RISK_CATEGORY_WHEN_UNASSESSED
         profile_available = False
-    else:
-        resolved_category = risk_category
-        profile_available = True
+        context = RiskContext(final_category=resolved_category, profile_available=False)
 
-    # Special case: insufficient_data — risk category is irrelevant
+    # Special case: insufficient_data
     if verdict == "insufficient_data":
         return {
             "framing_hint": _INSUFFICIENT_DATA_FRAMING_HINT,
             "risk_category_used": resolved_category,
             "risk_profile_available": profile_available,
+            "emergency_fund_priority": False,
+            "high_debt_warning": False,
+            "confidence": context.confidence,
+            "binding_constraint": context.binding_constraint,
         }
 
     # Standard lookup
-    framing_hint = LOAN_VERDICT_FRAMING.get(
+    base_hint = LOAN_VERDICT_FRAMING.get(
         (verdict, resolved_category),
-        # Defensive fallback — should never happen with valid inputs
         f"Present the '{verdict}' verdict neutrally.",
     )
 
+    hint_additions: List[str] = []
+    emergency_fund_priority = False
+    high_debt_warning = False
+
+    if context.buffer_months is not None and context.buffer_months < RULE_EMERGENCY_FUND_FIRST_BUFFER_MONTHS:
+        emergency_fund_priority = True
+        hint_additions.append(
+            "Note: Liquid savings cover less than 3 months of essential expenses; "
+            "building an emergency fund must take priority before taking on new financial risks."
+        )
+
+    if context.debt_ratio is not None and context.debt_ratio >= RULE_HIGH_DEBT_RATIO_THRESHOLD:
+        high_debt_warning = True
+        hint_additions.append(
+            "Note: Existing debt obligations are high (>=40% of income); "
+            "emphasize affordability and debt reduction, and advise against additional leverage."
+        )
+
+    if context.confidence == "low" and profile_available:
+        hint_additions.append(
+            "Note: Based on declared financial facts; statement verification will refine this assessment."
+        )
+
+    if context.mismatch and context.binding_constraint != "none":
+        hint_additions.append(
+            f"Note: Risk {context.binding_constraint} is the binding constraint."
+        )
+
+    final_hint = f"{base_hint} {' '.join(hint_additions)}".strip()
+
     return {
-        "framing_hint": framing_hint,
+        "framing_hint": final_hint,
         "risk_category_used": resolved_category,
         "risk_profile_available": profile_available,
+        "emergency_fund_priority": emergency_fund_priority,
+        "high_debt_warning": high_debt_warning,
+        "confidence": context.confidence,
+        "binding_constraint": context.binding_constraint,
     }
 
 
 def get_surplus_allocation_framing(
-    risk_category: str | None,
+    risk_category_or_context: Union[str, RiskContext, None],
 ) -> dict:
-    """Return framing guidance for surplus-allocation language.
-
-    STUB FOR FUTURE USE by app/ml/recommendation_engine.py's
-    surplus-allocation waterfall step (not yet built).  This function
-    exists now so that future module has a defined, tested contract
-    to call, but nothing in this task actually invokes it.
-
-    Intended call site: the recommendation engine's surplus-allocation
-    step will call this after determining how much surplus the user has,
-    to decide the TONE of the allocation suggestions (not the
-    allocations themselves — those are computed deterministically).
-
-    Parameters
-    ----------
-    risk_category : str | None
-        The user's final_category, or None if unassessed.
-
-    Returns
-    -------
-    dict
-        {
-            "framing_hint": str,
-            "risk_category_used": str,
-            "risk_profile_available": bool,
-        }
-        Same return shape as get_loan_verdict_framing() for consistency,
-        since both will likely be consumed similarly once the
-        recommendation engine exists.
-    """
-    if risk_category is None:
+    """Return framing guidance for surplus-allocation language."""
+    if isinstance(risk_category_or_context, RiskContext):
+        context = risk_category_or_context
+        resolved_category = context.final_category
+        profile_available = context.profile_available
+    elif isinstance(risk_category_or_context, str):
+        resolved_category = risk_category_or_context
+        profile_available = True
+        context = RiskContext(final_category=resolved_category, profile_available=True)
+    else:
         resolved_category = DEFAULT_RISK_CATEGORY_WHEN_UNASSESSED
         profile_available = False
-    else:
-        resolved_category = risk_category
-        profile_available = True
+        context = RiskContext(final_category=resolved_category, profile_available=False)
 
     framing_hint = _SURPLUS_ALLOCATION_FRAMING.get(
         resolved_category,
-        # Defensive fallback
         "Use balanced language for surplus allocation guidance.",
+    )
+
+    emergency_fund_priority = bool(
+        context.buffer_months is not None
+        and context.buffer_months < RULE_EMERGENCY_FUND_FIRST_BUFFER_MONTHS
+    )
+    high_debt_warning = bool(
+        context.debt_ratio is not None
+        and context.debt_ratio >= RULE_HIGH_DEBT_RATIO_THRESHOLD
     )
 
     return {
         "framing_hint": framing_hint,
         "risk_category_used": resolved_category,
         "risk_profile_available": profile_available,
+        "emergency_fund_priority": emergency_fund_priority,
+        "high_debt_warning": high_debt_warning,
+        "confidence": context.confidence,
+        "binding_constraint": context.binding_constraint,
     }
