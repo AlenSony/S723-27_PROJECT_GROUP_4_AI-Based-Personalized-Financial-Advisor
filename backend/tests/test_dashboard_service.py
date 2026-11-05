@@ -145,6 +145,18 @@ def test_calculate_trend():
     assert widget.history[0].net_savings == Decimal("30000.00")
 
 
+def test_calculate_trend_with_none_savings_rate():
+    summaries = [
+        {"month": "2026-06", "total_income": 80000.0, "net": 50000.0, "savings_rate": None},
+        {"month": "2026-07", "total_income": 0.0, "net": 0.0, "savings_rate": None},
+    ]
+    widget = calculate_trend(summaries, limit=6)
+    assert widget.status == "ok"
+    assert len(widget.history) == 2
+    assert widget.history[0].savings_rate == 37.5
+    assert widget.history[1].savings_rate == 0.0
+
+
 def test_calculate_debt_load():
     txns = [
         {"category": "EMI", "debit_amount": 18000.0, "description": "HDFC Home Loan"},

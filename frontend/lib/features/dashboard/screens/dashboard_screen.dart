@@ -976,7 +976,7 @@ class DashboardScreen extends ConsumerWidget {
             data: (overview) {
               final bench = overview.benchmark;
               final regime = overview.marketRegime ?? 'Uncertain';
-              final isPositive = (bench?.changePercent ?? 0) >= 0;
+              final isPositive = (bench?.changePct ?? 0) >= 0;
 
               return Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1002,7 +1002,7 @@ class DashboardScreen extends ConsumerWidget {
                           ),
                           if (bench?.latestValue != null)
                             Text(
-                              '${CurrencyFormatter.formatRupees(bench!.latestValue!, showDecimals: true)} (${isPositive ? '+' : ''}${bench.changePercent?.toStringAsFixed(2)}%)',
+                              '${CurrencyFormatter.formatRupees(bench!.latestValue!, showDecimals: true)} (${isPositive ? '+' : ''}${bench.changePct?.toStringAsFixed(2)}%)',
                               style: tokens.bodySmall.copyWith(
                                 fontWeight: FontWeight.w700,
                                 color: isPositive ? tokens.positive : tokens.negative,
@@ -1279,7 +1279,7 @@ class DashboardScreen extends ConsumerWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Score: ${p.finalRiskScore.toStringAsFixed(0)} / 100',
+                      'Score: ${p.finalRiskScore?.toStringAsFixed(0) ?? '--'} / 100',
                       style: tokens.bodySmall,
                     ),
                     const SizedBox(height: 12),
