@@ -1012,24 +1012,44 @@ class DashboardScreen extends ConsumerWidget {
                       ),
                     ],
                   ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: tokens.surface,
-                      borderRadius: BorderRadius.circular(tokens.pillRadius),
-                      border: Border.all(color: tokens.border),
-                    ),
-                    child: Text(
-                      'Regime: $regime',
-                      style: tokens.labelPill.copyWith(color: tokens.ink),
-                    ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: tokens.surface,
+                          borderRadius: BorderRadius.circular(tokens.pillRadius),
+                          border: Border.all(color: tokens.border),
+                        ),
+                        child: Text(
+                          'Regime: $regime',
+                          style: tokens.labelPill.copyWith(color: tokens.ink),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        overview.isDemoMode
+                            ? 'Demo (illustrative)'
+                            : overview.dataFreshness == 'stale'
+                                ? 'Stale snapshot'
+                                : 'Live market data',
+                        style: tokens.bodySmall.copyWith(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: overview.isDemoMode || overview.dataFreshness == 'stale'
+                              ? tokens.warning
+                              : tokens.positive,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               );
             },
             loading: () => const LinearProgressIndicator(minHeight: 2),
             error: (_, __) => Text(
-              'Market data in illustrative demo mode',
+              'Market data unavailable',
               style: tokens.bodySmall,
             ),
           ),
@@ -1042,6 +1062,7 @@ class DashboardScreen extends ConsumerWidget {
           recommendationsAsync.when(
             data: (recs) {
               final surplus = recs.surplus.monthlySurplus;
+              final hasPositiveSurplus = recs.surplus.sufficientData && surplus > 0;
               final topStocks = recs.recommendations.take(3).toList();
               final allocations = recs.allocation.allocations;
 
@@ -1051,27 +1072,45 @@ class DashboardScreen extends ConsumerWidget {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        'Personalized Portfolio Allocation',
-                        style: tokens.titleSmall,
+                      Expanded(
+                        child: Text(
+                          'Personalized Portfolio Allocation',
+                          style: tokens.titleSmall,
+                        ),
                       ),
                       Text(
-                        'Monthly Surplus: ${CurrencyFormatter.formatRupees(surplus)}',
+                        hasPositiveSurplus
+                            ? 'Monthly Surplus: ${CurrencyFormatter.formatRupees(surplus)}'
+                            : 'Illustrative (per ₹10,000)',
                         style: tokens.titleSmall.copyWith(
                           fontWeight: FontWeight.w700,
-                          color: tokens.positive,
+                          color: hasPositiveSurplus ? tokens.positive : tokens.inkSecondary,
                         ),
                       ),
                     ],
                   ),
+                  if (!hasPositiveSurplus) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      !recs.surplus.sufficientData
+                          ? 'Upload bank statements to compute your exact monthly surplus. Showing target split per ₹10,000:'
+                          : recs.surplus.emergencyFundStatus == 'inadequate'
+                              ? 'Prioritise building your 3-month emergency reserve first. Target split once ready (per ₹10,000):'
+                              : 'No monthly surplus detected this month. Showing target split per ₹10,000:',
+                      style: tokens.bodySmall.copyWith(color: tokens.inkSecondary),
+                    ),
+                  ],
                   const SizedBox(height: 10),
 
-                  // Allocation Percentage Chips
+                  // Allocation Percentage Chips (never show broken ₹0 chips)
                   if (allocations.isNotEmpty) ...[
                     Wrap(
                       spacing: 8,
                       runSpacing: 6,
                       children: allocations.map((a) {
+                        final displayAmt = hasPositiveSurplus
+                            ? CurrencyFormatter.formatRupees(a.monthlyAmount)
+                            : '${CurrencyFormatter.formatRupees(10000.0 * a.weightPct / 100.0)} / ₹10K';
                         return Container(
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                           decoration: BoxDecoration(
@@ -1080,10 +1119,10 @@ class DashboardScreen extends ConsumerWidget {
                             border: Border.all(color: tokens.border),
                           ),
                           child: Text(
-                            '${a.assetClass}: ${a.weightPct.toStringAsFixed(0)}% (${CurrencyFormatter.formatRupees(a.monthlyAmount)})',
+                            '${a.assetClass}: ${a.weightPct.toStringAsFixed(0)}% ($displayAmt)',
                             style: tokens.bodySmall.copyWith(
                               fontWeight: FontWeight.w600,
-                              color: tokens.inkSecondary,
+                              color: tokens.ink,
                             ),
                           ),
                         );

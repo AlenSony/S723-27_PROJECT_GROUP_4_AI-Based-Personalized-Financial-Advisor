@@ -193,3 +193,29 @@ class TestRecommendationEngine:
         assert "Bull" in fallback_text
         assert "Tata Consultancy Services" in fallback_text
         assert "not constitute investment advice" in fallback_text
+    def test_narrative_hash_deterministic_and_cached(self, monkeypatch):
+            from app.services.recommendation_engine import (
+                _compute_narrative_hash,
+                _generate_narrative,
+                _NARRATIVE_CACHE,
+            )
+
+            _NARRATIVE_CACHE.clear()
+            monkeypatch.delenv("GROQ_API_KEY", raising=False)
+
+            result_dummy = {
+                "surplus": {"monthly_surplus": 20000.0, "emergency_fund_status": "adequate", "sufficient_data": True},
+                "regime": {"regime": "Bull"},
+                "allocation": {
+                    "risk_category_used": "Moderate",
+                    "allocations": [{"asset_class": "Large-Cap Equity", "weight_pct": 45.0}],
+                },
+                "recommendations": [{"symbol": "TCS.NS", "name": "TCS", "personalized_score": 82.0, "suitability_status": "suitable"}],
+            }
+            h1 = _compute_narrative_hash(result_dummy)
+            h2 = _compute_narrative_hash(result_dummy)
+            assert h1 == h2
+
+            n1 = _generate_narrative(result_dummy)
+            assert h1 in _NARRATIVE_CACHE
+            assert _generate_narrative(result_dummy) == n1

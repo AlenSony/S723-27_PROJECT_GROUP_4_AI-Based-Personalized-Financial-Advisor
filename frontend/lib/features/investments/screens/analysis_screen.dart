@@ -69,7 +69,7 @@ class _AnalysisScreenState extends ConsumerState<AnalysisScreen> {
     final comparison = ref.watch(comparisonProvider);
 
     return Scaffold(
-      backgroundColor: Colors.grey.shade50,
+      backgroundColor: Theme.of(context).colorScheme.surface,
       appBar: AppBar(
         title: Text(
           'Stock Discovery',
@@ -217,7 +217,7 @@ class _AnalysisScreenState extends ConsumerState<AnalysisScreen> {
                       contentPadding: const EdgeInsets.symmetric(
                           horizontal: 16, vertical: 12),
                       filled: true,
-                      fillColor: Colors.white,
+                      fillColor: Theme.of(context).colorScheme.surfaceContainerLow,
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
                         borderSide:
@@ -435,20 +435,15 @@ class _MarketOverviewCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final colorScheme = Theme.of(context).colorScheme;
     final bench = overview.benchmark;
 
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: colorScheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-              color: Colors.black.withOpacity(0.04),
-              blurRadius: 16,
-              offset: const Offset(0, 6)),
-        ],
-        border: Border.all(color: Colors.grey.shade100, width: 1.5),
+        border: Border.all(color: colorScheme.outlineVariant, width: 1),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -478,15 +473,15 @@ class _MarketOverviewCard extends StatelessWidget {
                       Text(bench.name,
                           style: textTheme.bodySmall?.copyWith(
                               fontWeight: FontWeight.w600,
-                              color: AppColors.textMuted)),
+                              color: colorScheme.onSurfaceVariant)),
                       const SizedBox(height: 4),
                       bench.latestValue != null
                           ? Text(
                               NumberFormat('#,##,##0.00').format(bench.latestValue),
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontSize: 22,
                                   fontWeight: FontWeight.w800,
-                                  color: AppColors.textPrimary,
+                                  color: colorScheme.onSurface,
                                   fontFeatures: AppColors.tabularFigures),
                             )
                           : const DataUnavailableChip(),
@@ -524,7 +519,7 @@ class _MarketOverviewCard extends StatelessWidget {
             Text(
               'Last updated: ${formatTimestamp(overview.lastScanAt)}',
               style: textTheme.bodySmall
-                  ?.copyWith(color: AppColors.textMuted),
+                  ?.copyWith(color: colorScheme.onSurfaceVariant),
             ),
           ],
           // Warnings
@@ -539,7 +534,7 @@ class _MarketOverviewCard extends StatelessWidget {
                   Expanded(
                     child: Text(w,
                         style: TextStyle(
-                            fontSize: 11, color: Colors.orange.shade800)),
+                            fontSize: 11, color: Colors.orange.shade700)),
                   ),
                 ],
               ),
@@ -557,20 +552,21 @@ class _StatCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     return Expanded(
       child: Column(
         children: [
           Text(value,
-              style: const TextStyle(
+              style: TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.w800,
-                  color: AppColors.textPrimary,
+                  color: colorScheme.onSurface,
                   fontFeatures: AppColors.tabularFigures)),
           const SizedBox(height: 2),
           Text(label,
-              style: const TextStyle(
+              style: TextStyle(
                   fontSize: 10,
-                  color: AppColors.textMuted,
+                  color: colorScheme.onSurfaceVariant,
                   fontWeight: FontWeight.w500)),
         ],
       ),
@@ -598,8 +594,9 @@ class _CandidateCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = candidate;
     final textTheme = Theme.of(context).textTheme;
+    final colorScheme = Theme.of(context).colorScheme;
     final borderColor =
-        isSelected ? AppColors.primary : Colors.grey.shade200;
+        isSelected ? colorScheme.primary : colorScheme.outlineVariant;
 
     return InkWell(
       onTap: onTap,
@@ -608,15 +605,9 @@ class _CandidateCard extends StatelessWidget {
         duration: const Duration(milliseconds: 200),
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: colorScheme.surfaceContainerLow,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(color: borderColor, width: isSelected ? 2 : 1),
-          boxShadow: [
-            BoxShadow(
-                color: Colors.black.withOpacity(0.03),
-                blurRadius: 8,
-                offset: const Offset(0, 3)),
-          ],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -671,12 +662,12 @@ class _CandidateCard extends StatelessWidget {
                   Text(
                     c.currency == 'INR'
                         ? '₹${NumberFormat('#,##,##0.00').format(c.latestPrice)}'
-                        : NumberFormat.currency(symbol: c.currency + ' ')
+                        : NumberFormat.currency(symbol: '${c.currency} ')
                             .format(c.latestPrice),
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.w800,
-                      color: AppColors.textPrimary,
+                      color: colorScheme.onSurface,
                       fontFeatures: AppColors.tabularFigures,
                     ),
                   )
@@ -857,10 +848,14 @@ class _FilterChip extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
-          color: active ? AppColors.primary.withOpacity(0.08) : Colors.white,
+          color: active
+              ? Theme.of(context).colorScheme.primaryContainer
+              : Theme.of(context).colorScheme.surfaceContainerLow,
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: active ? AppColors.primary.withOpacity(0.3) : Colors.grey.shade300,
+            color: active
+                ? Theme.of(context).colorScheme.primary
+                : Theme.of(context).colorScheme.outlineVariant,
           ),
         ),
         child: Row(

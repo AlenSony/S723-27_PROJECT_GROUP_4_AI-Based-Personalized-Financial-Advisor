@@ -332,6 +332,7 @@ class _SurplusBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final hasPositiveSurplus = surplus.sufficientData && surplus.monthlySurplus > 0;
 
     Color statusColor;
     IconData statusIcon;
@@ -339,17 +340,17 @@ class _SurplusBanner extends StatelessWidget {
 
     switch (surplus.emergencyFundStatus) {
       case 'adequate':
-        statusColor = Colors.green;
+        statusColor = Colors.green.shade700;
         statusIcon = Icons.check_circle;
         statusText = 'Emergency fund adequate';
       case 'inadequate':
-        statusColor = Colors.red;
+        statusColor = Colors.red.shade700;
         statusIcon = Icons.warning;
-        statusText = 'Build emergency fund first';
+        statusText = 'Build 3-month emergency reserve first';
       default:
-        statusColor = Colors.grey;
+        statusColor = theme.colorScheme.onSurfaceVariant;
         statusIcon = Icons.help_outline;
-        statusText = 'Emergency fund status unknown';
+        statusText = 'Upload statements to verify emergency reserve';
     }
 
     return Card(
@@ -363,12 +364,16 @@ class _SurplusBanner extends StatelessWidget {
                     color: theme.colorScheme.onSurfaceVariant)),
             const SizedBox(height: 4),
             Text(
-              surplus.sufficientData
-                  ? '₹${surplus.monthlySurplus.toStringAsFixed(0)}'
-                  : 'Insufficient data',
-              style: theme.textTheme.headlineMedium?.copyWith(
+              hasPositiveSurplus
+                  ? '₹${surplus.monthlySurplus.toStringAsFixed(0)} / month'
+                  : !surplus.sufficientData
+                      ? 'Statement data needed'
+                      : surplus.emergencyFundStatus == 'inadequate'
+                          ? 'Paused — prioritise emergency reserve'
+                          : 'No monthly surplus available',
+              style: theme.textTheme.headlineSmall?.copyWith(
                 fontWeight: FontWeight.bold,
-                color: surplus.monthlySurplus > 0
+                color: hasPositiveSurplus
                     ? theme.colorScheme.primary
                     : theme.colorScheme.onSurface,
               ),
@@ -381,7 +386,8 @@ class _SurplusBanner extends StatelessWidget {
                 Flexible(
                   child: Text(statusText,
                       style: theme.textTheme.bodySmall?.copyWith(
-                          color: statusColor)),
+                          color: statusColor,
+                          fontWeight: FontWeight.w600)),
                 ),
                 if (surplus.emergencyMonthsCovered != null) ...[
                   const SizedBox(width: 8),
@@ -396,6 +402,30 @@ class _SurplusBanner extends StatelessWidget {
                 ],
               ],
             ),
+            if (!hasPositiveSurplus) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      !surplus.sufficientData
+                          ? 'Upload at least 3 months of bank statements so we can calculate your exact investable surplus. Below is an illustrative split per ₹10,000.'
+                          : 'While your investable surplus is ₹0, you can review the illustrative target split per ₹10,000 below.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  if (!surplus.sufficientData) ...[
+                    const SizedBox(width: 8),
+                    FilledButton.tonal(
+                      onPressed: () => context.push('/statements'),
+                      child: const Text('Upload'),
+                    ),
+                  ],
+                ],
+              ),
+            ],
           ],
         ),
       ),
@@ -413,15 +443,15 @@ class _RegimeCard extends StatelessWidget {
   Color _regimeColor() {
     switch (regime.regime) {
       case 'Bull':
-        return Colors.green;
+        return Colors.green.shade700;
       case 'Bear':
-        return Colors.red;
+        return Colors.red.shade700;
       case 'Sideways':
-        return Colors.blue;
+        return Colors.blue.shade700;
       case 'Volatile':
-        return Colors.orange;
+        return Colors.orange.shade800;
       default:
-        return Colors.grey;
+        return Colors.grey.shade700;
     }
   }
 
@@ -447,11 +477,12 @@ class _RegimeCard extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Container(
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: color.withOpacity(0.15),
+                color: color.withValues(alpha: 0.15),
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Icon(_regimeIcon(), color: color, size: 24),
@@ -469,20 +500,22 @@ class _RegimeCard extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(
                             horizontal: 8, vertical: 2),
                         decoration: BoxDecoration(
-                          color: color.withOpacity(0.2),
+                          color: color.withValues(alpha: 0.18),
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: Text(regime.regime,
                             style: TextStyle(
-                                fontWeight: FontWeight.w600,
+                                fontWeight: FontWeight.w700,
                                 color: color,
                                 fontSize: 13)),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  Text(regime.description,
-                      style: Theme.of(context).textTheme.bodySmall),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Why this regime: ${regime.description}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 ],
               ),
             ),
@@ -510,15 +543,46 @@ class _AllocationSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isIllustrative = allocation.totalMonthly <= 0;
+    final baseAmount = isIllustrative ? 10000.0 : allocation.totalMonthly;
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Recommended Allocation',
-                style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.bold)),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text('Recommended Allocation',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.bold)),
+                if (isIllustrative)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.secondaryContainer,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      'Illustrative: per ₹10,000',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: theme.colorScheme.onSecondaryContainer,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Why this allocation: Tailored for a ${allocation.riskCategoryUsed} profile adjusted for the ${allocation.regimeUsed} market regime.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
             const SizedBox(height: 12),
 
             // Stacked bar
@@ -540,10 +604,16 @@ class _AllocationSection extends StatelessWidget {
             ),
             const SizedBox(height: 12),
 
-            // Legend
+            // Legend (high-contrast amounts; illustrative per ₹10,000 when surplus is 0)
             ...allocation.allocations.map((a) {
               final color =
                   _bucketColors[a.assetClass] ?? Colors.grey.shade400;
+              final shownAmount = isIllustrative
+                  ? (baseAmount * a.weightPct / 100.0)
+                  : a.monthlyAmount;
+              final amountLabel = isIllustrative
+                  ? '₹${shownAmount.toStringAsFixed(0)} / ₹10K'
+                  : '₹${shownAmount.toStringAsFixed(0)}';
               return Padding(
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Row(
@@ -559,15 +629,19 @@ class _AllocationSection extends StatelessWidget {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(a.assetClass,
-                          style: theme.textTheme.bodySmall),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurface,
+                              fontWeight: FontWeight.w500)),
                     ),
                     Text('${a.weightPct.toStringAsFixed(1)}%',
                         style: theme.textTheme.bodySmall?.copyWith(
-                            fontWeight: FontWeight.w600)),
+                            color: theme.colorScheme.onSurface,
+                            fontWeight: FontWeight.w700)),
                     const SizedBox(width: 12),
-                    Text('₹${a.monthlyAmount.toStringAsFixed(0)}',
+                    Text(amountLabel,
                         style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.primary)),
+                            color: theme.colorScheme.onSurface,
+                            fontWeight: FontWeight.w700)),
                   ],
                 ),
               );
@@ -785,20 +859,34 @@ class _ScorePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final isPrimary = color == colorScheme.primary;
+    final bgColor = isPrimary
+        ? colorScheme.primaryContainer
+        : colorScheme.tertiaryContainer;
+    final fgColor = isPrimary
+        ? colorScheme.onPrimaryContainer
+        : colorScheme.onTertiaryContainer;
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.1),
+        color: bgColor,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Text('$label: ',
-              style: TextStyle(fontSize: 10, color: color.withOpacity(0.8))),
+              style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: fgColor)),
           Text('$value/100',
               style: TextStyle(
-                  fontSize: 11, fontWeight: FontWeight.w700, color: color)),
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: fgColor)),
         ],
       ),
     );
@@ -827,6 +915,12 @@ class _NonEquityCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isZero = guidance.monthlyAmount <= 0;
+    final illustrativeAmt = 10000.0 * guidance.weightPct / 100.0;
+    final amountStr = isZero
+        ? '₹${illustrativeAmt.toStringAsFixed(0)} / ₹10K'
+        : '₹${guidance.monthlyAmount.toStringAsFixed(0)}';
+
     return Card(
       child: ListTile(
         leading: Icon(_assetIcon(), color: theme.colorScheme.tertiary),
@@ -837,12 +931,14 @@ class _NonEquityCard extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            Text('₹${guidance.monthlyAmount.toStringAsFixed(0)}',
+            Text(amountStr,
                 style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: theme.colorScheme.primary)),
+                    fontWeight: FontWeight.w700,
+                    color: theme.colorScheme.onSurface)),
             Text('${guidance.weightPct.toStringAsFixed(1)}%',
-                style: theme.textTheme.bodySmall),
+                style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600)),
           ],
         ),
       ),

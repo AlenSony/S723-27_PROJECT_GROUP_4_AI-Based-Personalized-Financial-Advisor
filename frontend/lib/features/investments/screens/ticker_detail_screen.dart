@@ -32,7 +32,7 @@ class TickerDetailScreen extends ConsumerWidget {
     final analysisAsync = ref.watch(tickerDetailProvider(symbol));
 
     return Scaffold(
-      backgroundColor: Colors.grey.shade50,
+      backgroundColor: Theme.of(context).colorScheme.surface,
       appBar: AppBar(
         title: Text(
           symbol.replaceAll('.NS', '').replaceAll('.BO', ''),
@@ -133,10 +133,10 @@ class _TickerDetailBody extends ConsumerWidget {
                       child: analysis.latestPrice != null
                           ? Text(
                               '₹${NumberFormat('#,##,##0.00').format(analysis.latestPrice)}',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 32,
                                 fontWeight: FontWeight.w900,
-                                color: AppColors.textPrimary,
+                                color: Theme.of(context).colorScheme.onSurface,
                                 fontFeatures: AppColors.tabularFigures,
                               ),
                             )
@@ -588,9 +588,10 @@ class _PriceLineChart extends StatelessWidget {
                 showTitles: true,
                 reservedSize: 60,
                 getTitlesWidget: (val, _) => Text(
-                  formatINRCompact(val, includeSymbol: false),
-                  style: const TextStyle(
-                      fontSize: 9, color: AppColors.textMuted),
+                  formatPriceAxis(val, includeSymbol: false),
+                  style: TextStyle(
+                      fontSize: 9,
+                      color: colorScheme.onSurfaceVariant),
                 ),
               ),
             ),
@@ -765,20 +766,21 @@ class _MetricBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final colorScheme = Theme.of(context).colorScheme;
     final content = Container(
       width: (MediaQuery.of(context).size.width - 64) / 3,
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Colors.grey.shade50,
+        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: colorScheme.outlineVariant),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(label,
-              style:
-                  textTheme.bodySmall?.copyWith(color: AppColors.textMuted),
+              style: textTheme.bodySmall
+                  ?.copyWith(color: colorScheme.onSurfaceVariant),
               maxLines: 1,
               overflow: TextOverflow.ellipsis),
           const SizedBox(height: 6),
@@ -788,7 +790,7 @@ class _MetricBox extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
-                    color: valueColor ?? AppColors.textPrimary,
+                    color: valueColor ?? colorScheme.onSurface,
                     fontFeatures: AppColors.tabularFigures,
                   ),
                 )
@@ -925,8 +927,12 @@ class _ScoreComponentRow extends StatelessWidget {
       'above_sma_50' => 'Price vs SMA-50',
       'above_sma_200' => 'Price vs SMA-200',
       'return_3m' => '3-Month Price Return',
-      'pe_ratio' => 'P/E Valuation',
+      'relative_strength' => 'Relative Strength vs NIFTY 50',
+      'drawdown_52w' => '52-Week High Proximity',
+      'pe_ratio' => 'P/E Valuation (vs Sector)',
       'dividend_yield' => 'Dividend Yield',
+      'growth_composite' => 'Revenue & Earnings Growth',
+      'debt_to_equity' => 'Balance Sheet Leverage (D/E)',
       _ => name.replaceAll('_', ' ').toUpperCase(),
     };
   }
@@ -940,20 +946,14 @@ class _SectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: colorScheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.03),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-        border: Border.all(color: Colors.grey.shade100, width: 1.5),
+        border: Border.all(color: colorScheme.outlineVariant, width: 1),
       ),
       child: child,
     );

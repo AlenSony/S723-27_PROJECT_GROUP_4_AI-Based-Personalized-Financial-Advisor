@@ -23,6 +23,8 @@ Design constraints:
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import os
 from datetime import datetime, timezone
@@ -423,25 +425,54 @@ def _generate_narrative_fallback(result: Dict[str, Any]) -> str:
     return " ".join(parts)
 
 
+_NARRATIVE_CACHE: Dict[str, str] = {}
+
+
+def _compute_narrative_hash(result: Dict[str, Any]) -> str:
+    """Compute a deterministic SHA-256 hash of the core recommendation output."""
+    surplus = result.get("surplus", {})
+    regime = result.get("regime", {})
+    allocation = result.get("allocation", {})
+    recs = result.get("recommendations", [])[:5]
+    payload = {
+        "monthly_surplus": round(float(surplus.get("monthly_surplus", 0.0)), 0),
+        "sufficient_data": bool(surplus.get("sufficient_data", False)),
+        "emergency_fund_status": surplus.get("emergency_fund_status"),
+        "regime": regime.get("regime"),
+        "risk_category": allocation.get("risk_category_used"),
+        "allocations": [
+            (a.get("asset_class"), round(float(a.get("weight_pct", 0.0)), 1))
+            for a in allocation.get("allocations", [])
+        ],
+        "top_recs": [
+            (r.get("symbol"), round(float(r.get("personalized_score", 0.0)), 1), r.get("suitability_status"))
+            for r in recs
+        ],
+    }
+    canonical = json.dumps(payload, sort_keys=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def _generate_narrative(result: Dict[str, Any]) -> str:
-    """Generate an LLM-narrated summary of the deterministic results.
-
-    Falls back to ``_generate_narrative_fallback`` on any LLM failure.
-
-    The LLM receives the pre-computed result and is instructed to
-    summarize it — it never computes, estimates, or invents numbers.
+    """Generate an LLM-narrated summary of the deterministic results, cached by content hash
+    and validated as strict JSON ``{"narrative": "..."}`` with deterministic fallback.
     """
+    cache_key = _compute_narrative_hash(result)
+    if cache_key in _NARRATIVE_CACHE:
+        return _NARRATIVE_CACHE[cache_key]
+
     try:
         from groq import Groq
 
         api_key = os.getenv("GROQ_API_KEY")
         if not api_key:
             logger.debug("GROQ_API_KEY not set; using template narrative.")
-            return _generate_narrative_fallback(result)
+            fallback = _generate_narrative_fallback(result)
+            _NARRATIVE_CACHE[cache_key] = fallback
+            return fallback
 
         client = Groq(api_key=api_key)
 
-        # Build a concise data summary for the LLM
         surplus = result.get("surplus", {})
         regime = result.get("regime", {})
         allocation = result.get("allocation", {})
@@ -458,14 +489,13 @@ def _generate_narrative(result: Dict[str, Any]) -> str:
         system_prompt = (
             "You are a certified financial advisor AI summarising a personalised "
             "investment analysis for a user. The analysis was computed by a "
-            "deterministic engine. Your job is to narrate it clearly in 3–5 "
-            "sentences.\n\n"
+            "deterministic engine. Respond ONLY with a valid JSON object containing "
+            "a single key \"narrative\" whose value is a 3–5 sentence summary string.\n\n"
             "RULES:\n"
             "- Do NOT alter any numbers, rankings, or suitability verdicts.\n"
             "- Do NOT recommend specific products, funds, or stocks beyond "
             "what is in the analysis.\n"
-            "- Use plain language accessible to someone with no financial "
-            "background.\n"
+            "- Use plain language accessible to someone with no financial background.\n"
             "- End with a brief disclaimer that this is informational only.\n"
         )
 
@@ -475,19 +505,29 @@ def _generate_narrative(result: Dict[str, Any]) -> str:
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": data_summary},
             ],
-            temperature=0.3,
-            max_tokens=300,
+            response_format={"type": "json_object"},
+            temperature=0.2,
+            max_tokens=350,
         )
 
-        narrative = response.choices[0].message.content
-        if narrative and narrative.strip():
-            return narrative.strip()
+        raw_content = (response.choices[0].message.content or "").strip()
+        if raw_content:
+            parsed = json.loads(raw_content)
+            narrative = parsed.get("narrative") if isinstance(parsed, dict) else None
+            if isinstance(narrative, str) and narrative.strip():
+                clean_narrative = narrative.strip()
+                _NARRATIVE_CACHE[cache_key] = clean_narrative
+                return clean_narrative
 
-        return _generate_narrative_fallback(result)
+        fallback = _generate_narrative_fallback(result)
+        _NARRATIVE_CACHE[cache_key] = fallback
+        return fallback
 
     except Exception as e:
         logger.warning("LLM narrative generation failed: %s. Using fallback.", e)
-        return _generate_narrative_fallback(result)
+        fallback = _generate_narrative_fallback(result)
+        _NARRATIVE_CACHE[cache_key] = fallback
+        return fallback
 
 
 # ── Public API ───────────────────────────────────────────────────────────────
