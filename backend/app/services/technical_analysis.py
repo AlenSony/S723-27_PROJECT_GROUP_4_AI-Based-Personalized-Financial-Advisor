@@ -161,6 +161,7 @@ def compute_all_indicators(
         "price_change_6m_pct": None,
         "price_change_1y_pct": None,
         "volatility_30d_annualised": None,
+        "drawdown_52w_pct": None,
         "above_sma_20": None,
         "above_sma_50": None,
         "above_sma_200": None,
@@ -173,6 +174,12 @@ def compute_all_indicators(
         return result
 
     current_price = valid[-1]
+
+    # 52-week high drawdown (%)
+    window_52w = valid[-252:] if n >= 252 else valid
+    high_52w = max(window_52w) if window_52w else None
+    if high_52w is not None and high_52w > 0 and n >= _MIN_SMA_20:
+        result["drawdown_52w_pct"] = round((current_price - high_52w) / high_52w * 100.0, 4)
 
     # SMAs
     sma20 = compute_sma(valid, 20) if n >= _MIN_SMA_20 else None
@@ -204,3 +211,65 @@ def compute_all_indicators(
         result["price_change_1y_pct"] = compute_period_return(valid, _MIN_RETURN_1Y)
 
     return result
+
+
+# Common stock-split / bonus ratios (prev_close / curr_close) to distinguish splits from anomalies
+_COMMON_SPLIT_RATIOS = (2.0, 3.0, 4.0, 5.0, 10.0, 1.5, 2.5, 0.5, 0.2, 0.1)
+
+
+def _is_likely_split(prev_close: float, curr_close: float, tolerance: float = 0.04) -> bool:
+    """Return True if the price jump matches a standard split/bonus ratio within tolerance."""
+    if prev_close <= 0 or curr_close <= 0:
+        return False
+    ratio = prev_close / curr_close
+    return any(abs(ratio - r) / r <= tolerance for r in _COMMON_SPLIT_RATIOS)
+
+
+def validate_price_bars(bars: list, max_daily_move_pct: float = 0.20) -> tuple[list, List[str]]:
+    """Validate OHLCV bars and return (cleaned_bars, data_quality_reasons).
+
+    Checks for:
+    1. Non-positive or non-finite prices (dropped and recorded).
+    2. Duplicate dates (deduplicated and recorded).
+    3. Daily close-to-close moves > 20% that do not match a common split ratio (flagged).
+    """
+    reasons: List[str] = []
+    cleaned: list = []
+    seen_dates: set[str] = set()
+    non_positive_count = 0
+    duplicate_count = 0
+    extreme_jumps: List[str] = []
+
+    for b in bars:
+        close_val = getattr(b, "close", None)
+        date_val = str(getattr(b, "date", ""))
+        if not _is_valid_price(close_val):
+            non_positive_count += 1
+            continue
+        if date_val in seen_dates:
+            duplicate_count += 1
+            continue
+        seen_dates.add(date_val)
+        cleaned.append(b)
+
+    if non_positive_count > 0:
+        reasons.append(f"Removed {non_positive_count} bar(s) with non-positive or invalid close price.")
+    if duplicate_count > 0:
+        reasons.append(f"Removed {duplicate_count} duplicate date bar(s).")
+
+    for i in range(1, len(cleaned)):
+        prev_c = cleaned[i - 1].close
+        curr_c = cleaned[i].close
+        if prev_c > 0:
+            pct_move = abs(curr_c - prev_c) / prev_c
+            if pct_move > max_daily_move_pct and not _is_likely_split(prev_c, curr_c):
+                extreme_jumps.append(f"{cleaned[i].date} ({((curr_c - prev_c) / prev_c) * 100:+.1f}%)")
+
+    if extreme_jumps:
+        sample = ", ".join(extreme_jumps[:3])
+        reasons.append(
+            f"Detected {len(extreme_jumps)} unadjusted daily move(s) exceeding "
+            f"{max_daily_move_pct * 100:.0f}% (non-split): {sample}."
+        )
+
+    return cleaned, reasons

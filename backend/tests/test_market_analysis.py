@@ -445,3 +445,532 @@ class TestMarketAnalysisAPI:
                     f"Candidate {c['symbol']} has opportunity_score=0; "
                     "unavailable scores must be null."
                 )
+# ── Phase 1 Correctness Tests (B1–B6) ────────────────────────────────────────
+
+class TestPhase1Correctness:
+    """Tests covering B1 through B6 fixes."""
+
+    def test_b1_demo_benchmark_is_nsei_not_reliance(self, demo_env):
+        import app.services.investment_analysis_service as ias
+        ias._scan_cache = ias._ScanCache()
+
+        scan = ias.run_market_scan(force=True)
+        benchmark = scan["benchmark"]
+        assert benchmark["symbol"] == "^NSEI"
+        assert "NIFTY 50" in benchmark["name"]
+        assert benchmark["latest_value"] == pytest.approx(24350.75)
+        assert benchmark["latest_value"] != pytest.approx(2850.40)
+
+        # Verify ^INDIAVIX is also available in demo provider but not in equity candidate scan list
+        from app.services.market_data_service import get_market_data_provider, get_supported_demo_symbols
+        provider = get_market_data_provider()
+        vix_quote = provider.get_quote("^INDIAVIX")
+        assert vix_quote.symbol == "^INDIAVIX"
+        assert vix_quote.price == pytest.approx(14.25)
+        assert "^NSEI" not in get_supported_demo_symbols()
+        assert "^INDIAVIX" not in get_supported_demo_symbols()
+
+    def test_b2_demo_history_anchored_to_today_and_ends_at_quote_price(self, demo_env):
+        from datetime import date, datetime
+        from zoneinfo import ZoneInfo
+        from app.services.market_data_service import (
+            get_market_data_provider,
+            is_nse_trading_day,
+            IST,
+        )
+
+        provider = get_market_data_provider()
+        for sym in ("RELIANCE.NS", "TCS.NS", "^NSEI"):
+            quote = provider.get_quote(sym)
+            bars, _ = provider.get_history(sym, period="1y")
+            assert len(bars) == 252
+            # Must end at exact demo quote price
+            assert bars[-1].close == pytest.approx(quote.price, abs=1e-2)
+            # Dates must be business days (no weekends) and anchored near today
+            last_bar_date = date.fromisoformat(bars[-1].date)
+            today_ist = datetime.now(tz=IST).date()
+            assert (today_ist - last_bar_date).days <= 5
+            for b in bars:
+                d = date.fromisoformat(b.date)
+                assert d.weekday() < 5
+                assert is_nse_trading_day(d)
+                assert b.low <= b.open <= b.high
+                assert b.low <= b.close <= b.high
+
+    def test_b3_universe_json_loaded_and_hdfc_excluded(self, monkeypatch):
+        monkeypatch.setenv("MARKET_DATA_DEMO_MODE", "false")
+        monkeypatch.delenv("MARKET_UNIVERSE_SYMBOLS", raising=False)
+        import app.services.investment_analysis_service as ias
+
+        universe = ias._get_universe()
+        assert "HDFC.NS" not in universe
+        assert len(universe) >= 40
+        assert "RELIANCE.NS" in universe
+        assert "HDFCBANK.NS" in universe
+
+        meta = ias.get_universe_metadata()
+        assert "HDFC.NS" not in meta
+        assert meta["RELIANCE.NS"]["sector"] == "Energy"
+        assert meta["RELIANCE.NS"]["bucket"] == "Large-Cap Equity"
+
+        # Env override still works and strips HDFC.NS if accidentally passed
+        monkeypatch.setenv("MARKET_UNIVERSE_SYMBOLS", "TCS.NS, infy.ns, HDFC.NS")
+        assert ias._get_universe() == ["TCS.NS", "INFY.NS"]
+
+    def test_b4_yfinance_single_info_call_exchange_and_dividend_yield(self, monkeypatch):
+        import pandas as pd
+        from app.services.market_data_service import (
+            YFinanceProvider,
+            _normalise_dividend_yield_unit,
+            _resolve_exchange,
+        )
+
+        # 1. Exchange operator-precedence fix
+        assert _resolve_exchange({"exchange": "NSI"}, "^NSEI") == "NSI"
+        assert _resolve_exchange({}, "^NSEI") == "UNKNOWN"
+        assert _resolve_exchange({}, "RELIANCE.NS") == "NS"
+        assert _resolve_exchange({"exchange": "NSE"}, "RELIANCE.NS") == "NSE"
+
+        # 2. Defensive dividend yield unit normalization (decimal vs percent)
+        assert _normalise_dividend_yield_unit(0.018, None) == pytest.approx(0.018)
+        assert _normalise_dividend_yield_unit(1.8, None) == pytest.approx(0.018)
+        assert _normalise_dividend_yield_unit(1.8, 0.018) == pytest.approx(0.018)
+        assert _normalise_dividend_yield_unit(None, 0.025) == pytest.approx(0.025)
+        assert _normalise_dividend_yield_unit(None, None) is None
+
+        # 3. Single ticker.info call across get_quote + get_history + get_fundamentals
+        info_call_count = {"count": 0}
+
+        class FakeTicker:
+            def __init__(self, symbol):
+                self.symbol = symbol
+
+            @property
+            def info(self):
+                info_call_count["count"] += 1
+                return {
+                    "regularMarketPrice": 2500.0,
+                    "previousClose": 2480.0,
+                    "exchange": "NSI" if self.symbol == "^NSEI" else "NSI",
+                    "currency": "INR",
+                    "longName": f"Fake {self.symbol}",
+                    "dividendYield": 1.8,  # percentage format from recent yfinance
+                    "trailingPE": 22.0,
+                    "priceToBook": 3.5,
+                }
+
+            def history(self, period="1y", auto_adjust=False):
+                idx = pd.date_range("2026-01-01", periods=30, freq="B")
+                return pd.DataFrame(
+                    {
+                        "Open": [2400.0] * 30,
+                        "High": [2510.0] * 30,
+                        "Low": [2390.0] * 30,
+                        "Close": [2500.0] * 30,
+                        "Adj Close": [2500.0] * 30,
+                        "Volume": [1000000] * 30,
+                    },
+                    index=idx,
+                )
+
+        import sys
+        fake_yf = MagicMock()
+        fake_yf.Ticker.side_effect = FakeTicker
+        monkeypatch.setitem(sys.modules, "yfinance", fake_yf)
+
+        provider = YFinanceProvider(info_cache_ttl=300)
+        q = provider.get_quote("^NSEI")
+        bars, curr = provider.get_history("^NSEI", period="1y")
+        fund = provider.get_fundamentals("^NSEI")
+
+        assert q.exchange == "NSI"
+        assert curr == "INR"
+        assert len(bars) == 30
+        assert fund.dividend_yield == pytest.approx(0.018)
+        assert info_call_count["count"] == 1
+
+    def test_b5_stale_detection_and_nse_market_hours(self):
+        from datetime import datetime, timedelta
+        from app.services.market_data_service import (
+            IST,
+            is_nse_market_open,
+            is_data_stale,
+        )
+        from app.services.investment_analysis_service import _assess_data_quality
+        from app.models.market_analysis import DataQuality
+
+        # Wednesday 2026-11-04 11:00 IST -> Market is open
+        wed_open = datetime(2026, 11, 4, 11, 0, tzinfo=IST)
+        assert is_nse_market_open(wed_open) is True
+
+        # Quote from 10 minutes ago during market hours -> fresh
+        fresh_ts = wed_open - timedelta(minutes=10)
+        assert is_data_stale(fresh_ts, now=wed_open) is False
+
+        # Quote from 2 hours ago during market hours -> stale
+        old_ts = wed_open - timedelta(hours=2)
+        assert is_data_stale(old_ts, now=wed_open) is True
+
+        # Holiday (2026-11-10 Diwali-Balipratipada) at 11:00 IST -> Market is closed
+        holiday_dt = datetime(2026, 11, 10, 11, 0, tzinfo=IST)
+        assert is_nse_market_open(holiday_dt) is False
+
+        # Quote from Monday 2026-11-09 15:25 IST checked on Tuesday holiday -> fresh (matches last close)
+        mon_close_ts = datetime(2026, 11, 9, 15, 25, tzinfo=IST)
+        assert is_data_stale(mon_close_ts, now=holiday_dt) is False
+
+        # Quote from Friday 2026-11-06 checked on Tuesday holiday (after Monday session closed) -> stale
+        fri_close_ts = datetime(2026, 11, 6, 15, 25, tzinfo=IST)
+        assert is_data_stale(fri_close_ts, now=holiday_dt) is True
+
+        # _assess_data_quality returns DataQuality.STALE when is_stale=True
+        dq = _assess_data_quality(n_bars=252, has_fundamentals=True, warnings=[], is_stale=True)
+        assert dq == DataQuality.STALE
+
+    def test_b6_pe_and_dividend_yield_passed_to_suitability_in_ranking(self):
+        from app.services.recommendation_engine import _rank_candidates
+        from app.services.portfolio_engine import compute_allocation
+
+        allocation = compute_allocation("Moderate", "Bull", 20000.0, "adequate")
+        candidates = [
+            {
+                "symbol": "HIGHPE.NS",
+                "name": "High PE Corp",
+                "opportunity_score": 72.0,
+                "risk_level": "moderate",
+                "sector": "Information Technology",
+                "latest_price": 1500.0,
+                "price_change_pct": 1.2,
+                "pe_ratio": 55.0,
+                "dividend_yield": 0.045,
+                "key_signals": [],
+            }
+        ]
+        ranked = _rank_candidates(candidates, "Moderate", allocation)
+        assert len(ranked) == 1
+        notes = ranked[0]["suitability_notes"]
+        assert any("P/E ratio (55.0) is elevated" in n for n in notes)
+        assert any("Dividend yield (4.5%) is above average" in n for n in notes)
+# ── Phase 2 Speed, Caching & Persistence Tests (S1–S3) ──────────────────────
+
+class TestPhase2SpeedAndPersistence:
+    """Tests covering batch history, multi-tier caching, per-user rate limit, and MongoDB snapshot fallback."""
+
+    def test_s1_batch_history_download_and_multi_tier_cache(self, monkeypatch):
+        import sys
+        import pandas as pd
+        from app.services.market_data_service import YFinanceProvider
+
+        download_calls = {"count": 0}
+        info_calls = {"count": 0}
+
+        def fake_download(tickers, period="1y", group_by="ticker", auto_adjust=False, threads=True, progress=False):
+            download_calls["count"] += 1
+            idx = pd.date_range("2026-01-01", periods=40, freq="B")
+            frames = {}
+            for sym in tickers:
+                frames[sym] = pd.DataFrame(
+                    {
+                        "Open": [1000.0] * 40,
+                        "High": [1020.0] * 40,
+                        "Low": [990.0] * 40,
+                        "Close": [1010.0] * 40,
+                        "Adj Close": [1010.0] * 40,
+                        "Volume": [500000] * 40,
+                    },
+                    index=idx,
+                )
+            return pd.concat(frames, axis=1)
+
+        class FakeTicker:
+            def __init__(self, symbol):
+                self.symbol = symbol
+                self.fast_info = {
+                    "lastPrice": 1015.0,
+                    "previousClose": 1000.0,
+                    "exchange": "NSI",
+                    "currency": "INR",
+                }
+
+            @property
+            def info(self):
+                info_calls["count"] += 1
+                return {
+                    "regularMarketPrice": 1015.0,
+                    "previousClose": 1000.0,
+                    "exchange": "NSI",
+                    "currency": "INR",
+                    "longName": f"Company {self.symbol}",
+                    "trailingPE": 20.0,
+                    "dividendYield": 0.015,
+                    "sector": "Information Technology",
+                }
+
+        fake_yf = MagicMock()
+        fake_yf.download.side_effect = fake_download
+        fake_yf.Ticker.side_effect = FakeTicker
+        monkeypatch.setitem(sys.modules, "yfinance", fake_yf)
+
+        provider = YFinanceProvider(info_cache_ttl=86400, quote_open_ttl=120, quote_closed_ttl=3600, history_ttl=3600)
+        syms = ["TCS.NS", "INFY.NS", "^NSEI"]
+
+        # 1st batch call triggers yf.download once for all 3 symbols
+        res1 = provider.get_batch_history(syms, period="1y")
+        assert download_calls["count"] == 1
+        assert set(res1.keys()) == set(syms)
+        assert len(res1["TCS.NS"][0]) == 40
+
+        # 2nd batch call or individual get_history hits cache (0 new downloads)
+        res2 = provider.get_batch_history(syms, period="1y")
+        bars_tcs, _ = provider.get_history("TCS.NS", period="1y")
+        assert download_calls["count"] == 1
+        assert len(bars_tcs) == 40
+
+        # Fundamentals + quote hit info once per symbol and cache both
+        f1 = provider.get_fundamentals("TCS.NS")
+        f2 = provider.get_fundamentals("TCS.NS")
+        q1 = provider.get_quote("TCS.NS")
+        q2 = provider.get_quote("TCS.NS")
+        assert info_calls["count"] == 1
+        assert f1.pe_ratio == 20.0
+        assert q1.price == 1015.0
+
+    def test_s2_mongodb_snapshot_persistence_and_stale_fallback(self, demo_env):
+        import asyncio
+        import app.services.investment_analysis_service as ias
+        from app.services.market_data_service import ProviderUnavailableError
+
+        ias._scan_cache = ias._ScanCache()
+
+        # 1. Run a good scan and persist to MongoDB
+        good_scan = asyncio.run(ias.trigger_scan_async(force=True))
+        assert good_scan["candidates_succeeded"] > 0
+        assert good_scan["is_stale"] is False
+
+        # 2. Clear in-memory cache and verify startup loader restores from MongoDB
+        ias._scan_cache = ias._ScanCache()
+        restored = asyncio.run(ias.load_persisted_scan_on_startup())
+        assert restored is not None
+        assert restored["scan_id"] == good_scan["scan_id"]
+
+        # 3. Simulate total provider failure on forced refresh -> serves last good snapshot with is_stale=True
+        class BrokenProvider:
+            source_name = "Broken"
+
+            def get_batch_history(self, symbols, period="1y"):
+                raise ProviderUnavailableError("Upstream down")
+
+            def get_quote(self, symbol):
+                raise ProviderUnavailableError("Upstream down")
+
+            def get_history(self, symbol, period="1y"):
+                raise ProviderUnavailableError("Upstream down")
+
+            def get_fundamentals(self, symbol):
+                raise ProviderUnavailableError("Upstream down")
+
+        with patch("app.services.investment_analysis_service.get_market_data_provider", return_value=BrokenProvider()):
+            fallback_scan = asyncio.run(ias.trigger_scan_async(force=True))
+            assert fallback_scan["candidates_succeeded"] > 0
+            assert fallback_scan["is_stale"] is True
+            assert any("serving last known snapshot" in w.lower() for w in fallback_scan["scan_warnings"])
+            assert all(c["data_quality"] == "stale" for c in fallback_scan["candidates"])
+
+    def test_s3_per_user_scan_rate_limit(self, client, demo_env):
+        import app.api.routes.market_analysis as ma_routes
+        ma_routes._last_forced_scan_by_user.clear()
+
+        # Register & login User 1
+        client.post("/auth/register", json={"email": "u1@example.com", "password": "password123", "name": "U1"})
+        t1 = client.post("/auth/login", json={"email": "u1@example.com", "password": "password123"}).json()["access_token"]
+        h1 = {"Authorization": f"Bearer {t1}"}
+
+        # Register & login User 2
+        client.post("/auth/register", json={"email": "u2@example.com", "password": "password123", "name": "U2"})
+        t2 = client.post("/auth/login", json={"email": "u2@example.com", "password": "password123"}).json()["access_token"]
+        h2 = {"Authorization": f"Bearer {t2}"}
+
+        # User 1 first scan -> 202
+        r1 = client.post("/market-analysis/scan", headers=h1)
+        assert r1.status_code == 202
+
+        # User 1 immediate second scan -> 429
+        r1_again = client.post("/market-analysis/scan", headers=h1)
+        assert r1_again.status_code == 429
+
+        # User 2 first scan -> 202 (not blocked by User 1!)
+        r2 = client.post("/market-analysis/scan", headers=h2)
+        assert r2.status_code == 202
+# ── Phase 3 Accuracy Tests (A1–A5) ───────────────────────────────────────────
+
+class TestPhase3Accuracy:
+    """Tests covering Regime v2 (A1), Score v1.1 (A2), Ranking & Regime Gate (A3),
+    ETF Buckets & Market-Cap Assignment (A4), and OHLCV Bar Validation (A5).
+    """
+
+    def test_a1_regime_v2_vix_breadth_hysteresis_and_confidence_scaling(self):
+        from app.services.market_regime import classify_market_regime, get_regime_investment_modifier
+        from app.services.portfolio_engine import compute_allocation
+
+        bull_closes = [100.0 + i * 0.35 for i in range(252)]
+        bear_closes = [180.0 - i * 0.32 for i in range(252)]
+
+        # 1. High VIX (>= 22) triggers Volatile even when price trend is rising
+        res_vix = classify_market_regime(bull_closes, india_vix=24.5, breadth_above_sma200_pct=65.0)
+        assert res_vix["regime"] == "Volatile"
+        assert res_vix["confidence"] == "high"
+        assert res_vix["indicators_used"]["india_vix"] == 24.5
+
+        # 2. Hysteresis: mild regime flip from Bull is held until N=3 consecutive evaluations
+        mild_sideways = [100.0 + (0.05 if i % 2 == 0 else -0.05) for i in range(252)]
+        h1 = classify_market_regime(mild_sideways, previous_regime="Bull", consecutive_eval_count=0)
+        assert h1["regime"] == "Bull"
+        assert h1["hysteresis_applied"] is True
+        assert h1["consecutive_eval_count"] == 1
+
+        h2 = classify_market_regime(mild_sideways, previous_regime="Bull", consecutive_eval_count=1)
+        assert h2["regime"] == "Bull"
+        assert h2["hysteresis_applied"] is True
+        assert h2["consecutive_eval_count"] == 2
+
+        h3 = classify_market_regime(mild_sideways, previous_regime="Bull", consecutive_eval_count=2)
+        assert h3["regime"] == "Sideways"
+        assert h3["hysteresis_applied"] is False
+
+        # 3. Confidence scaling of REGIME_MODIFIERS
+        mod_full = get_regime_investment_modifier("Bear", confidence="high")
+        mod_mod = get_regime_investment_modifier("Bear", confidence="moderate")
+        assert abs(mod_mod["Debt/Fixed Income"]) < abs(mod_full["Debt/Fixed Income"])
+
+        alloc_mod = compute_allocation("Moderate", "Bear", 10000.0, "adequate", regime_confidence=0.5)
+        alloc_full = compute_allocation("Moderate", "Bear", 10000.0, "adequate", regime_confidence=1.0)
+        debt_mod = next(a["weight_pct"] for a in alloc_mod["allocations"] if a["asset_class"] == "Debt/Fixed Income")
+        debt_full = next(a["weight_pct"] for a in alloc_full["allocations"] if a["asset_class"] == "Debt/Fixed Income")
+        assert 35.0 < debt_mod < debt_full
+
+    def test_a2_score_v1_1_new_signals_sector_pe_and_trend_gated_rsi(self):
+        from app.services.scoring_engine import compute_opportunity_score, MODEL_VERSION, SCORE_WEIGHTS
+
+        assert MODEL_VERSION == "v1.1"
+        assert pytest.approx(sum(SCORE_WEIGHTS.values()), 1e-9) == 1.0
+
+        # 1. Trend-gated RSI: oversold RSI (<30) gets a much higher score when above SMA-200 than below SMA-200
+        s_uptrend = compute_opportunity_score(rsi_14=25.0, above_sma_200=True, above_sma_50=True)
+        s_downtrend = compute_opportunity_score(rsi_14=25.0, above_sma_200=False, above_sma_50=True)
+        rsi_up = next(c["value"] for c in s_uptrend["components"] if c["name"] == "rsi_momentum")
+        rsi_dn = next(c["value"] for c in s_downtrend["components"] if c["name"] == "rsi_momentum")
+        assert rsi_up > 0.75
+        assert rsi_dn == pytest.approx(0.35)
+
+        # 2. Sector-median P/E: P/E of 35 in a high-PE sector (median 45) scores better than in a low-PE sector (median 18)
+        s_cheap_vs_sec = compute_opportunity_score(rsi_14=50.0, pe_ratio=35.0, sector_median_pe=45.0)
+        s_exp_vs_sec = compute_opportunity_score(rsi_14=50.0, pe_ratio=35.0, sector_median_pe=18.0)
+        assert s_cheap_vs_sec["total_score"] > s_exp_vs_sec["total_score"]
+
+        # 3. Debt-to-equity skipped for Financial Services
+        s_bank = compute_opportunity_score(
+            rsi_14=50.0,
+            above_sma_200=True,
+            debt_to_equity=2.5,
+            sector="Financial Services",
+        )
+        de_comp = next(c for c in s_bank["components"] if c["name"] == "debt_to_equity")
+        assert de_comp["value"] is None
+        assert de_comp["direction"] == "not_applicable"
+
+        # 4. Relative strength & growth included when provided
+        s_full = compute_opportunity_score(
+            rsi_14=52.0,
+            above_sma_50=True,
+            above_sma_200=True,
+            price_change_3m_pct=14.0,
+            benchmark_return_3m_pct=4.0,
+            drawdown_52w_pct=-3.0,
+            revenue_growth_yoy=0.18,
+            earnings_growth_yoy=0.22,
+            debt_to_equity=0.25,
+            sector="Information Technology",
+        )
+        rs_comp = next(c for c in s_full["components"] if c["name"] == "relative_strength")
+        gr_comp = next(c for c in s_full["components"] if c["name"] == "growth_composite")
+        assert rs_comp["value"] is not None and rs_comp["raw_value"] == pytest.approx(10.0)
+        assert gr_comp["value"] is not None and gr_comp["value"] > 0.5
+
+    def test_a3_a4_ranking_sector_cap_regime_gate_and_etf_buckets(self):
+        from app.services.recommendation_engine import _rank_candidates, _map_candidate_to_asset_class
+        from app.services.portfolio_engine import compute_allocation
+
+        # 1. Volatile large-cap stays in Large-Cap Equity when bucket or market_cap is large
+        volatile_large_cap = {
+            "symbol": "TATAMOTORS.NS",
+            "risk_level": "high",
+            "bucket": "Large-Cap Equity",
+            "market_cap": 3_500_000_000_000,
+        }
+        assert _map_candidate_to_asset_class(volatile_large_cap) == "Large-Cap Equity"
+        assert _map_candidate_to_asset_class({"symbol": "GOLDBEES.NS", "bucket": "Gold/Commodity"}) == "Gold/Commodity"
+        assert _map_candidate_to_asset_class({"symbol": "LIQUIDBEES.NS", "bucket": "Debt/Fixed Income"}) == "Debt/Fixed Income"
+        assert _map_candidate_to_asset_class({"symbol": "MID150BEES.NS", "bucket": "Mid/Small-Cap Equity"}) == "Mid/Small-Cap Equity"
+
+        # 2. Bear regime gate caps stocks below 200-day SMA at "caution"
+        bear_alloc = compute_allocation("Moderate", "Bear", 20000.0, "adequate")
+        downtrend_stock = {
+            "symbol": "DOWN.NS",
+            "name": "Downtrend Stock",
+            "opportunity_score": 78.0,
+            "risk_level": "low",
+            "sector": "Information Technology",
+            "bucket": "Large-Cap Equity",
+            "above_sma_200": False,
+        }
+        ranked_bear = _rank_candidates([downtrend_stock], "Moderate", bear_alloc, regime="Bear")
+        assert ranked_bear[0]["suitability_status"] == "caution"
+        assert any("below its 200-day moving average" in n for n in ranked_bear[0]["suitability_notes"])
+
+        # 3. Sector concentration cap: max 2 per sector in top 10
+        it_candidates = [
+            {
+                "symbol": f"IT{i}.NS",
+                "name": f"IT Co {i}",
+                "opportunity_score": 90.0 - i,
+                "risk_level": "low",
+                "sector": "Information Technology",
+                "bucket": "Large-Cap Equity",
+                "above_sma_200": True,
+            }
+            for i in range(4)
+        ]
+        other_candidates = [
+            {
+                "symbol": f"OTH{i}.NS",
+                "name": f"Other Co {i}",
+                "opportunity_score": 70.0 - i,
+                "risk_level": "low",
+                "sector": f"Sector_{i}",
+                "bucket": "Large-Cap Equity",
+                "above_sma_200": True,
+            }
+            for i in range(8)
+        ]
+        all_ranked = _rank_candidates(it_candidates + other_candidates, "Moderate", bear_alloc, regime="Bull")
+        top_10 = all_ranked[:10]
+        it_in_top_10 = [r for r in top_10 if r["sector"] == "Information Technology"]
+        assert len(it_in_top_10) <= 2
+
+    def test_a5_validate_price_bars_flags_jumps_duplicates_and_non_positive(self):
+        from app.services.market_data_service import RawHistoryBar
+        from app.services.technical_analysis import validate_price_bars
+
+        bars = [
+            RawHistoryBar(date="2026-01-01", open=100, high=102, low=99, close=100.0, volume=1000),
+            RawHistoryBar(date="2026-01-01", open=100, high=102, low=99, close=100.0, volume=1000),  # duplicate
+            RawHistoryBar(date="2026-01-02", open=100, high=102, low=99, close=-5.0, volume=1000),   # non-positive
+            RawHistoryBar(date="2026-01-05", open=135, high=140, low=130, close=135.0, volume=1000), # +35% non-split jump
+            RawHistoryBar(date="2026-01-06", open=67.5, high=68, low=67, close=67.5, volume=2000),   # 2:1 split (not flagged as anomaly)
+        ]
+        cleaned, reasons = validate_price_bars(bars)
+        assert len(cleaned) == 3
+        assert any("non-positive" in r for r in reasons)
+        assert any("duplicate" in r for r in reasons)
+        assert any("2026-01-05" in r for r in reasons)
+        assert not any("2026-01-06" in r for r in reasons)

@@ -19,13 +19,20 @@ MAX_RESPONSES = {
     "gl04_risk_vs_return": "above_avg_risk_above_avg_return",
     "gl05_investment_knowledge": "extensive",
     "gl06_portfolio_loss_reaction": "buy_more",
-    "gl07_income_stability": "very_stable",
-    "gl08_time_horizon": "over_10_years",
-    "gl09_insurance_coverage": "more_than_adequate",
-    "gl10_emergency_fund": "over_6_months",
-    "gl11_borrow_to_invest": "strongly_agree",
     "gl12_speculative_investments": "frequently",
-    "gl13_life_stage": "early_career_no_dependents",
+}
+
+AGGRESSIVE_DECLARATION = {
+    "monthly_income": 150000.0,
+    "employment_type": "govt",
+    "essential_expenses": 25000.0,
+    "monthly_emi": 0.0,
+    "liquid_savings": 400000.0,
+    "existing_investments": 500000.0,
+    "dependents": 0,
+    "has_health_insurance": True,
+    "has_life_insurance": True,
+    "age": 27,
 }
 
 
@@ -33,13 +40,16 @@ MAX_RESPONSES = {
 def demo_mode(monkeypatch):
     """Ensure tests run in demo mode so no real network requests are made."""
     monkeypatch.setenv("INVESTMENT_ANALYSIS_DEMO_MODE", "true")
+    monkeypatch.setenv("MARKET_DATA_DEMO_MODE", "true")
     import app.services.market_data_service as mds
     import app.services.investment_analysis_service as ias
 
     mds._provider_instance = None
+    mds._DEMO_HISTORY_CACHE.clear()
     ias._scan_cache = ias._ScanCache()
     yield
     mds._provider_instance = None
+    mds._DEMO_HISTORY_CACHE.clear()
     ias._scan_cache = ias._ScanCache()
 
 
@@ -95,10 +105,13 @@ class TestRecommendationsAPI:
         user_data, _ = registered_user
         user_id = user_data["id"]
 
-        # Submit questionnaire to create risk profile
+        # Submit questionnaire + financial declaration to create an Aggressive risk profile
         assess_resp = client.post(
             "/risk-profile/assess",
-            json={"tolerance_responses": MAX_RESPONSES},
+            json={
+                "financial_declaration": AGGRESSIVE_DECLARATION,
+                "tolerance_responses": MAX_RESPONSES,
+            },
             headers=auth_headers,
         )
         assert assess_resp.status_code == 200
@@ -129,7 +142,10 @@ class TestRecommendationsAPI:
         # 2. Complete risk questionnaire
         assess_resp = client.post(
             "/risk-profile/assess",
-            json={"tolerance_responses": MAX_RESPONSES},
+            json={
+                "financial_declaration": AGGRESSIVE_DECLARATION,
+                "tolerance_responses": MAX_RESPONSES,
+            },
             headers=auth_headers,
         )
         assert assess_resp.status_code == 200

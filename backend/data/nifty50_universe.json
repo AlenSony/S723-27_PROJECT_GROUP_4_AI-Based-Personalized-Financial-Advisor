@@ -1,0 +1,326 @@
+[
+    {
+        "symbol": "RELIANCE.NS",
+        "name": "Reliance Industries Ltd",
+        "sector": "Energy",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "TCS.NS",
+        "name": "Tata Consultancy Services Ltd",
+        "sector": "Information Technology",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "HDFCBANK.NS",
+        "name": "HDFC Bank Ltd",
+        "sector": "Financial Services",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "ICICIBANK.NS",
+        "name": "ICICI Bank Ltd",
+        "sector": "Financial Services",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "BHARTIARTL.NS",
+        "name": "Bharti Airtel Ltd",
+        "sector": "Communication Services",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "INFY.NS",
+        "name": "Infosys Ltd",
+        "sector": "Information Technology",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "SBIN.NS",
+        "name": "State Bank of India",
+        "sector": "Financial Services",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "ITC.NS",
+        "name": "ITC Ltd",
+        "sector": "Consumer Defensive",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "HINDUNILVR.NS",
+        "name": "Hindustan Unilever Ltd",
+        "sector": "Consumer Defensive",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "LT.NS",
+        "name": "Larsen & Toubro Ltd",
+        "sector": "Industrials",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "BAJFINANCE.NS",
+        "name": "Bajaj Finance Ltd",
+        "sector": "Financial Services",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "HCLTECH.NS",
+        "name": "HCL Technologies Ltd",
+        "sector": "Information Technology",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "MARUTI.NS",
+        "name": "Maruti Suzuki India Ltd",
+        "sector": "Consumer Cyclical",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "SUNPHARMA.NS",
+        "name": "Sun Pharmaceutical Industries Ltd",
+        "sector": "Healthcare",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "ADANIENT.NS",
+        "name": "Adani Enterprises Ltd",
+        "sector": "Industrials",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "KOTAKBANK.NS",
+        "name": "Kotak Mahindra Bank Ltd",
+        "sector": "Financial Services",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "TITAN.NS",
+        "name": "Titan Company Ltd",
+        "sector": "Consumer Cyclical",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "ONGC.NS",
+        "name": "Oil and Natural Gas Corporation Ltd",
+        "sector": "Energy",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "TATAMOTORS.NS",
+        "name": "Tata Motors Ltd",
+        "sector": "Consumer Cyclical",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "NTPC.NS",
+        "name": "NTPC Ltd",
+        "sector": "Utilities",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "AXISBANK.NS",
+        "name": "Axis Bank Ltd",
+        "sector": "Financial Services",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "ULTRACEMCO.NS",
+        "name": "UltraTech Cement Ltd",
+        "sector": "Basic Materials",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "ASIANPAINT.NS",
+        "name": "Asian Paints Ltd",
+        "sector": "Basic Materials",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "POWERGRID.NS",
+        "name": "Power Grid Corporation of India Ltd",
+        "sector": "Utilities",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "M&M.NS",
+        "name": "Mahindra & Mahindra Ltd",
+        "sector": "Consumer Cyclical",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "BAJAJFINSV.NS",
+        "name": "Bajaj Finserv Ltd",
+        "sector": "Financial Services",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "BAJAJ-AUTO.NS",
+        "name": "Bajaj Auto Ltd",
+        "sector": "Consumer Cyclical",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "COALINDIA.NS",
+        "name": "Coal India Ltd",
+        "sector": "Energy",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "NESTLEIND.NS",
+        "name": "Nestle India Ltd",
+        "sector": "Consumer Defensive",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "JSWSTEEL.NS",
+        "name": "JSW Steel Ltd",
+        "sector": "Basic Materials",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "TATASTEEL.NS",
+        "name": "Tata Steel Ltd",
+        "sector": "Basic Materials",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "GRASIM.NS",
+        "name": "Grasim Industries Ltd",
+        "sector": "Basic Materials",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "TECHM.NS",
+        "name": "Tech Mahindra Ltd",
+        "sector": "Information Technology",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "HINDALCO.NS",
+        "name": "Hindalco Industries Ltd",
+        "sector": "Basic Materials",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "ADANIPORTS.NS",
+        "name": "Adani Ports and Special Economic Zone Ltd",
+        "sector": "Industrials",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "WIPRO.NS",
+        "name": "Wipro Ltd",
+        "sector": "Information Technology",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "CIPLA.NS",
+        "name": "Cipla Ltd",
+        "sector": "Healthcare",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "SBILIFE.NS",
+        "name": "SBI Life Insurance Company Ltd",
+        "sector": "Financial Services",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "DRREDDY.NS",
+        "name": "Dr. Reddy's Laboratories Ltd",
+        "sector": "Healthcare",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "HDFCLIFE.NS",
+        "name": "HDFC Life Insurance Company Ltd",
+        "sector": "Financial Services",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "INDUSINDBK.NS",
+        "name": "IndusInd Bank Ltd",
+        "sector": "Financial Services",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "EICHERMOT.NS",
+        "name": "Eicher Motors Ltd",
+        "sector": "Consumer Cyclical",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "APOLLOHOSP.NS",
+        "name": "Apollo Hospitals Enterprise Ltd",
+        "sector": "Healthcare",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "TATACONSUM.NS",
+        "name": "Tata Consumer Products Ltd",
+        "sector": "Consumer Defensive",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "HEROMOTOCO.NS",
+        "name": "Hero MotoCorp Ltd",
+        "sector": "Consumer Cyclical",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "BPCL.NS",
+        "name": "Bharat Petroleum Corporation Ltd",
+        "sector": "Energy",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "SHRIRAMFIN.NS",
+        "name": "Shriram Finance Ltd",
+        "sector": "Financial Services",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "BRITANNIA.NS",
+        "name": "Britannia Industries Ltd",
+        "sector": "Consumer Defensive",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "BEL.NS",
+        "name": "Bharat Electronics Ltd",
+        "sector": "Industrials",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "TRENT.NS",
+        "name": "Trent Ltd",
+        "sector": "Consumer Cyclical",
+        "bucket": "Large-Cap Equity"
+    },
+    {
+        "symbol": "GOLDBEES.NS",
+        "name": "Nippon India ETF Gold BeES",
+        "sector": "Commodity ETF",
+        "bucket": "Gold/Commodity"
+    },
+    {
+        "symbol": "LIQUIDBEES.NS",
+        "name": "Nippon India ETF Liquid BeES",
+        "sector": "Debt ETF",
+        "bucket": "Debt/Fixed Income"
+    },
+    {
+        "symbol": "JUNIORBEES.NS",
+        "name": "Nippon India ETF Nifty Next 50 Junior BeES",
+        "sector": "Broad Market ETF",
+        "bucket": "Mid/Small-Cap Equity"
+    },
+    {
+        "symbol": "MID150BEES.NS",
+        "name": "Nippon India ETF Nifty Midcap 150 BeES",
+        "sector": "Midcap ETF",
+        "bucket": "Mid/Small-Cap Equity"
+    }
+]

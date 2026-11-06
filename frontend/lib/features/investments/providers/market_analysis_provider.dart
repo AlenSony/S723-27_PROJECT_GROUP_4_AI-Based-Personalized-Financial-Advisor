@@ -11,11 +11,28 @@
 ///   priceHistoryProvider({sym, per})   — AsyncValue<PriceHistoryResponse>
 ///   comparisonProvider                 — StateNotifier (for comparison flow)
 
+import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../data/models/market_analysis.dart';
 import '../../../data/models/recommendations.dart';
 import '../repositories/market_analysis_repository.dart';
+
+const _kProviderCacheTtl = Duration(minutes: 3);
+
+void _keepAliveWithTtl(Ref<Object?> ref, [Duration ttl = _kProviderCacheTtl]) {
+  final link = ref.keepAlive();
+  Timer? timer;
+  ref.onCancel(() {
+    timer = Timer(ttl, link.close);
+  });
+  ref.onResume(() {
+    timer?.cancel();
+  });
+  ref.onDispose(() {
+    timer?.cancel();
+  });
+}
 
 // ── Repository ─────────────────────────────────────────────────────────────
 
@@ -26,10 +43,10 @@ final marketAnalysisRepositoryProvider =
 
 final marketOverviewProvider =
     FutureProvider.autoDispose<MarketOverview>((ref) async {
+  _keepAliveWithTtl(ref);
   final repo = ref.watch(marketAnalysisRepositoryProvider);
   return repo.fetchOverview();
 });
-
 // ── Candidate filters state ────────────────────────────────────────────────
 
 class CandidateFilters {
@@ -78,6 +95,7 @@ final candidateFiltersProvider =
 
 final candidatesProvider =
     FutureProvider.autoDispose<CandidateListResponse>((ref) async {
+  _keepAliveWithTtl(ref);
   final repo = ref.watch(marketAnalysisRepositoryProvider);
   final filters = ref.watch(candidateFiltersProvider);
   return repo.fetchCandidates(
@@ -94,6 +112,7 @@ final candidatesProvider =
 
 final tickerDetailProvider =
     FutureProvider.autoDispose.family<TickerAnalysis, String>((ref, symbol) async {
+  _keepAliveWithTtl(ref);
   final repo = ref.watch(marketAnalysisRepositoryProvider);
   return repo.fetchTickerDetail(symbol);
 });
@@ -105,6 +124,7 @@ typedef _HistoryParams = ({String symbol, String period});
 final priceHistoryProvider =
     FutureProvider.autoDispose.family<PriceHistoryResponse, _HistoryParams>(
   (ref, params) async {
+    _keepAliveWithTtl(ref);
     final repo = ref.watch(marketAnalysisRepositoryProvider);
     return repo.fetchPriceHistory(params.symbol, period: params.period);
   },
@@ -195,6 +215,7 @@ final comparisonProvider =
 
 final recommendationsProvider = FutureProvider.autoDispose<
     PersonalizedRecommendationResponse>((ref) async {
+  _keepAliveWithTtl(ref);
   final repo = ref.watch(marketAnalysisRepositoryProvider);
   return repo.fetchRecommendations();
 });

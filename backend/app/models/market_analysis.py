@@ -84,6 +84,7 @@ class TechnicalIndicators(BaseModel):
     price_change_6m_pct: Optional[float] = None
     price_change_1y_pct: Optional[float] = None
     volatility_30d_annualised: Optional[float] = None
+    drawdown_52w_pct: Optional[float] = None
     above_sma_20: Optional[bool] = None
     above_sma_50: Optional[bool] = None
     above_sma_200: Optional[bool] = None
@@ -125,12 +126,18 @@ class CandidateSummary(BaseModel):
     opportunity_score: Optional[float] = None   # 0–100, None if insufficient data
     risk_level: RiskLevel = RiskLevel.UNAVAILABLE
     sector: Optional[str] = None
+    bucket: Optional[str] = None
+    pe_ratio: Optional[float] = None
+    dividend_yield: Optional[float] = None
+    market_cap: Optional[float] = None
+    above_sma_200: Optional[bool] = None
     key_signals: List[str] = Field(default_factory=list)   # short human-readable bullet points
     warnings: List[str] = Field(default_factory=list)
+    data_quality_reasons: List[str] = Field(default_factory=list)
     data_quality: DataQuality = DataQuality.UNAVAILABLE
+    is_stale: bool = False
     last_updated: Optional[datetime] = None
     data_timestamp: Optional[datetime] = None   # when the price data was captured
-
 
 class TickerAnalysis(BaseModel):
     """Full analysis for a single ticker, used on the detail page."""
@@ -147,6 +154,9 @@ class TickerAnalysis(BaseModel):
     data_timestamp: Optional[datetime] = None
     data_source: Optional[str] = None
 
+    # Risk classification
+    risk_level: RiskLevel = RiskLevel.UNAVAILABLE
+
     # Technical
     technicals: Optional[TechnicalIndicators] = None
 
@@ -162,13 +172,15 @@ class TickerAnalysis(BaseModel):
     counter_evidence: List[str] = Field(default_factory=list)
     key_risks: List[str] = Field(default_factory=list)
     data_quality_warnings: List[str] = Field(default_factory=list)
-
+    data_quality_reasons: List[str] = Field(default_factory=list)
+    
     # Suitability (only populated when risk profile is available)
     suitability_status: str = "unavailable"  # "unavailable" | "assessed" | "not_applicable"
     suitability_notes: List[str] = Field(default_factory=list)
 
     # Provenance
     data_quality: DataQuality = DataQuality.UNAVAILABLE
+    is_stale: bool = False
     scan_id: Optional[str] = None
     analysis_timestamp: Optional[datetime] = None
 

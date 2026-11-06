@@ -235,6 +235,9 @@ class PersonalizedRecommendationResponse {
   final String disclaimer;
   final List<String> warnings;
   final String? generatedAt;
+  final String? scanCompletedAt;
+  final bool isDemoMode;
+  final bool isStale;
   final bool hasRiskProfile;
   final String riskCategoryUsed;
 
@@ -250,6 +253,9 @@ class PersonalizedRecommendationResponse {
     required this.disclaimer,
     required this.warnings,
     this.generatedAt,
+    this.scanCompletedAt,
+    this.isDemoMode = false,
+    this.isStale = false,
     required this.hasRiskProfile,
     required this.riskCategoryUsed,
   });
@@ -283,6 +289,9 @@ class PersonalizedRecommendationResponse {
               .toList() ??
           [],
       generatedAt: json['generated_at'] as String?,
+      scanCompletedAt: json['scan_completed_at'] as String?,
+      isDemoMode: json['is_demo_mode'] as bool? ?? false,
+      isStale: json['is_stale'] as bool? ?? false,
       hasRiskProfile: json['has_risk_profile'] as bool? ?? false,
       riskCategoryUsed: json['risk_category_used'] as String? ?? 'Moderate',
     );

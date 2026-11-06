@@ -7,16 +7,19 @@ Market Analysis API Endpoints.
   GET  /market-analysis/tickers/{symbol}/history — Historical price data
   POST /market-analysis/compare               — Side-by-side comparison (2–3 tickers)
   GET  /market-analysis/scan-status           — Current scan status
-  POST /market-analysis/scan                  — Trigger a new scan (rate-limited)
+  POST /market-analysis/scan                  — Trigger a new scan (rate-limited per user)
   GET  /market-analysis/recommendations       — Personalized investment recommendations
 
 Authentication: all endpoints require a valid Bearer token.
-Provider failures return 503; symbol-not-found returns 404.
+Provider failures return the last persisted snapshot with stale=true when available,
+or 503 if no snapshot exists; symbol-not-found returns 404.
 """
 
+import asyncio
+from datetime import datetime
 import logging
 import time
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
@@ -36,13 +39,13 @@ from app.models.market_analysis import (
     TickerAnalysis,
 )
 from app.services.investment_analysis_service import (
-    run_market_scan,
+    get_latest_scan_snapshot,
+    trigger_scan_async,
     get_scan_status,
     get_ticker_detail,
     get_price_history,
     compare_tickers,
 )
-from app.services.market_regime import classify_market_regime
 from app.services.suitability_engine import assess_suitability
 from app.services.recommendation_engine import generate_recommendations
 from app.models.recommendations import PersonalizedRecommendationResponse
@@ -57,15 +60,17 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/market-analysis", tags=["market-analysis"])
 
-# Rate-limit: one forced scan per user per N seconds (global process-level)
+# Per-user rate-limit for POST /market-analysis/scan
 _SCAN_RATE_LIMIT_SECONDS = 120
-_last_forced_scan_at: float = 0.0
+_last_forced_scan_by_user: Dict[str, float] = {}
 
 
-def _require_scan_data(force: bool = False) -> dict:
-    """Ensure we have a scan result, triggering one if necessary."""
+async def _require_scan_data_async(force: bool = False) -> dict:
+    """Ensure we have a scan snapshot without blocking the event loop."""
     try:
-        return run_market_scan(force=force)
+        if force:
+            return await trigger_scan_async(force=True)
+        return await get_latest_scan_snapshot(force=False)
     except Exception as exc:
         logger.exception("Market scan failed")
         raise HTTPException(
@@ -84,12 +89,8 @@ def _require_scan_data(force: bool = False) -> dict:
 async def get_market_overview(
     current_user: UserOut = Depends(get_current_user),
 ) -> MarketOverview:
-    """Return high-level market status, benchmark, and scan summary.
-
-    Market regime assessment is not implemented in this version and will
-    be returned as unavailable.  Do not infer sentiment from missing fields.
-    """
-    scan = _require_scan_data(force=False)
+    """Return high-level market status, benchmark, and scan summary."""
+    scan = await _require_scan_data_async(force=False)
 
     benchmark_dict = scan.get("benchmark", {})
     benchmark = None
@@ -103,7 +104,6 @@ async def get_market_overview(
     with_scores = sum(1 for c in candidates if c.get("opportunity_score") is not None)
 
     last_scan_raw = scan.get("completed_at")
-    from datetime import datetime, timezone
     last_scan_at = None
     if last_scan_raw:
         try:
@@ -111,14 +111,22 @@ async def get_market_overview(
         except Exception:
             pass
 
-    warnings = scan.get("scan_warnings", [])[:5]  # cap for API response
+    warnings = list(scan.get("scan_warnings", []))[:5]
     if scan.get("is_demo_mode"):
-        warnings.insert(0, "DEMO MODE: all prices are illustrative and not real market data.")
+        demo_msg = "DEMO MODE: all prices are illustrative and not real market data."
+        if demo_msg not in warnings:
+            warnings.insert(0, demo_msg)
 
-    # Populate market regime from scan data
     regime_data = scan.get("market_regime")
     regime_label = regime_data.get("regime") if isinstance(regime_data, dict) else None
     regime_available = regime_label is not None and regime_label != "Uncertain"
+
+    if with_scores == 0:
+        freshness = DataQuality.UNAVAILABLE
+    elif scan.get("is_stale") or any(c.get("data_quality") == DataQuality.STALE.value for c in candidates):
+        freshness = DataQuality.STALE
+    else:
+        freshness = DataQuality.GOOD
 
     return MarketOverview(
         benchmark=benchmark,
@@ -128,7 +136,7 @@ async def get_market_overview(
         candidates_with_scores=with_scores,
         last_scan_at=last_scan_at,
         scan_status=ScanStatus(scan.get("status", "idle")),
-        data_freshness=DataQuality.GOOD if with_scores > 0 else DataQuality.UNAVAILABLE,
+        data_freshness=freshness,
         warnings=warnings,
         is_demo_mode=scan.get("is_demo_mode", False),
     )
@@ -150,15 +158,10 @@ async def list_candidates(
     offset: int = Query(0, ge=0, description="Pagination offset"),
     current_user: UserOut = Depends(get_current_user),
 ) -> CandidateListResponse:
-    """Return a filtered, sorted, paginated list of candidates.
-
-    Default ordering is by opportunity score descending (best-ranked first).
-    Candidates without a score appear last.
-    """
-    scan = _require_scan_data(force=False)
+    """Return a filtered, sorted, paginated list of candidates."""
+    scan = await _require_scan_data_async(force=False)
     all_candidates = scan.get("candidates", [])
 
-    # Apply filters
     filtered = all_candidates
     if search:
         q = search.lower()
@@ -171,11 +174,8 @@ async def list_candidates(
     if risk_level:
         filtered = [c for c in filtered if c.get("risk_level") == risk_level]
 
-    # Apply sort
-    reverse = True
     if sort_by == SortField.SYMBOL:
         filtered = sorted(filtered, key=lambda c: c.get("symbol", ""))
-        reverse = False
     elif sort_by == SortField.PRICE_CHANGE_PCT:
         filtered = sorted(
             filtered,
@@ -187,14 +187,12 @@ async def list_candidates(
             key=lambda c: (c.get("volatility_30d_annualised") is None,
                            c.get("volatility_30d_annualised") or 0),
         )
-    # Default / OPPORTUNITY_SCORE: already sorted from scan
 
     total = len(filtered)
     page = filtered[offset: offset + limit]
 
     scan_id = scan.get("scan_id")
     completed_at_raw = scan.get("completed_at")
-    from datetime import datetime
     generated_at = None
     if completed_at_raw:
         try:
@@ -205,12 +203,13 @@ async def list_candidates(
     warnings = []
     if scan.get("is_demo_mode"):
         warnings.append("DEMO MODE: prices are illustrative, not real market data.")
+    if scan.get("is_stale"):
+        warnings.append("Showing cached market snapshot; live refresh was unavailable.")
     if scan.get("candidates_failed", 0) > 0:
         warnings.append(
             f"{scan['candidates_failed']} symbol(s) could not be analysed and are excluded."
         )
 
-    # Convert dicts back to Pydantic models
     candidates = []
     for c_dict in page:
         try:
@@ -241,15 +240,10 @@ async def get_ticker_analysis(
     symbol: str,
     current_user: UserOut = Depends(get_current_user),
 ) -> TickerAnalysis:
-    """Return the complete analysis for one ticker symbol.
-
-    Checks the scan cache first; performs a targeted single-ticker analysis
-    on a cache miss.  Returns 404 if the symbol is not in the supported
-    universe or if the provider returns no data.
-    """
+    """Return the complete analysis for one ticker symbol."""
     symbol = symbol.upper()
     try:
-        analysis_dict = get_ticker_detail(symbol)
+        analysis_dict = await asyncio.to_thread(get_ticker_detail, symbol)
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -267,12 +261,16 @@ async def get_ticker_analysis(
             detail=f"Analysis failed for {symbol}.",
         ) from e
 
-    # Patch suitability using the authenticated user's risk profile
+    # Work on a shallow copy so patching suitability for one user does not mutate shared cache
+    analysis_dict = dict(analysis_dict)
+
     try:
         risk_doc = await get_current_risk_profile(current_user.id)
         if risk_doc:
             risk_category = risk_doc.get("final_category")
             risk_level = analysis_dict.get("risk_level", "unavailable")
+            if hasattr(risk_level, "value"):
+                risk_level = risk_level.value
             fundamentals = analysis_dict.get("fundamentals") or {}
             suitability = assess_suitability(
                 risk_category=risk_category,
@@ -310,11 +308,7 @@ async def get_ticker_history(
     period: str = Query("1y", description="Period: 1mo | 3mo | 6mo | 1y | 5y"),
     current_user: UserOut = Depends(get_current_user),
 ) -> dict:
-    """Return historical OHLCV data for one ticker.
-
-    Prices may be delayed by 15–20 minutes depending on the exchange.
-    Data labelled as DEMO MODE is entirely illustrative.
-    """
+    """Return historical OHLCV data for one ticker."""
     symbol = symbol.upper()
     valid_periods = {"1mo", "3mo", "6mo", "1y", "5y"}
     if period not in valid_periods:
@@ -323,7 +317,7 @@ async def get_ticker_history(
             detail=f"Invalid period '{period}'. Valid values: {', '.join(sorted(valid_periods))}",
         )
     try:
-        return get_price_history(symbol, period=period)
+        return await asyncio.to_thread(get_price_history, symbol, period)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
     except RuntimeError as e:
@@ -344,11 +338,7 @@ async def compare_candidates(
     body: CompareRequest,
     current_user: UserOut = Depends(get_current_user),
 ) -> CompareResponse:
-    """Return a normalised comparison table for 2–3 tickers.
-
-    Missing metrics are explicitly returned as null, not zero.
-    A higher opportunity score does not imply suitability for any individual investor.
-    """
+    """Return a normalised comparison table for 2–3 tickers."""
     symbols = [s.upper() for s in body.symbols]
     if len(set(symbols)) < 2:
         raise HTTPException(
@@ -356,7 +346,7 @@ async def compare_candidates(
             detail="Provide at least 2 distinct ticker symbols.",
         )
     try:
-        result = compare_tickers(symbols)
+        result = await asyncio.to_thread(compare_tickers, symbols)
         return CompareResponse(**result)
     except Exception as e:
         logger.exception("Compare failed for %s", symbols)
@@ -377,7 +367,6 @@ async def scan_status(
     current_user: UserOut = Depends(get_current_user),
 ) -> ScanStatusResponse:
     """Return metadata about the most recent market scan."""
-    from datetime import datetime
     s = get_scan_status()
     started_raw = s.get("started_at")
     completed_raw = s.get("completed_at")
@@ -407,42 +396,35 @@ async def scan_status(
 
 @router.post(
     "/scan",
-    summary="Trigger a new market scan (rate-limited)",
+    summary="Trigger a new market scan (rate-limited per user)",
     status_code=status.HTTP_202_ACCEPTED,
 )
 async def trigger_scan(
     current_user: UserOut = Depends(get_current_user),
 ) -> dict:
-    """Request a fresh market scan.
-
-    Rate-limited to one forced scan every 120 seconds across all users to
-    prevent uncontrolled upstream API hammering.  If a scan was recently
-    completed, returns a 429 with the retry-after timestamp.
-
-    Note: This is a synchronous scan running in the request thread.
-    For production deployments with large universes, use a background task queue.
-    """
-    global _last_forced_scan_at  # noqa: PLW0603
-
+    """Request a fresh market scan, rate-limited per authenticated user."""
+    user_key = str(current_user.id)
     now = time.monotonic()
-    elapsed = now - _last_forced_scan_at
-    if elapsed < _SCAN_RATE_LIMIT_SECONDS:
+    last_user_scan = _last_forced_scan_by_user.get(user_key, 0.0)
+    elapsed = now - last_user_scan
+    if last_user_scan > 0.0 and elapsed < _SCAN_RATE_LIMIT_SECONDS:
         retry_in = int(_SCAN_RATE_LIMIT_SECONDS - elapsed)
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=(
-                f"A scan was triggered recently. "
+                f"You triggered a scan recently. "
                 f"Please wait {retry_in} more seconds before requesting another."
             ),
         )
 
-    _last_forced_scan_at = now
-    scan = _require_scan_data(force=True)
+    _last_forced_scan_by_user[user_key] = now
+    scan = await _require_scan_data_async(force=True)
     return {
         "scan_id": scan.get("scan_id"),
         "status": scan.get("status"),
         "candidates_succeeded": scan.get("candidates_succeeded", 0),
         "is_demo_mode": scan.get("is_demo_mode", False),
+        "is_stale": scan.get("is_stale", False),
         "message": "Scan completed.",
     }
 
@@ -457,25 +439,11 @@ async def trigger_scan(
 async def get_personalized_recommendations(
     current_user: UserOut = Depends(get_current_user),
 ) -> PersonalizedRecommendationResponse:
-    """Generate personalized investment recommendations.
-
-    Combines the user's financial profile (investable surplus), risk profile
-    (suitability and allocation), current market regime, and existing
-    opportunity scores into a ranked recommendation list.
-
-    Graceful degradation:
-      - No risk profile → opportunity-score-only ranking with warnings.
-      - Insufficient financial data → surplus unavailable, generic allocation.
-      - LLM failure → deterministic template narrative.
-
-    Results are cached for 30 minutes per user.
-    """
+    """Generate personalized investment recommendations."""
     user_id = str(current_user.id)
 
-    # Check cache
     cached = await get_cached_recommendations(user_id)
     if cached:
-        # Remove MongoDB internal fields
         cached.pop("_id", None)
         cached.pop("cached_at", None)
         cached.pop("expires_at", None)
@@ -485,7 +453,6 @@ async def get_personalized_recommendations(
         except Exception as e:
             logger.warning("Cached recommendation parse failed: %s; regenerating.", e)
 
-    # Gather inputs
     try:
         summaries = await get_monthly_summaries(user_id)
     except Exception as e:
@@ -498,34 +465,22 @@ async def get_personalized_recommendations(
         logger.warning("Failed to fetch risk profile: %s", e)
         risk_profile = None
 
-    # Get scan data (candidates + benchmark)
-    try:
-        scan = _require_scan_data(force=False)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.exception("Market scan failed during recommendations")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Market analysis service unavailable: {exc}",
-        ) from exc
-
+    scan = await _require_scan_data_async(force=False)
     candidates = scan.get("candidates", [])
 
-    # Extract benchmark closes for regime classification
     benchmark_closes: list[float] = []
     try:
         from app.services.market_data_service import get_market_data_provider
         provider = get_market_data_provider()
         benchmark_symbol = scan.get("benchmark", {}).get("symbol", "^NSEI")
-        bars, _ = provider.get_history(benchmark_symbol, period="1y")
+        bars, _ = await asyncio.to_thread(provider.get_history, benchmark_symbol, "1y")
         benchmark_closes = [b.close for b in bars if b.close is not None]
     except Exception as e:
         logger.warning("Failed to fetch benchmark history for regime: %s", e)
 
-    # Run recommendation pipeline
     try:
-        result = generate_recommendations(
+        result = await asyncio.to_thread(
+            generate_recommendations,
             user_id=user_id,
             summaries=summaries,
             risk_profile=risk_profile,
@@ -539,7 +494,15 @@ async def get_personalized_recommendations(
             detail="Failed to generate recommendations.",
         ) from exc
 
-    # Cache result
+    # Propagate freshness metadata to the recommendation response
+    result["is_demo_mode"] = bool(scan.get("is_demo_mode", False))
+    result["is_stale"] = bool(scan.get("is_stale", False))
+    result["scan_completed_at"] = scan.get("completed_at")
+    if scan.get("is_stale"):
+        stale_warn = "Market scan data is currently stale (serving last known good snapshot)."
+        if stale_warn not in result["warnings"]:
+            result["warnings"].insert(0, stale_warn)
+
     try:
         await cache_recommendations(user_id, result)
     except Exception as e:

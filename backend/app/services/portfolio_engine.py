@@ -110,22 +110,12 @@ def _normalize_to_100(weights: Dict[str, float]) -> Dict[str, float]:
 def _apply_regime_modifier(
     base: Dict[str, float],
     regime: str,
+    regime_confidence: Optional[str | float] = None,
 ) -> Dict[str, float]:
-    """Apply additive regime shifts, clamp to [0, 100], and re-normalise.
-
-    Parameters
-    ----------
-    base : dict[str, float]
-        Base allocation weights (must sum to 100).
-    regime : str
-        Market regime label.
-
-    Returns
-    -------
-    dict[str, float]
-        Adjusted weights summing to 100.0.
+    """Apply additive regime shifts (optionally scaled by confidence),
+    clamp to [0, 100], and re-normalise.
     """
-    modifiers = get_regime_investment_modifier(regime)
+    modifiers = get_regime_investment_modifier(regime, confidence=regime_confidence)
 
     adjusted: Dict[str, float] = {}
     for asset_class, weight in base.items():
@@ -142,6 +132,7 @@ def compute_allocation(
     regime: str,
     monthly_surplus: float,
     emergency_fund_status: str,
+    regime_confidence: Optional[str | float] = None,
 ) -> Dict[str, Any]:
     """Compute a risk-and-regime-aware portfolio allocation.
 
@@ -205,9 +196,9 @@ def compute_allocation(
         # Still compute allocation for display, but amounts will be 0
         monthly_surplus = 0.0
 
-    # Get base allocation and apply regime modifier
+    # Get base allocation and apply regime modifier (scaled by confidence when provided)
     base = dict(BASE_ALLOCATIONS[risk_category])
-    adjusted = _apply_regime_modifier(base, regime)
+    adjusted = _apply_regime_modifier(base, regime, regime_confidence=regime_confidence)
 
     if regime != "Uncertain" and regime != "Sideways":
         constraints.append(

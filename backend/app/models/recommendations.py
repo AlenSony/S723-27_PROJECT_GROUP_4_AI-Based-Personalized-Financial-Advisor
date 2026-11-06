@@ -112,5 +112,8 @@ class PersonalizedRecommendationResponse(BaseModel):
     disclaimer: str = ""
     warnings: List[str] = Field(default_factory=list)
     generated_at: Optional[str] = None
+    scan_completed_at: Optional[str] = None
+    is_demo_mode: bool = False
+    is_stale: bool = False
     has_risk_profile: bool = False
     risk_category_used: str = "Moderate"

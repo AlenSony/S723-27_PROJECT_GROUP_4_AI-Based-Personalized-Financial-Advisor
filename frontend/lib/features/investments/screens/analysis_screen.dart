@@ -125,8 +125,18 @@ class _AnalysisScreenState extends ConsumerState<AnalysisScreen> {
           ),
         ],
       ),
-      body: CustomScrollView(
-        slivers: [
+      body: RefreshIndicator(
+        onRefresh: () async {
+          ref.invalidate(marketOverviewProvider);
+          ref.invalidate(candidatesProvider);
+          await Future.wait([
+            ref.read(marketOverviewProvider.future),
+            ref.read(candidatesProvider.future),
+          ]);
+        },
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
           // ── Demo mode banner ─────────────────────────────────────────────
           SliverToBoxAdapter(
             child: overviewAsync.when(
@@ -349,6 +359,7 @@ class _AnalysisScreenState extends ConsumerState<AnalysisScreen> {
             },
           ),
         ],
+        ),
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => context.pushNamed('recommendations'),
@@ -448,7 +459,11 @@ class _MarketOverviewCard extends StatelessWidget {
               Text('Market Overview',
                   style: textTheme.titleMedium
                       ?.copyWith(fontWeight: FontWeight.w700)),
-              DataQualityBadge(overview.dataFreshness),
+              AsOfStatusChip(
+                timestamp: bench?.dataTimestamp ?? overview.lastScanAt,
+                isDemoMode: overview.isDemoMode,
+                isStale: overview.dataFreshness == 'stale',
+              ),
             ],
           ),
           const SizedBox(height: 16),

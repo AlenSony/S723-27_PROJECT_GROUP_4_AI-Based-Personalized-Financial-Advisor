@@ -34,19 +34,27 @@ from app.db.chat_repository import setup_chat_indexes
 async def lifespan(app: FastAPI):
     """Startup / shutdown lifecycle hook.
 
-    - **Startup**: establishes the Motor MongoDB connection, creates indexes.
-    - **Shutdown**: closes the MongoDB connection cleanly.
+    - **Startup**: establishes the Motor MongoDB connection, creates indexes,
+      loads persisted market scan snapshot, and starts background scan loop.
+    - **Shutdown**: stops background scan loop and closes the MongoDB connection.
     """
     from app.services.llm_gateway import validate_models_on_startup
+    from app.services.investment_analysis_service import (
+        load_persisted_scan_on_startup,
+        start_background_scan_loop,
+        stop_background_scan_loop,
+    )
     await connect_to_mongo()
     await setup_chat_indexes()
-    
-    # Run in background or synchronous since it's an async context manager but the function is sync
+    await load_persisted_scan_on_startup()
+    start_background_scan_loop()
+
     import asyncio
     loop = asyncio.get_event_loop()
     loop.run_in_executor(None, validate_models_on_startup)
 
     yield
+    await stop_background_scan_loop()
     await close_mongo_connection()
 
 

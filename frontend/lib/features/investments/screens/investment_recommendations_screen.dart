@@ -15,6 +15,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../data/models/recommendations.dart';
 import '../providers/market_analysis_provider.dart';
+import '../widgets/analysis_widgets.dart';
 
 class InvestmentRecommendationsScreen extends ConsumerWidget {
   const InvestmentRecommendationsScreen({super.key});
@@ -44,7 +45,13 @@ class InvestmentRecommendationsScreen extends ConsumerWidget {
           error: error.toString(),
           onRetry: () => ref.invalidate(recommendationsProvider),
         ),
-        data: (data) => _RecommendationsBody(data: data),
+        data: (data) => RefreshIndicator(
+          onRefresh: () async {
+            ref.invalidate(recommendationsProvider);
+            await ref.read(recommendationsProvider.future);
+          },
+          child: _RecommendationsBody(data: data),
+        ),
       ),
     );
   }
@@ -100,9 +107,22 @@ class _RecommendationsBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final asOfDt = DateTime.tryParse(data.scanCompletedAt ?? data.generatedAt ?? '');
     return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(16),
       children: [
+        Align(
+          alignment: Alignment.centerRight,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: AsOfStatusChip(
+              timestamp: asOfDt,
+              isDemoMode: data.isDemoMode,
+              isStale: data.isStale,
+            ),
+          ),
+        ),
         // Warnings
         if (data.warnings.isNotEmpty) _WarningsBanner(warnings: data.warnings),
 

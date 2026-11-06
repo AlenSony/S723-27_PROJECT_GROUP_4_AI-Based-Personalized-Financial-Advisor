@@ -544,10 +544,73 @@ class OpportunityScoreGauge extends StatelessWidget {
   }
 }
 
-// ── Timestamp helper ───────────────────────────────────────────────────────
+// ── Timestamp helper & As-Of Status Chip ───────────────────────────────────
 
 String formatTimestamp(DateTime? dt) {
   if (dt == null) return 'Unknown';
   final local = dt.toLocal();
   return DateFormat('dd MMM yyyy, HH:mm').format(local);
+}
+
+class AsOfStatusChip extends StatelessWidget {
+  const AsOfStatusChip({
+    super.key,
+    required this.timestamp,
+    required this.isDemoMode,
+    required this.isStale,
+  });
+
+  final DateTime? timestamp;
+  final bool isDemoMode;
+  final bool isStale;
+
+  @override
+  Widget build(BuildContext context) {
+    final modeLabel = isDemoMode
+        ? 'demo'
+        : isStale
+            ? 'stale'
+            : 'live';
+    final color = isDemoMode
+        ? Colors.amber.shade800
+        : isStale
+            ? Colors.orange.shade800
+            : Colors.green.shade700;
+
+    final timeStr = timestamp != null
+        ? DateFormat('dd MMM, HH:mm').format(timestamp!.toLocal())
+        : 'now';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.10),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: color.withOpacity(0.35)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            isDemoMode
+                ? Icons.science_rounded
+                : isStale
+                    ? Icons.schedule_rounded
+                    : Icons.fiber_manual_record_rounded,
+            size: 11,
+            color: color,
+          ),
+          const SizedBox(width: 5),
+          Text(
+            'as of $timeStr ($modeLabel)',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: color,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

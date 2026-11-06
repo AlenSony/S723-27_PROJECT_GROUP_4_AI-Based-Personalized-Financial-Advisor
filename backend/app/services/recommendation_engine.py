@@ -72,47 +72,73 @@ _LARGE_CAP_SECTORS = {
 }
 
 
+_VALID_BUCKETS = {
+    "Large-Cap Equity",
+    "Mid/Small-Cap Equity",
+    "Debt/Fixed Income",
+    "Gold/Commodity",
+}
+
+# Market-cap threshold for Large-Cap vs Mid/Small-Cap in INR (~Rs 75,000 Cr)
+_LARGE_CAP_MIN_MARKET_CAP_INR = 750_000_000_000.0
+MAX_PER_SECTOR_TOP_N = 2
+TOP_N_SECTOR_CAP_WINDOW = 10
+
+
 def _map_candidate_to_asset_class(candidate: Dict[str, Any]) -> str:
-    """Map a candidate's sector and volatility to an asset-class bucket.
-
-    In this version all candidates are from the Nifty 50 equity universe,
-    so the mapping is between Large-Cap and Mid/Small-Cap based on
-    volatility.
-
-    Parameters
-    ----------
-    candidate : dict
-        Candidate dict with ``risk_level`` and optionally ``sector``.
-
-    Returns
-    -------
-    str
-        One of "Large-Cap Equity" or "Mid/Small-Cap Equity".
+    """Map a candidate to an asset-class bucket using explicit index/ETF bucket
+    metadata or market cap — NOT volatility for large-cap stocks.
     """
-    risk_level = candidate.get("risk_level", "unavailable")
+    explicit_bucket = candidate.get("bucket")
+    if explicit_bucket in _VALID_BUCKETS:
+        return str(explicit_bucket)
 
-    if risk_level in ("high", "very_high"):
+    sym = str(candidate.get("symbol") or "").upper()
+    if "GOLD" in sym:
+        return "Gold/Commodity"
+    if "LIQUID" in sym or "GILT" in sym or "BOND" in sym:
+        return "Debt/Fixed Income"
+    if "MID" in sym or "JUNIOR" in sym or "NEXT50" in sym or "SMALL" in sym:
         return "Mid/Small-Cap Equity"
 
-    # Low or moderate volatility → Large-Cap
+    market_cap = candidate.get("market_cap")
+    if market_cap is None and isinstance(candidate.get("fundamentals"), dict):
+        market_cap = candidate["fundamentals"].get("market_cap")
+    if market_cap is not None:
+        return (
+            "Large-Cap Equity"
+            if float(market_cap) >= _LARGE_CAP_MIN_MARKET_CAP_INR
+            else "Mid/Small-Cap Equity"
+        )
+
+    # Fallback for synthetic test dicts that lack bucket and market_cap
+    risk_level = candidate.get("risk_level", "unavailable")
+    if risk_level in ("high", "very_high"):
+        return "Mid/Small-Cap Equity"
     return "Large-Cap Equity"
 
 
 def _compute_allocation_affinity(
     candidate_bucket: str,
     allocation: Dict[str, Any],
+    within_bucket_percentile: float = 1.0,
 ) -> float:
     """Score how well a candidate's asset-class bucket aligns with the
-    user's target allocation (0–100).
-
-    Higher weight for the candidate's bucket → higher affinity.
+    user's target allocation (0–100), scaled by within-bucket standing so it is
+    not an identical constant for every stock in the same bucket.
     """
     allocations = allocation.get("allocations", [])
+    max_weight = max((a.get("weight_pct", 0.0) for a in allocations), default=0.0)
     for alloc in allocations:
         if alloc.get("asset_class") == candidate_bucket:
-            # The weight_pct itself serves as the affinity score
-            # (a 50% allocation → 50 affinity → strong match)
-            return min(alloc.get("weight_pct", 0.0), 100.0)
+            w = float(alloc.get("weight_pct", 0.0))
+            if w <= 0:
+                return 0.0
+            # Normalise bucket weight relative to the portfolio's largest bucket (0–100 scale)
+            relative_bucket_weight = (w / max_weight * 100.0) if max_weight > 0 else w
+            # Blend bucket target share (70%) with within-bucket standing (30%)
+            affinity = 0.70 * relative_bucket_weight + 0.30 * (within_bucket_percentile * 100.0)
+            return round(min(100.0, max(0.0, affinity)), 2)
     return 0.0
 
 
@@ -121,11 +147,7 @@ def _compute_personalized_score(
     suitability_score: float,
     allocation_affinity: float,
 ) -> float:
-    """Compute the composite personalized ranking score (0–100).
-
-    When opportunity_score is None, uses a neutral 50.0 so the candidate
-    is not unfairly penalised or boosted.
-    """
+    """Compute the composite personalized ranking score (0–100)."""
     opp = opportunity_score if opportunity_score is not None else 50.0
     score = (
         opp * WEIGHT_OPPORTUNITY
@@ -135,27 +157,66 @@ def _compute_personalized_score(
     return round(max(0.0, min(100.0, score)), 2)
 
 
+def _apply_sector_cap(
+    sorted_recs: List[Dict[str, Any]],
+    max_per_sector: int = MAX_PER_SECTOR_TOP_N,
+    top_n: int = TOP_N_SECTOR_CAP_WINDOW,
+) -> List[Dict[str, Any]]:
+    """Enforce at most *max_per_sector* candidates per equity sector in the top *top_n*."""
+    if len(sorted_recs) <= max_per_sector:
+        return sorted_recs
+
+    primary: List[Dict[str, Any]] = []
+    deferred: List[Dict[str, Any]] = []
+    sector_counts: Dict[str, int] = {}
+
+    for rec in sorted_recs:
+        sector_key = (rec.get("sector") or "").strip().lower()
+        bucket = rec.get("asset_class_bucket", "")
+        # Don't cap ETFs / non-sector instruments or items once top_n is filled
+        if len(primary) < top_n and sector_key and bucket in ("Large-Cap Equity", "Mid/Small-Cap Equity"):
+            count = sector_counts.get(sector_key, 0)
+            if count >= max_per_sector:
+                deferred.append(rec)
+                continue
+            sector_counts[sector_key] = count + 1
+        primary.append(rec)
+
+    # Insert deferred items after the top_n window (or at the end if fewer than top_n)
+    insert_pos = min(len(primary), top_n)
+    return primary[:insert_pos] + deferred + primary[insert_pos:]
+
+
 def _rank_candidates(
     candidates: List[Dict[str, Any]],
     risk_category: Optional[str],
     allocation: Dict[str, Any],
+    regime: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Score and rank candidates by the composite formula.
-
-    Parameters
-    ----------
-    candidates : list[dict]
-        Raw candidate summary dicts from the scan pipeline.
-    risk_category : str | None
-        User's risk category, or None if unavailable.
-    allocation : dict
-        Output from ``compute_allocation()``.
-
-    Returns
-    -------
-    list[dict]
-        Ranked recommendation dicts, sorted by personalized_score descending.
+    """Score and rank candidates with regime suitability gating, meaningful
+    within-bucket allocation affinity, and sector concentration capping.
     """
+    active_regime = regime or allocation.get("regime_used", "Uncertain")
+    defensive_regime = active_regime in ("Bear", "Volatile")
+
+    # Pre-compute within-bucket opportunity score percentiles so allocation_affinity
+    # differentiates candidates within the same bucket.
+    bucket_groups: Dict[str, List[float]] = {}
+    for c in candidates:
+        b = _map_candidate_to_asset_class(c)
+        opp_val = c.get("opportunity_score")
+        if opp_val is not None:
+            bucket_groups.setdefault(b, []).append(float(opp_val))
+    for b in bucket_groups:
+        bucket_groups[b].sort()
+
+    def _within_bucket_pct(bucket_name: str, opp_val: Optional[float]) -> float:
+        scores = bucket_groups.get(bucket_name, [])
+        if not scores or opp_val is None or len(scores) == 1:
+            return 1.0
+        idx = sum(1 for s in scores if s <= opp_val) - 1
+        return max(0.0, min(1.0, idx / (len(scores) - 1)))
+
     ranked: List[Dict[str, Any]] = []
 
     for candidate in candidates:
@@ -163,16 +224,42 @@ def _rank_candidates(
         name = candidate.get("name", "")
         opportunity_score = candidate.get("opportunity_score")
         risk_level = candidate.get("risk_level", "unavailable")
+        if hasattr(risk_level, "value"):
+            risk_level = risk_level.value
 
-        # Suitability assessment
+        fundamentals = candidate.get("fundamentals") if isinstance(candidate.get("fundamentals"), dict) else {}
+        pe_ratio = candidate.get("pe_ratio")
+        if pe_ratio is None and fundamentals:
+            pe_ratio = fundamentals.get("pe_ratio")
+
+        dividend_yield = candidate.get("dividend_yield")
+        if dividend_yield is None and fundamentals:
+            dividend_yield = fundamentals.get("dividend_yield")
+
+        above_sma_200 = candidate.get("above_sma_200")
+        if above_sma_200 is None:
+            # Infer from key_signals if not explicitly on the dict
+            sigs = " ".join(candidate.get("key_signals", [])).lower()
+            if "below 200-day" in sigs:
+                above_sma_200 = False
+            elif "above 200-day" in sigs:
+                above_sma_200 = True
+
+        asset_class_bucket = _map_candidate_to_asset_class(candidate)
+
         if risk_category:
             suitability = assess_suitability(
                 risk_category=risk_category,
                 risk_level=risk_level,
                 opportunity_score=opportunity_score,
-                pe_ratio=None,  # Not in candidate summary; available in detail
-                dividend_yield=None,
+                pe_ratio=pe_ratio,
+                dividend_yield=dividend_yield,
             )
+            suitability = {
+                "status": suitability["status"],
+                "notes": list(suitability["notes"]),
+                "compatibility_score": suitability["compatibility_score"],
+            }
         else:
             suitability = {
                 "status": "unavailable",
@@ -183,18 +270,40 @@ def _rank_candidates(
                 "compatibility_score": SUITABILITY_SCORES["unavailable"],
             }
 
-        # Asset-class mapping and allocation affinity
-        asset_class_bucket = _map_candidate_to_asset_class(candidate)
+        # Regime gate: in Bear or Volatile regime, stocks below their 200-day SMA
+        # cannot be labeled "suitable" — cap at "caution" with a plain-language reason.
+        if (
+            defensive_regime
+            and above_sma_200 is False
+            and asset_class_bucket in ("Large-Cap Equity", "Mid/Small-Cap Equity")
+        ):
+            if suitability["status"] == "suitable":
+                suitability["status"] = "caution"
+                suitability["compatibility_score"] = SUITABILITY_SCORES["caution"]
+            gate_note = (
+                f"Caution: In the current {active_regime} market regime, this stock is trading "
+                "below its 200-day moving average (long-term downtrend)."
+            )
+            if gate_note not in suitability["notes"]:
+                suitability["notes"].insert(0, gate_note)
+
+        pct_in_bucket = _within_bucket_pct(asset_class_bucket, opportunity_score)
         allocation_affinity = _compute_allocation_affinity(
-            asset_class_bucket, allocation
+            asset_class_bucket,
+            allocation,
+            within_bucket_percentile=pct_in_bucket,
         )
 
-        # Composite score
         personalized_score = _compute_personalized_score(
             opportunity_score,
             suitability["compatibility_score"],
             allocation_affinity,
         )
+
+        # In Bear/Volatile regimes, lean ranking toward lower volatility
+        if defensive_regime:
+            vol_adjust = {"low": +4.0, "moderate": +1.0, "high": -4.0, "very_high": -8.0}.get(str(risk_level), 0.0)
+            personalized_score = round(max(0.0, min(100.0, personalized_score + vol_adjust)), 2)
 
         ranked.append({
             "symbol": symbol,
@@ -216,10 +325,9 @@ def _rank_candidates(
             "price_change_pct": candidate.get("price_change_pct"),
         })
 
-    # Sort by personalized score descending
     ranked.sort(key=lambda r: r["personalized_score"], reverse=True)
+    ranked = _apply_sector_cap(ranked, max_per_sector=MAX_PER_SECTOR_TOP_N, top_n=TOP_N_SECTOR_CAP_WINDOW)
 
-    # Assign ranks
     for i, rec in enumerate(ranked, 1):
         rec["rank"] = i
 
@@ -449,6 +557,7 @@ def generate_recommendations(
         regime=regime["regime"],
         monthly_surplus=surplus["monthly_surplus"],
         emergency_fund_status=surplus["emergency_fund_status"],
+        regime_confidence=regime.get("confidence_score"),
     )
 
     # ── 5. Rank candidates ───────────────────────────────────────────────
@@ -456,6 +565,7 @@ def generate_recommendations(
         candidates=candidates,
         risk_category=risk_category,
         allocation=allocation,
+        regime=regime["regime"],
     )
 
     # Filter out candidates with no opportunity score (no data)
