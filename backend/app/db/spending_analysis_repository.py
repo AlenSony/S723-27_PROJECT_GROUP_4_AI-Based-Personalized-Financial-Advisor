@@ -9,7 +9,7 @@ Follows the same pattern as ``monthly_summaries_repository.py`` and
 ``risk_profile_repository.py``.
 """
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Optional
 
 from bson import ObjectId
@@ -21,10 +21,37 @@ from app.db.mongo import get_database
 # Spending analysis cache
 # ---------------------------------------------------------------------------
 
+SPENDING_CACHE_VERSION = 2
+
+
+async def get_spending_analysis_revision(user_id: ObjectId | str) -> int:
+    state = await get_database().spending_analysis_state.find_one({"_id": ObjectId(str(user_id))})
+    return state.get("revision", 0) if state else 0
+
+
+async def invalidate_spending_analysis(user_id: ObjectId | str, *, database=None) -> None:
+    """Invalidate every dependent month, including historical baselines.
+
+    Revision tags also reject computations that finish after invalidation.
+    The optional database handle supports the offline identity migration.
+    """
+    db = database if database is not None else get_database()
+    uid = ObjectId(str(user_id))
+    await db.spending_analysis_state.update_one({"_id": uid}, {"$inc": {"revision": 1}}, upsert=True)
+    await db.spending_analysis.delete_many({"user_id": uid})
+
+
+async def _cache_filter(user_id: ObjectId | str) -> dict:
+    return {"user_id": ObjectId(str(user_id)),
+            "data_revision": await get_spending_analysis_revision(user_id),
+            "cache_version": SPENDING_CACHE_VERSION,
+            "calendar_month": date.today().strftime("%Y-%m")}
+
 async def upsert_spending_analysis(
     user_id: ObjectId | str,
     month: str,
     payload: dict[str, Any],
+    *, data_revision: int | None = None, calendar_month: str | None = None,
 ) -> dict[str, Any]:
     """Upsert a computed spending analysis result.
 
@@ -40,20 +67,30 @@ async def upsert_spending_analysis(
     Returns
     -------
     dict
-        The stored document.
+        The constructed document; obsolete snapshots are not persisted.
     """
     if isinstance(user_id, str):
         user_id = ObjectId(user_id)
 
     db = get_database()
     now = datetime.now(tz=timezone.utc)
+    current_revision = await get_spending_analysis_revision(user_id)
+    revision = current_revision if data_revision is None else data_revision
+    current_month = date.today().strftime("%Y-%m")
+    analysis_month = current_month if calendar_month is None else calendar_month
 
     doc = {
         **payload,
         "user_id": user_id,
         "month": month,
         "computed_at": now,
+        "data_revision": revision,
+        "cache_version": SPENDING_CACHE_VERSION,
+        "calendar_month": analysis_month,
     }
+
+    if revision != current_revision or analysis_month != current_month:
+        return doc  # Never publish a result computed from an older input revision.
 
     await db.spending_analysis.update_one(
         {"user_id": user_id, "month": month},
@@ -77,7 +114,7 @@ async def get_spending_analysis(
 
     db = get_database()
     doc = await db.spending_analysis.find_one(
-        {"user_id": user_id, "month": month},
+        {**(await _cache_filter(user_id)), "month": month},
     )
 
     if doc:
@@ -100,7 +137,7 @@ async def get_spending_analysis_history(
 
     db = get_database()
     cursor = db.spending_analysis.find(
-        {"user_id": user_id},
+        await _cache_filter(user_id),
     ).sort("month", -1).limit(limit)
 
     docs = await cursor.to_list(length=limit)
@@ -170,11 +207,13 @@ async def set_user_budget_cap(
         "updated_at": now,
     }
 
-    await db.user_budget_caps.update_one(
-        {"user_id": user_id, "category": category},
-        {"$set": doc},
-        upsert=True,
-    )
+    try:
+        await db.user_budget_caps.update_one(
+            {"user_id": user_id, "category": category},
+            {"$set": doc}, upsert=True,
+        )
+    finally:
+        await invalidate_spending_analysis(user_id)
 
     return doc
 
@@ -191,8 +230,12 @@ async def delete_user_budget_cap(
         user_id = ObjectId(user_id)
 
     db = get_database()
-    result = await db.user_budget_caps.delete_one(
-        {"user_id": user_id, "category": category},
-    )
+    try:
+        result = await db.user_budget_caps.delete_one({"user_id": user_id, "category": category})
+    except Exception:
+        await invalidate_spending_analysis(user_id)
+        raise
+    if result.deleted_count:
+        await invalidate_spending_analysis(user_id)
 
     return result.deleted_count > 0

@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any, Dict, List, Optional
+from .liquidity import emergency_fund_months as calculate_emergency_fund_months
 
 from .risk_tolerance_config import (
     RISK_TOLERANCE_QUESTIONNAIRE_VERSION,
@@ -387,12 +388,14 @@ def compute_risk_capacity(
         data_source["savings_buffer"] = "statements"
     elif has_declaration and decl_liquid is not None:
         liquid = float(decl_liquid)
-        essential_div = effective_essential if (effective_essential and effective_essential > 0) else None
-        if essential_div:
-            effective_buffer = liquid / essential_div
-        else:
-            effective_buffer = 12.0 if liquid > 0 else 0.0
-        data_source["savings_buffer"] = "declared"
+        obligations = (stmt.get("recurring_obligation") if has_sufficient_statements else None)
+        if obligations is None:
+            obligations = decl.get("monthly_emi", 0.0)
+        effective_buffer = calculate_emergency_fund_months(liquid, effective_essential, float(obligations))
+        data_source["savings_buffer"] = "declared" if effective_buffer is not None else "none"
+        evidence["liquid_reserves"] = liquid
+        if effective_essential is not None:
+            evidence["emergency_monthly_cost"] = round(effective_essential + float(obligations), 2)
     else:
         effective_buffer = None
         data_source["savings_buffer"] = "none"
@@ -640,14 +643,12 @@ def build_risk_profile(
 ) -> Dict[str, Any]:
     """Pure orchestrator function.
 
-    Computes capacity (from declared facts and/or statement inputs),
-    and attaches goal effective categories. Risk profile is based
-    entirely on financial capacity (Section A + Section B).
+    Computes tolerance from the supplied attitude answers and capacity from
+    declared facts/statements, blends them, and applies goal horizon caps.
 
     STRICTLY PURE: Does NOT call external services, network, or the LLM.
     """
-    # Tolerance scoring is skipped — profile is capacity-only
-    # Compute capacity using statement inputs and/or financial declaration
+    tolerance = score_risk_tolerance(tolerance_responses) if tolerance_responses else None
     stmt_inputs = financial_inputs or {}
     capacity_result = compute_risk_capacity(
         financial_declaration=financial_declaration,
@@ -655,7 +656,7 @@ def build_risk_profile(
     )
 
     blend_result = blend_risk_scores(
-        tolerance_score=None,
+        tolerance_score=tolerance["tolerance_score"] if tolerance else None,
         capacity_score=capacity_result["capacity_score"],
     )
 
@@ -674,14 +675,14 @@ def build_risk_profile(
 
     return {
         "user_id": user_id,
-        "tolerance_responses": {},
+        "tolerance_responses": tolerance["filtered_responses"] if tolerance else {},
         "financial_declaration": financial_declaration,
         "goals": processed_goals,
         "questionnaire_version": RISK_TOLERANCE_QUESTIONNAIRE_VERSION,
-        # Tolerance scores (neutral defaults — attitude section removed)
-        "tolerance_raw_score": None,
-        "tolerance_score": 50.0,
-        "tolerance_category": "Moderate",
+        # Missing answers are unassessed, never a measured Moderate tolerance.
+        "tolerance_raw_score": tolerance["raw_score"] if tolerance else None,
+        "tolerance_score": tolerance["tolerance_score"] if tolerance else None,
+        "tolerance_category": tolerance["tolerance_category"] if tolerance else None,
         # Capacity scores
         "capacity_score": capacity_result["capacity_score"],
         "capacity_category": capacity_result["capacity_category"],
@@ -697,6 +698,7 @@ def build_risk_profile(
         "mismatch": blend_result["mismatch"],
         "binding_constraint": blend_result["binding_constraint"],
         "used_tolerance_only": blend_result.get("used_tolerance_only", False),
+        "used_capacity_only": blend_result.get("used_capacity_only", False),
     }
 
 
@@ -741,13 +743,15 @@ def generate_risk_explanation(
     """
     context_parts = [
         f"Overall Risk Profile: {risk_category} (Score: {final_risk_score:.1f}/100)",
-        f"Risk Capacity (Financial Ability): {f'{capacity_score:.1f}/100' if capacity_score is not None else 'Estimated from declaration'}",
+        f"Risk Capacity (Financial Ability): {f'{capacity_score:.1f}/100' if capacity_score is not None else 'Not assessed'}",
         f"Assessment Confidence: {confidence}",
-        "Assessment Basis: Profile generated from financial situation and goal capacity.",
+        "Assessment Basis: Deterministic tolerance/capacity scoring with goal horizon caps; unavailable components are unassessed.",
     ]
 
     if tolerance_score is not None:
         context_parts.append(f"Risk Tolerance: {tolerance_score:.1f}/100")
+    else:
+        context_parts.append("Risk Tolerance: Not assessed; no attitude answers available.")
 
     if factor_scores:
         for factor_name, score in factor_scores.items():
@@ -811,11 +815,13 @@ def _build_fallback_explanation(
     binding_constraint: str = "none",
 ) -> str:
     """Deterministic fallback explanation when LLM is unavailable."""
+    if tolerance_score is None and capacity_score is None:
+        return "Insufficient information to assess tolerance or financial capacity. Complete the questionnaire and financial declaration; the neutral placeholder is not an assessed risk score."
     parts = [
         f"Your overall risk profile is {risk_category} (score: {final_risk_score:.0f}/100)."
     ]
 
-    if confidence == "low":
+    if confidence == "low" and capacity_score is not None:
         parts.append(
             "This assessment is based on your declared financial facts; uploading verified bank statements will refine your profile."
         )
@@ -828,6 +834,8 @@ def _build_fallback_explanation(
         parts.append(
             "This score reflects your stated questionnaire preferences, as objective financial capacity could not be estimated."
         )
+    elif tolerance_score is None:
+        parts.append("Risk tolerance has not been assessed; complete the attitude questions to include your preferences.")
     elif mismatch and capacity_score is not None and tolerance_score is not None:
         if binding_constraint == "capacity":
             parts.append(

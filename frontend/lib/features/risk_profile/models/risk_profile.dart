@@ -32,12 +32,12 @@ class FactorBreakdown {
           json['income_stability']?.toString() ?? 'insufficient_data',
       debtRatio: (json['debt_ratio'] ?? json['debt_burden'])?.toString() ??
           'insufficient_data',
-      savingsBuffer: (json['savings_buffer'] ?? json['emergency_fund'])
-              ?.toString() ??
-          'insufficient_data',
-      expenseRatio: (json['expense_ratio'] ?? json['disposable_income'])
-              ?.toString() ??
-          'insufficient_data',
+      savingsBuffer:
+          (json['savings_buffer'] ?? json['emergency_fund'])?.toString() ??
+              'insufficient_data',
+      expenseRatio:
+          (json['expense_ratio'] ?? json['disposable_income'])?.toString() ??
+              'insufficient_data',
     );
   }
 
@@ -145,11 +145,12 @@ class RiskProfile {
           ? Map<String, dynamic>.from(json['financial_declaration'] as Map)
           : null,
       goals: goals,
-      questionnaireVersion:
-          json['questionnaire_version'] as String? ?? 'grable_lytton_adapted_v2',
+      questionnaireVersion: json['questionnaire_version'] as String? ??
+          'grable_lytton_adapted_v2',
       toleranceScore: (json['tolerance_score'] as num?)?.toDouble() ?? 0.0,
       toleranceRawScore: (json['tolerance_raw_score'] as num?)?.toInt(),
-      toleranceCategory: json['tolerance_category'] as String? ?? 'Moderate',
+      toleranceCategory:
+          json['tolerance_category'] as String? ?? 'Not assessed',
       capacityScore: (json['capacity_score'] as num?)?.toDouble(),
       capacityCategory:
           json['capacity_category'] as String? ?? 'insufficient_data',
@@ -158,8 +159,7 @@ class RiskProfile {
       confidence: json['confidence'] as String? ?? 'medium',
       dataSource: dataSource,
       declarationDiscrepancy: json['declaration_discrepancy'] != null
-          ? Map<String, dynamic>.from(
-              json['declaration_discrepancy'] as Map)
+          ? Map<String, dynamic>.from(json['declaration_discrepancy'] as Map)
           : null,
       bindingConstraint: json['binding_constraint'] as String? ?? 'none',
       evidence: evidenceRaw,

@@ -7,11 +7,9 @@ class CumulativeAnalysisView extends StatelessWidget {
   const CumulativeAnalysisView({
     super.key,
     required this.cumulativeMonthly,
-    required this.overlappingMonthsCount,
   });
 
   final List<MonthlyIncomeExpense> cumulativeMonthly;
-  final int overlappingMonthsCount;
 
   @override
   Widget build(BuildContext context) {
@@ -35,33 +33,11 @@ class CumulativeAnalysisView extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              'Combined trend across all uploaded statements.',
-              style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+              'Combined trend from your deduplicated transaction history.',
+              style: textTheme.bodySmall
+                  ?.copyWith(color: colorScheme.onSurfaceVariant),
             ),
             const SizedBox(height: 16),
-            
-            if (overlappingMonthsCount > 0)
-              Container(
-                margin: const EdgeInsets.only(bottom: 16),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: colorScheme.errorContainer,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.warning_amber_rounded, color: colorScheme.onErrorContainer, size: 20),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Warning: $overlappingMonthsCount months overlap with previous uploads. '
-                        'Transactions may be double-counted since server-side deduplication is not yet available.',
-                        style: textTheme.bodySmall?.copyWith(color: colorScheme.onErrorContainer),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
 
             // Reuse the existing chart
             IncomeExpenditureChart(

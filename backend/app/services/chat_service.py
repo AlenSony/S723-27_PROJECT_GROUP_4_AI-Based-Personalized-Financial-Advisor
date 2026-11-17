@@ -9,6 +9,8 @@ from typing import Optional, Dict, Any, List
 
 import groq
 from groq import Groq
+from starlette.concurrency import run_in_threadpool
+from app.db.transaction_read_scope import transaction_read_scope
 
 from app.db.chat_repository import get_conversation, create_conversation, append_messages
 from app.db.transactions_repository import get_user_transactions
@@ -98,10 +100,10 @@ SPENDING ANALYSIS RULES:
 LOAN INTENT AND ROUTING RULES:
 - Distinguish between affordability and scheme discovery:
   a) Affordability queries ("can I afford X", "should I take this loan", "what's my max safe loan") -> Call `assess_loan_affordability_tool` (or `get_max_safe_loan`). This evaluates if the user can afford it based on FOIR.
-  b) Scheme discovery queries ("which banks offer X", "show me loan schemes", "compare rates", "what are my options") -> Call `get_loan_schemes_tool`. This ALWAYS returns real matched schemes regardless of affordability.
-  c) Combined queries (e.g. "I want a ₹50L home loan, which bank should I use?") -> Call BOTH tools. Show the FOIR affordability result AND show the real scheme data.
+  b) Scheme discovery queries ("which banks offer X", "show me loan schemes", "compare rates", "what are my options") -> Call `get_loan_schemes_tool`. It returns only schemes that pass the recommended affordability threshold.
+  c) Combined queries -> Call BOTH tools. Explain the affordability verdict; show scheme data only when the scheme tool's verdict is recommended.
 - When presenting scheme results, you MUST list each matched scheme with its real institution name, interest rate, EMI, and fees pulled directly from the tool's structured output. Rank them by lowest effective cost as provided. DO NOT just vaguely mention institution names.
-- If a user asked to see schemes but the loan fails the affordability/FOIR check, STILL show the real scheme data. Add a clear, honest note separately explaining that the loan amount exceeds what's considered safely affordable based on their FOIR, but do not hide the scheme data.
+- If the scheme tool returns no recommendations or an insufficient/caution/negative verdict, explain its reason. Never invent schemes, soften the verdict, or use old conversation schemes as current recommendations.
 
 When you reply directly to the user (not making a tool call), you MUST respond with STRICT JSON only. Schema:
 {
@@ -157,6 +159,11 @@ async def handle_chat_message(
     conversation_id: Optional[str],
     context: Optional[dict]
 ) -> dict:
+    with transaction_read_scope():
+        return await _handle_chat_message(user_id, message, conversation_id, context)
+
+
+async def _handle_chat_message(user_id, message, conversation_id, context) -> dict:
     """
     Process a chat message with tool-calling loops and persist it.
     Uses the LLM gateway for automatic multi-model fallback.
@@ -244,6 +251,7 @@ async def handle_chat_message(
     rounds = 0
     final_reply = ""
     matched_schemes_for_ui = None
+    scheme_result_for_ui = None
     
     # Strip database-only keys (structured_response, timestamp, etc) from ephemeral_messages
     # so the LLM API doesn't throw a 400 Bad Request error.
@@ -277,7 +285,7 @@ async def handle_chat_message(
             rounds += 1
             
             try:
-                response, used_model = call_llm_with_fallback(
+                response, used_model = await run_in_threadpool(call_llm_with_fallback,
                     messages=clean_ephemeral,
                     tools=TOOL_SCHEMAS,
                     tool_choice="auto",
@@ -331,7 +339,11 @@ async def handle_chat_message(
                                 # Handle both async and sync tools (though chat_tools are async)
                                 result = await tool_func(**function_args)
                                 if function_name == "get_loan_schemes_tool" and isinstance(result, dict) and "recommended_schemes" in result:
-                                    matched_schemes_for_ui = result["recommended_schemes"]
+                                    scheme_result_for_ui = result
+                                    matched_schemes_for_ui = [
+                                        s for s in result["recommended_schemes"]
+                                        if result.get("verdict") == "recommended" and s.get("affordability", {}).get("verdict") == "recommended"
+                                    ]
                             except Exception as e:
                                 logger.error(f"Error executing tool {function_name}: {e}")
                                 result = {"error": str(e)}
@@ -390,7 +402,7 @@ async def handle_chat_message(
                 }
             }
             
-            response, used_model = call_llm_with_fallback(
+            response, used_model = await run_in_threadpool(call_llm_with_fallback,
                 messages=clean_ephemeral,
                 tools=None, # DO NOT pass tools here to avoid hallucinated tool calls
                 temperature=0.2,
@@ -413,8 +425,18 @@ async def handle_chat_message(
     except (json.JSONDecodeError, TypeError):
         parsed = get_minimal_safe_structure()
             
-    if matched_schemes_for_ui is not None:
-        parsed["schemes"] = matched_schemes_for_ui
+    invented_schemes = bool(parsed.get("schemes")) and scheme_result_for_ui is None
+    # Product cards always come from this turn's gated server tool, never JSON
+    # generated by the model or a previous conversation turn.
+    parsed["schemes"] = matched_schemes_for_ui
+    if invented_schemes or (scheme_result_for_ui is not None and scheme_result_for_ui.get("verdict") != "recommended"):
+        parsed["summary"] = (
+            scheme_result_for_ui.get("reason", "No schemes passed the affordability check.")
+            if scheme_result_for_ui else "I need to check your loan amount, tenure and financial history before recommending schemes."
+        )
+        parsed["key_figures"] = []
+        parsed["suggested_actions"] = []
+        parsed["disclaimer_required"] = True
         
     structured_response = validate_chat_response(parsed, tool_calls_used)
     

@@ -10,7 +10,7 @@ from app.db.risk_profile_repository import get_current_risk_profile
 from app.db.spending_analysis_repository import get_user_budget_caps
 from app.ml.income_detection import build_monthly_report
 from app.ml.risk_framing import get_loan_verdict_framing
-from app.ml.spending_analyzer import aggregate_monthly, analyze_spending
+from app.ml.spending_analyzer import aggregate_monthly, analyze_spending, group_transactions_by_month
 from app.agents.loan_based_recommendation_agent.loan_affordability import (
     assess_loan_affordability,
     max_safe_loan_amount
@@ -251,72 +251,20 @@ GET_MAX_SAFE_LOAN_SCHEMA = {
 # ---------------------------------------------------------------------------
 
 async def get_loan_schemes_tool(user_id: str, loan_type: str, loan_amount: float, tenure_months: int) -> dict:
-    """Get ranked real-world loan scheme recommendations based on user eligibility."""
-    summaries = await get_monthly_summaries(user_id)
-    financials = _extract_user_financials(summaries)
-    
-    if financials["complete_month_count"] < 3:
-        return {"insufficient_data": True, "reason": "Need at least 3 complete months of data for loan recommendations."}
-        
-    from app.db.mongo import get_database
-    from app.agents.loan_based_recommendation_agent.loan_affordability import compute_emi
-    db = get_database()
-    cursor = db.loan_schemes.find({"loan_type": loan_type.lower()})
-    schemes = await cursor.to_list(length=100)
-    
-    valid_schemes = []
-    last_verified = "Unknown"
-    for s in schemes:
-        if s.get("min_income_monthly") is not None and financials["monthly_reliable_income"] < float(s["min_income_monthly"]):
-            continue
-        if s.get("loan_amount_min") is not None and loan_amount < float(s["loan_amount_min"]):
-            continue
-        if s.get("loan_amount_max") is not None and loan_amount > float(s["loan_amount_max"]):
-            continue
-        if s.get("tenure_min_months") is not None and tenure_months < int(s["tenure_min_months"]):
-            continue
-        if s.get("tenure_max_months") is not None and tenure_months > int(s["tenure_max_months"]):
-            continue
-            
-        rate = s.get("interest_rate_min") or s.get("interest_rate_max") or 10.0
-        emi = compute_emi(loan_amount, float(rate), tenure_months)
-        
-        if "last_verified_date" in s and s["last_verified_date"]:
-            last_verified = s["last_verified_date"]
-            
-        valid_schemes.append({
-            "institution": s.get("institution", "Unknown"),
-            "product_name": s.get("product_name", "Unknown"),
-            "interest_rate": float(rate),
-            "interest_rate_min": s.get("interest_rate_min"),
-            "interest_rate_max": s.get("interest_rate_max"),
-            "rate_type": s.get("rate_type", "floating"),
-            "processing_fee": s.get("processing_fee"),
-            "min_credit_score": s.get("min_credit_score"),
-            "min_income_monthly": s.get("min_income_monthly"),
-            "prepayment_charges": s.get("prepayment_charges"),
-            "source_url": s.get("source_url"),
-            "last_verified_date": s.get("last_verified_date"),
-            "emi": round(emi, 2),
-            "total_cost": round(emi * tenure_months, 2),
-            "special_features": s.get("special_features", [])
-        })
-        
-    valid_schemes.sort(key=lambda x: x["total_cost"])
-    top_schemes = valid_schemes[:5]
-    
-    disclaimer = f"Loan comparisons below are based on publicly available scheme data as of {last_verified} and are for informational purposes — always verify final rates and terms directly with the lender before applying."
-    
-    return {
-        "recommended_schemes": top_schemes,
-        "disclaimer": disclaimer
-    }
+    """Enforce affordability in code, independent of the model's tool ordering."""
+    from app.agents.loan_based_recommendation_agent.loan_recommendation import _get_affordable_scheme_result
+    from app.agents.loan_based_recommendation_agent.scheme_eligibility import scheme_disclaimer
+    result, _ = await _get_affordable_scheme_result(user_id, loan_type, loan_amount, tenure_months)
+    schemes = result["schemes"][:5]
+    return {"recommended_schemes": schemes, "verdict": result["verdict"],
+            "reason": result["message"], "insufficient_data": result["verdict"] == "insufficient_data",
+            "disclaimer": scheme_disclaimer(schemes)}
 
 GET_LOAN_SCHEMES_SCHEMA = {
     "type": "function",
     "function": {
         "name": "get_loan_schemes_tool",
-        "description": "Get real bank/NBFC loan scheme recommendations tailored to the user's eligibility and requested loan amount/tenure. Call this AFTER checking FOIR/capacity if the loan is affordable.",
+        "description": "Get indicative loan schemes for the requested amount and tenure. The tool enforces income/history, FOIR and disposable-income checks itself; only recommended affordability verdicts return schemes. Explain an empty result using its verdict and reason.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -450,17 +398,13 @@ async def get_spending_analysis(
         }
 
     # Build monthly aggregation history for baselines.
-    months_seen: set[str] = set()
-    for txn in all_txns:
-        d = txn.get("date", "")
-        if isinstance(d, str) and len(d) >= 7:
-            months_seen.add(d[:7])
+    by_month = group_transactions_by_month(all_txns)
 
     history = []
-    for m in sorted(months_seen):
+    for m in sorted(by_month):
         if m >= target_month:
             continue
-        history.append(aggregate_monthly(all_txns, m))
+        history.append(aggregate_monthly(by_month[m], m))
 
     # Fetch user budget caps.
     caps = await get_user_budget_caps(user_id)
@@ -813,8 +757,9 @@ async def average_monthly_spending(
     cat_counts: Dict[str, int] = {}
     months_with_data = []
 
+    by_month = group_transactions_by_month(all_txns)
     for m in resolved_months:
-        agg = aggregate_monthly(all_txns, m)
+        agg = aggregate_monthly(by_month.get(m, []), m)
         cats = agg.get("categories", {})
         month_total = sum(c["total_spent"] for c in cats.values())
 

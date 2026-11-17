@@ -54,7 +54,7 @@ def test_enrich_categorized_transactions():
         }
     ]
 
-    enriched = enrich_categorized_transactions(transactions)
+    enriched = enrich_categorized_transactions(transactions, user_id="user-a")
 
     assert len(enriched) == 5
 

@@ -19,6 +19,7 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
   String _selectedLoanType = 'all';
   double? _selectedAmount;
   int? _selectedTenure;
+  bool _showRecommendations = false;
   String _selectedSort = 'rate'; // 'rate' or 'emi'
 
   @override
@@ -47,7 +48,8 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
           children: [
             Text(
               'Browse and compare loan products across verified banks and financial institutions.',
-              style: TextStyle(fontSize: 14, color: Colors.grey.shade600, height: 1.4),
+              style: TextStyle(
+                  fontSize: 14, color: Colors.grey.shade600, height: 1.4),
             ),
             const SizedBox(height: 20),
             const LoanCapacitySummary(),
@@ -55,6 +57,18 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
             _buildSortControl(),
             const SizedBox(height: 16),
             _buildFilters(),
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: _selectedAmount == null || _selectedTenure == null
+                  ? null
+                  : () => setState(() => _showRecommendations = true),
+              child: const Text('Check affordability'),
+            ),
+            if (_showRecommendations)
+              TextButton(
+                onPressed: () => setState(() => _showRecommendations = false),
+                child: const Text('Browse all schemes'),
+              ),
             const SizedBox(height: 20),
             _buildLoansList(),
             const SizedBox(height: 32),
@@ -87,11 +101,19 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
                 ),
                 items: const [
                   DropdownMenuItem(value: 'all', child: Text('All Loans')),
-                  DropdownMenuItem(value: 'personal', child: Text('Personal Loan')),
+                  DropdownMenuItem(
+                      value: 'personal', child: Text('Personal Loan')),
                   DropdownMenuItem(value: 'home', child: Text('Home Loan')),
                   DropdownMenuItem(value: 'car', child: Text('Car Loan')),
+                  DropdownMenuItem(
+                      value: 'vehicle_two_wheeler',
+                      child: Text('Two Wheeler Loan')),
+                  DropdownMenuItem(
+                      value: 'consumer_durable',
+                      child: Text('Consumer Durable Loan')),
                   DropdownMenuItem(value: 'gold', child: Text('Gold Loan')),
-                  DropdownMenuItem(value: 'education', child: Text('Education Loan')),
+                  DropdownMenuItem(
+                      value: 'education', child: Text('Education Loan')),
                 ],
                 onChanged: (val) {
                   if (val != null) setState(() => _selectedLoanType = val);
@@ -117,18 +139,42 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
                   color: AppColors.textPrimaryLight,
                 ),
                 items: [
-                  const DropdownMenuItem(value: null, child: Text('Any Amount')),
-                  DropdownMenuItem(value: 50000.0, child: Text(formatINR(50000))),
-                  DropdownMenuItem(value: 100000.0, child: Text(formatINR(100000))),
-                  DropdownMenuItem(value: 200000.0, child: Text(formatINR(200000))),
-                  DropdownMenuItem(value: 500000.0, child: Text(formatINR(500000))),
-                  DropdownMenuItem(value: 1000000.0, child: Text(formatINR(1000000))),
-                  DropdownMenuItem(value: 2500000.0, child: Text(formatINR(2500000))),
-                  DropdownMenuItem(value: 5000000.0, child: Text(formatINR(5000000))),
+                  const DropdownMenuItem(
+                      value: null, child: Text('Choose amount')),
+                  DropdownMenuItem(
+                      value: 50000.0, child: Text(formatINR(50000))),
+                  DropdownMenuItem(
+                      value: 100000.0, child: Text(formatINR(100000))),
+                  DropdownMenuItem(
+                      value: 200000.0, child: Text(formatINR(200000))),
+                  DropdownMenuItem(
+                      value: 500000.0, child: Text(formatINR(500000))),
+                  DropdownMenuItem(
+                      value: 1000000.0, child: Text(formatINR(1000000))),
+                  DropdownMenuItem(
+                      value: 2500000.0, child: Text(formatINR(2500000))),
+                  DropdownMenuItem(
+                      value: 5000000.0, child: Text(formatINR(5000000))),
                 ],
                 onChanged: (val) {
                   setState(() => _selectedAmount = val);
                 },
+              ),
+            ),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<int>(
+                value: _selectedTenure,
+                isExpanded: true,
+                hint: const Text('Choose tenure'),
+                items: [
+                  for (final months in [12, 24, 36, 48, 60, 120, 240])
+                    DropdownMenuItem(
+                        value: months, child: Text('$months months'))
+                ],
+                onChanged: (value) => setState(() => _selectedTenure = value),
               ),
             ),
           ),
@@ -154,7 +200,10 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
           children: [
             const Text(
               'Sort by: ',
-              style: TextStyle(fontSize: 13, color: AppColors.textMuted, fontWeight: FontWeight.w500),
+              style: TextStyle(
+                  fontSize: 13,
+                  color: AppColors.textMuted,
+                  fontWeight: FontWeight.w500),
             ),
             DropdownButtonHideUnderline(
               child: DropdownButton<String>(
@@ -164,14 +213,17 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
                 style: const TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
-                  color: AppColors.primary, // For the selected item shown on the screen
+                  color: AppColors
+                      .primary, // For the selected item shown on the screen
                 ),
                 selectedItemBuilder: (BuildContext context) {
                   return ['rate', 'emi'].map((String value) {
                     return Container(
                       alignment: Alignment.centerLeft,
                       child: Text(
-                        value == 'rate' ? 'Rate (Low to High)' : 'EMI (Low to High)',
+                        value == 'rate'
+                            ? 'Rate (Low to High)'
+                            : 'EMI (Low to High)',
                         style: const TextStyle(color: AppColors.primary),
                       ),
                     );
@@ -179,12 +231,14 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
                 },
                 items: const [
                   DropdownMenuItem(
-                    value: 'rate', 
-                    child: Text('Rate (Low to High)', style: TextStyle(color: Colors.white)),
+                    value: 'rate',
+                    child: Text('Rate (Low to High)',
+                        style: TextStyle(color: Colors.white)),
                   ),
                   DropdownMenuItem(
-                    value: 'emi', 
-                    child: Text('EMI (Low to High)', style: TextStyle(color: Colors.white)),
+                    value: 'emi',
+                    child: Text('EMI (Low to High)',
+                        style: TextStyle(color: Colors.white)),
                   ),
                 ],
                 onChanged: (val) {
@@ -208,7 +262,9 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
     }
     final String query = queryParts.join('&');
 
-    final asyncSchemes = ref.watch(allSchemesProvider(query));
+    final asyncSchemes = _showRecommendations
+        ? ref.watch(allSchemesProvider(query))
+        : ref.watch(schemeCatalogueProvider(_selectedLoanType));
 
     return asyncSchemes.when(
       loading: () => const Center(
@@ -226,7 +282,8 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
         ),
         child: Column(
           children: [
-            const Icon(Icons.error_outline_rounded, color: AppColors.error, size: 32),
+            const Icon(Icons.error_outline_rounded,
+                color: AppColors.error, size: 32),
             const SizedBox(height: 8),
             Text(
               'Could not fetch available loans: $err',
@@ -235,7 +292,10 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
             ),
             const SizedBox(height: 12),
             OutlinedButton(
-              onPressed: () => ref.invalidate(allSchemesProvider),
+              onPressed: () {
+                ref.invalidate(allSchemesProvider(query));
+                ref.invalidate(schemeCatalogueProvider(_selectedLoanType));
+              },
               child: const Text('Retry'),
             ),
           ],
@@ -252,11 +312,16 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
             ),
             child: Column(
               children: [
-                Icon(Icons.search_off_rounded, size: 48, color: Colors.grey.shade400),
+                Icon(Icons.search_off_rounded,
+                    size: 48, color: Colors.grey.shade400),
                 const SizedBox(height: 12),
-                const Text(
-                  'No loan schemes found',
-                  style: TextStyle(
+                Text(
+                  response?.verdict == 'parameters_required'
+                      ? 'Choose loan details'
+                      : _showRecommendations
+                          ? 'No affordable schemes to recommend'
+                          : 'No loan schemes available',
+                  style: const TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w700,
                     color: AppColors.textPrimaryLight,
@@ -264,7 +329,9 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Try adjusting the loan type or amount above.',
+                  response?.synthesis.isNotEmpty == true
+                      ? response!.synthesis
+                      : 'Choose an amount and tenure to check affordability.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: Colors.grey.shade500, fontSize: 13),
                 ),
@@ -276,15 +343,28 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
         final sortedSchemes = List<RecommendedScheme>.from(response.schemes);
         sortedSchemes.sort((a, b) {
           if (_selectedSort == 'rate') {
-            return a.interestRate.compareTo(b.interestRate);
+            return (a.interestRate ?? double.infinity)
+                .compareTo(b.interestRate ?? double.infinity);
           } else {
-            return a.emi.compareTo(b.emi);
+            return (a.emi ?? double.infinity)
+                .compareTo(b.emi ?? double.infinity);
           }
         });
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(response.verdict == 'catalogue'
+                  ? '${sortedSchemes.length} published loan products'
+                  : '${sortedSchemes.length} affordable loan comparisons'),
+            ),
+            if (response.verdict == 'catalogue')
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Text(response.synthesis),
+              ),
             ...sortedSchemes.map((scheme) => _buildSchemeCard(scheme)),
             const SizedBox(height: 8),
             Text(
@@ -367,13 +447,16 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
                   ),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   decoration: BoxDecoration(
                     color: AppColors.success.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Text(
-                    '${scheme.interestRate}% p.a.',
+                    scheme.interestRate == null
+                        ? 'Rate not published'
+                        : '${scheme.interestRate}% p.a.',
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w800,
@@ -384,57 +467,64 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
               ],
             ),
           ),
-          
+
           const Divider(height: 1, color: Color(0xFFEEEEEE)),
 
           // Stats
-          Padding(
-            padding: const EdgeInsets.all(20),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Estimated EMI',
-                        style: TextStyle(fontSize: 12, color: AppColors.textMuted, fontWeight: FontWeight.w600),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        formatINR(scheme.emi),
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.textPrimaryLight,
+          if (scheme.emi != null && scheme.totalCost != null)
+            Padding(
+              padding: const EdgeInsets.all(20),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Estimated EMI',
+                          style: TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textMuted,
+                              fontWeight: FontWeight.w600),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Total Cost',
-                        style: TextStyle(fontSize: 12, color: AppColors.textMuted, fontWeight: FontWeight.w600),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        formatINR(scheme.totalCost),
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.textPrimaryLight,
+                        const SizedBox(height: 4),
+                        Text(
+                          formatINR(scheme.emi!),
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textPrimaryLight,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Total Cost',
+                          style: TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textMuted,
+                              fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          formatINR(scheme.totalCost!),
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textPrimaryLight,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
 
           // Reasoning (if present)
           if (scheme.reasonForRecommendation.isNotEmpty)
@@ -449,7 +539,8 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.lightbulb_outline_rounded, size: 18, color: Colors.amber.shade800),
+                  Icon(Icons.lightbulb_outline_rounded,
+                      size: 18, color: Colors.amber.shade800),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
@@ -465,10 +556,10 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
                 ],
               ),
             ),
-          
+
           if (scheme.reasonForRecommendation.isNotEmpty)
             const SizedBox(height: 20),
-            
+
           // Footer / CTA
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
@@ -478,27 +569,37 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
                   child: Wrap(
                     spacing: 8,
                     runSpacing: 8,
-                    children: scheme.specialFeatures.map((f) => Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: Colors.grey.shade100,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        f,
-                        style: TextStyle(fontSize: 11, color: Colors.grey.shade700, fontWeight: FontWeight.w500),
-                      ),
-                    )).toList(),
+                    children: scheme.specialFeatures
+                        .map((f) => Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: Colors.grey.shade100,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                f,
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    color: Colors.grey.shade700,
+                                    fontWeight: FontWeight.w500),
+                              ),
+                            ))
+                        .toList(),
                   ),
                 ),
                 const SizedBox(width: 16),
                 FilledButton.icon(
-                  onPressed: scheme.sourceUrl != null ? () => _launchURL(scheme.sourceUrl!) : null,
+                  onPressed: scheme.sourceUrl != null
+                      ? () => _launchURL(scheme.sourceUrl!)
+                      : null,
                   icon: const Icon(Icons.arrow_forward_rounded, size: 16),
-                  label: const Text('Apply Now', style: TextStyle(fontWeight: FontWeight.w700)),
+                  label: const Text('Lender details',
+                      style: TextStyle(fontWeight: FontWeight.w700)),
                   style: FilledButton.styleFrom(
                     backgroundColor: AppColors.primary,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
                   ),
                 ),
               ],

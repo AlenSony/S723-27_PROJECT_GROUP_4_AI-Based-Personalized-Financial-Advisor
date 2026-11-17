@@ -16,7 +16,9 @@ The application uses a **FOIR (Fixed Obligation to Income Ratio)** based loan af
 
 ### Core Principles
 1. **Deterministic Logic**: The core loan math is purely deterministic (pure Python) to ensure financial accuracy. The LLM is never used to compute or estimate numeric loan values.
-2. **No Lender Recommendations**: The system assesses AFFORDABILITY given the user's financial data against hypotheticals supplied by the user. It NEVER recommends specific lenders, loan products, or interest rates.
+2. **Loan Catalogue and Gated Comparisons**: Authenticated `GET /loan-recommendation/catalogue?loan_type=all` reads published products from `loan_schemes` immediately, without requiring statement history or loan terms. Its `catalogue` verdict identifies unassessed products; missing rates remain null and EMI/cost are omitted. Personalized `/schemes`, `/all-schemes`, and chat recommendations still require a `recommended` affordability verdict, checked at the highest available published rate. Missing amount/tenure/history/rates do not produce recommendations. The Flutter screen starts with browsing and offers a separate Check affordability action. These comparisons are not loan offers or confirmed lender eligibility.
+
+Catalogue regressions: `python -m pytest tests/test_scheme_catalogue.py tests/test_scheme_affordability.py -q`. Tests read real in-memory database records, cover browsing without history, authentication, type aliases, more than 100 stored products, empty catalogue messages, null/zero rates, and retained recommendation gates.
 3. **Data Requirements**: Reliable averages require a minimum of `MIN_COMPLETE_MONTHS = 3` complete (non-partial) months of financial data.
 
 ### Assessment Logic
@@ -50,6 +52,12 @@ The `user_id` parameter is structurally stripped from all LLM-facing schemas usi
 - **Rate Limiting**: Protected by an in-memory `RateLimiter` (`CHAT_DAILY_MESSAGE_LIMIT` and `CHAT_RPM_LIMIT`) to prevent abuse and safely fallback if Groq's quotas are exhausted.
 
 ## Setup & Execution
+
+Async chat, risk-profile assessment/recomputation, and loan-scheme narration offload synchronous LLM work through `starlette.concurrency.run_in_threadpool`, preserving fallback/error behavior while leaving the event loop responsive. Groq client initialization and model-health updates are synchronized for worker concurrency.
+
+Dashboard summaries and chat turns use `app/db/transaction_read_scope.py` to share a single owner-scoped full-history query per request. Snapshots are discarded at request exit and returned as independent copies; no data is cached across requests. Dashboard analysis captures the spending-cache revision before its shared read, so a concurrent upload cannot publish that snapshot under a newer revision. Cashflow queries use the existing owner/date index with calendar-month bounds. Spending baseline construction and multi-month averages partition history once instead of scanning the full list for each month.
+
+Regression tests: `python -m pytest tests/test_async_execution.py tests/test_transaction_read_optimization.py tests/test_chat_service.py tests/test_llm_gateway.py -q`.
 
 1. Create a `.env` file from the `.env.example`.
 2. Ensure MongoDB is running locally or provide a valid URI.

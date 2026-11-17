@@ -11,6 +11,76 @@ def _wrap_as_gateway_response(mock_response, model_id="llama-3.3-70b-versatile")
     return (mock_response, model_id)
 
 
+@pytest.mark.anyio
+async def test_routing_and_multiple_real_tools_share_one_history_read_per_turn(mock_chat_deps, monkeypatch, mongo_db):
+    from bson import ObjectId
+    from app.db import transactions_repository as repository
+
+    uid = ObjectId()
+    await mongo_db.transactions.insert_one({"_id": "expense", "user_id": uid, "date": "2026-10-03",
+                                           "amount": 25, "is_expense": True, "category": "Food"})
+    load = AsyncMock(wraps=repository._load_user_transactions)
+    monkeypatch.setattr(repository, "_load_user_transactions", load)
+    tools = []
+    for name, args in [("get_category_trend", {"category": "Food"}),
+                       ("get_category_transactions", {"category": "Food", "month": "2026-10"})]:
+        tool = MagicMock()
+        tool.id = name
+        tool.function.name = name
+        tool.function.arguments = json.dumps(args)
+        tools.append(tool)
+    tool_message = MagicMock(tool_calls=tools, content=None)
+    tool_message.model_dump.return_value = {"role": "assistant", "content": None, "tool_calls": []}
+    final_message = MagicMock(tool_calls=None, content=json.dumps({"summary": "Food spending is 25"}))
+    responses = [_wrap_as_gateway_response(MagicMock(choices=[MagicMock(message=m)]))
+                 for m in (tool_message, final_message)]
+    for expected in (1, 2):
+        mock_chat_deps["llm_call"].side_effect = list(responses)
+        result = await handle_chat_message(str(uid), "Show Food transactions and trend in October 2026", None, None)
+        assert set(result["tool_calls_used"]) == {"get_category_trend", "get_category_transactions"}
+        assert load.await_count == expected
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("tool_verdict", [None, "not_recommended", "recommended"])
+async def test_scheme_cards_require_this_turns_affordability_checked_tool(mock_chat_deps, monkeypatch, tool_verdict):
+    from app.services import chat_service
+    allowed = {"institution": "Checked Bank", "affordability": {"verdict": "recommended"}}
+    model_payload = {"summary": "Checked schemes" if tool_verdict == "recommended" else "Take the invented loan",
+                     "schemes": [{"institution": "Invented Bank"}], "suggested_actions": ["Apply now"],
+                     "key_figures": [], "disclaimer_required": False}
+    final_message = MagicMock()
+    final_message.tool_calls = None
+    final_message.content = json.dumps(model_payload)
+    final_response = MagicMock()
+    final_response.choices = [MagicMock(message=final_message)]
+    responses = []
+    if tool_verdict is not None:
+        tool_result = {"verdict": tool_verdict, "reason": "Affordability check blocked this amount",
+                       "recommended_schemes": [allowed]}
+        monkeypatch.setitem(chat_service.TOOL_FUNCTIONS, "get_loan_schemes_tool", AsyncMock(return_value=tool_result))
+        tool = MagicMock()
+        tool.id = "schemes"
+        tool.function.name = "get_loan_schemes_tool"
+        tool.function.arguments = '{"loan_type":"personal","loan_amount":100000,"tenure_months":12}'
+        message = MagicMock()
+        message.tool_calls = [tool]
+        message.content = None
+        message.model_dump.return_value = {"role": "assistant", "content": None, "tool_calls": []}
+        response = MagicMock()
+        response.choices = [MagicMock(message=message)]
+        responses.append(_wrap_as_gateway_response(response))
+    responses.append(_wrap_as_gateway_response(final_response))
+    mock_chat_deps["llm_call"].side_effect = responses
+    result = await handle_chat_message("user123", "Show me personal loan schemes", None, None)
+    structure = result["structured_response"]
+    assert structure["schemes"] == ([allowed] if tool_verdict == "recommended" else [] if tool_verdict else None)
+    if tool_verdict != "recommended":
+        assert "invented" not in structure["summary"].lower()
+        assert structure["suggested_actions"] == []
+        assert structure["disclaimer_required"] is True
+
+
 @pytest.fixture
 def mock_chat_deps(monkeypatch):
     mock_get = AsyncMock(return_value=None)

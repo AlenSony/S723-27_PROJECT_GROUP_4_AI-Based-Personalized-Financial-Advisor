@@ -67,7 +67,14 @@ class SectionASchema {
       employmentTypes: (json['employment_types'] as List<dynamic>?)
               ?.map((e) => e.toString())
               .toList() ??
-          const ['govt', 'private', 'business', 'freelance', 'student', 'other'],
+          const [
+            'govt',
+            'private',
+            'business',
+            'freelance',
+            'student',
+            'other'
+          ],
       fields: (json['fields'] as List<dynamic>?)
               ?.map((e) => Map<String, dynamic>.from(e as Map))
               .toList() ??
@@ -117,7 +124,7 @@ class QuestionnaireResponse {
             .toList() ??
         [];
     return QuestionnaireResponse(
-      version: json['version'] as String? ?? 'grable_lytton_adapted_v2',
+      version: json['version'] as String? ?? 'grable_lytton_adapted_v3',
       sectionA: json['section_a'] != null
           ? SectionASchema.fromJson(json['section_a'] as Map<String, dynamic>)
           : null,
@@ -172,7 +179,8 @@ class FinancialDeclarationData {
     return FinancialDeclarationData(
       monthlyIncome: (json['monthly_income'] as num?)?.toDouble() ?? 0.0,
       employmentType: json['employment_type'] as String? ?? 'private',
-      essentialExpenses: (json['essential_expenses'] as num?)?.toDouble() ?? 0.0,
+      essentialExpenses:
+          (json['essential_expenses'] as num?)?.toDouble() ?? 0.0,
       monthlyEmi: (json['monthly_emi'] as num?)?.toDouble() ?? 0.0,
       liquidSavings: (json['liquid_savings'] as num?)?.toDouble() ?? 0.0,
       existingInvestments:

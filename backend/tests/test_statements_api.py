@@ -254,3 +254,60 @@ def test_upload_missing_columns_csv_sets_failed_status(client, auth_headers):
     # Result endpoint should return 409 (not 500 / unhandled exception)
     result_resp = client.get(f"/statements/result/{job_id}", headers=auth_headers)
     assert result_resp.status_code == 409
+
+
+def test_cumulative_summary_requires_auth(client):
+    assert client.get("/statements/summary").status_code == 401
+
+
+def test_cumulative_summary_empty(client, auth_headers):
+    response = client.get("/statements/summary", headers=auth_headers)
+    assert response.status_code == 200
+    assert response.json() == {"monthly": [], "recurring_income_sources": {}}
+
+
+def test_cumulative_summary_deduplicates_overlapping_uploads(client, auth_headers):
+    first = _upload_csv(client, auth_headers)
+    overlapping = VALID_CSV_CONTENT + "2026-04-08,RENT,1200.0,0.0,120851.0,landlord\n"
+    second = _upload_csv(client, auth_headers, content=overlapping, filename="overlap.csv")
+    third = _upload_csv(client, auth_headers, content=overlapping, filename="reupload.csv")
+    for upload in (first, second, third):
+        assert upload.status_code == 202
+        status = client.get(f"/statements/status/{upload.json()['job_id']}", headers=auth_headers)
+        assert status.json()["status"] == "done", status.text
+
+    response = client.get("/statements/summary", headers=auth_headers)
+    assert response.status_code == 200, response.text
+    month = response.json()["monthly"][0]
+    assert month["month"] == "2026-04"
+    assert month["total_income"] == 75000
+    assert month["total_expenditure"] == 4149
+    assert sum(month["expenditure_by_category"].values()) == 4149
+    assert month["net"] == 70851
+
+
+@pytest.mark.anyio
+async def test_cumulative_summary_uses_all_history_and_only_current_user(client, auth_headers, registered_user, mongo_db):
+    from app.db.transactions_repository import upsert_transactions
+
+    owner = registered_user[0]["id"]
+    for month in ("01", "02", "03"):
+        await upsert_transactions(owner, f"job-{month}", [{
+            "date": f"2026-{month}-02", "amount": 100, "is_expense": True,
+            "category": "Shopping", "description": f"Purchase {month}",
+        }])
+    await upsert_transactions(ObjectId(), "other-job", [{
+        "date": "2026-02-02", "amount": 999999, "is_expense": True,
+        "category": "Shopping", "description": "Other user",
+    }])
+    # The cumulative endpoint reads unique transactions, not a page of job results.
+    await mongo_db.statements.insert_many([
+        {"user_id": owner, "created_at": datetime.now(timezone.utc), "status": "done"}
+        for _ in range(55)
+    ])
+    response = client.get("/statements/summary", headers=auth_headers)
+    assert response.status_code == 200, response.text
+    months = response.json()["monthly"]
+    assert [m["month"] for m in months] == ["2026-01", "2026-02", "2026-03"]
+    assert [m["total_expenditure"] for m in months] == [100, 100, 100]
+    assert [m["is_partial_month"] for m in months] == [True, False, True]

@@ -4,7 +4,7 @@ Integration and contract tests for Dashboard v2 API endpoints:
   - GET /api/v1/dashboard/cashflow
 """
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from bson import ObjectId
 import pytest
 
@@ -148,3 +148,83 @@ async def test_dashboard_summary_with_mocked_data(
     assert cf_data["net_flow"] == "88000.00"
     assert len(cf_data["nodes"]) > 0
     assert len(cf_data["links"]) > 0
+
+
+@pytest.mark.anyio
+async def test_dashboard_consumes_persisted_amount_and_direction(client, auth_headers, registered_user, mongo_db, monkeypatch):
+    from app.db.transactions_repository import upsert_transactions
+
+    class FixedDate(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 11, 15)
+
+    monkeypatch.setattr("app.api.routes.dashboard.date", FixedDate)
+
+    owner = registered_user[0]["id"]
+    rows = [
+        {"date": "2026-11-02", "amount": 50000, "is_expense": False, "category": "Salary/Income", "description": "Salary"},
+        {"date": "2026-11-03", "amount": 6000, "is_expense": True, "category": "Shopping", "description": "Purchase"},
+        {"date": "2026-11-04", "amount": 1000, "is_expense": False, "category": "Shopping", "description": "Refund"},
+        {"date": "2026-11-05", "amount": 10000, "is_expense": True, "category": "Loan/EMI", "description": "EMI"},
+        {"date": "2026-11-06", "amount": 5000, "is_expense": False, "category": "Loan/EMI", "description": "Loan refund"},
+        *[{"date": f"2026-{month}-20", "amount": 649, "is_expense": True,
+           "payee_id": "NETFLIX", "category": "Subscriptions", "description": "Netflix"}
+          for month in ("09", "10")],
+    ]
+    await upsert_transactions(owner, "upload", rows)
+    # A different user's canonical transaction must never enter this dashboard.
+    await upsert_transactions(ObjectId(), "other-upload", [dict(rows[0], amount=999999)])
+
+    response = client.get("/api/v1/dashboard/summary?month=2026-11", headers=auth_headers)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    categories = {c["category"]: c for c in data["category_vs_average"]["categories"]}
+    assert "Salary/Income" not in categories
+    assert categories["Shopping"]["amount"] == "6000.00"
+    assert data["debt_load"]["total_monthly_emi"] == "10000.00"
+    assert all("Salary" not in a["title"] and "refund" not in a["title"] for a in data["alerts"]["alerts"])
+    assert data["upcoming_payments"]["total_upcoming_14d"] == "649.00"
+    cf = client.get("/api/v1/dashboard/cashflow?month=2026-11", headers=auth_headers)
+    assert cf.status_code == 200, cf.text
+    assert cf.json()["total_inflow"] == "56000.00"
+    assert cf.json()["total_outflow"] == "16000.00"
+    assert cf.json()["net_flow"] == "40000.00"
+
+
+@pytest.mark.anyio
+async def test_emergency_reserves_use_owned_statement_or_declared_liquidity(client, auth_headers, registered_user, mongo_db):
+    owner = registered_user[0]["id"]
+    await mongo_db.monthly_summaries.insert_one({
+        "user_id": ObjectId(owner), "month": "2026-10", "is_partial_month": False,
+        "total_essential": 20000, "total_recurring_obligation": 10000,
+        "total_income": 80000, "net": 50000, "savings_rate": 20,
+    })
+    # Real uploads store statement ownership as a string, not an ObjectId.
+    await mongo_db.statements.insert_one({
+        "user_id": owner, "status": "done", "closing_balance": 180000,
+        "statement_period_end": "2026-10-31", "created_at": datetime.now(timezone.utc),
+    })
+    await mongo_db.statements.insert_one({
+        "user_id": str(ObjectId()), "status": "done", "closing_balance": 9999999,
+        "statement_period_end": "2026-11-30", "created_at": datetime.now(timezone.utc),
+    })
+    await mongo_db.statements.insert_one({
+        "user_id": owner, "status": "done", "closing_balance": 9999999,
+        "statement_period_end": "2026-11-30", "created_at": datetime.now(timezone.utc),
+    })
+    def fund():
+        response = client.get("/api/v1/dashboard/summary?month=2026-10", headers=auth_headers)
+        assert response.status_code == 200, response.text
+        return response.json()["emergency_fund"]
+    assert fund()["runway_months"] == 6
+    assert "one statement" in fund()["basis"]
+    await mongo_db.user_risk_profiles.insert_one({
+        "user_id": ObjectId(owner), "financial_declaration": {"liquid_savings": 0},
+    })
+    assert fund()["runway_months"] == 0
+    assert "declared" in fund()["basis"]
+    changed = client.patch("/auth/me", headers=auth_headers, json={"current_balance_override": 90000})
+    assert changed.status_code == 200
+    assert fund()["runway_months"] == 3
+    assert "manual" in fund()["basis"]

@@ -78,6 +78,16 @@ DEFAULT_CONFIG = SpendingAnalyzerConfig()
 # 1. Monthly aggregation
 # ---------------------------------------------------------------------------
 
+def group_transactions_by_month(transactions: list[dict]) -> dict[str, list[dict]]:
+    """Partition once so history calculations avoid scanning all rows per month."""
+    months = defaultdict(list)
+    for txn in transactions:
+        value = txn.get("date", "")
+        if isinstance(value, str) and len(value) >= 7:
+            months[value[:7]].append(txn)
+    return dict(months)
+
+
 def aggregate_monthly(
     transactions: list[dict[str, Any]],
     target_month: str,

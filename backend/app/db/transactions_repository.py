@@ -4,6 +4,9 @@ from bson import ObjectId
 
 from app.db.mongo import get_database
 from app.ml.rules import get_spend_type
+from app.ml.transaction_id import assign_transaction_ids
+from app.db.spending_analysis_repository import invalidate_spending_analysis
+from app.db.transaction_read_scope import shared_transaction_read
 
 
 async def upsert_transactions(
@@ -28,6 +31,9 @@ async def upsert_transactions(
     if isinstance(user_id, str):
         user_id = ObjectId(user_id)
 
+    # Never trust caller-supplied IDs: scope identity to the authenticated owner.
+    assign_transaction_ids(enriched_transactions, str(user_id))
+
     operations = []
     
     # We will compute the new/duplicate counts after the bulk write 
@@ -46,6 +52,9 @@ async def upsert_transactions(
             "is_expense": bool(txn.get("is_expense", True)),
             "payee_id": txn.get("payee_id"),
             "normalized_text": txn.get("normalized_text", ""),
+            "account_id": txn["account_id"],
+            "identity_version": 2,
+            "occurrence_index": txn["occurrence_index"],
         }
         
         # Build the categorization fields
@@ -62,25 +71,6 @@ async def upsert_transactions(
             "last_updated_at": now,
         }
 
-        update_doc = {
-            "$setOnInsert": {
-                **base_data,
-                "first_seen_at": now,
-            },
-            "$addToSet": {
-                "source_statement_ids": statement_job_id
-            },
-            # We must conditionally update categorization fields if rules_version is newer, 
-            # but since we can't do conditional logic easily inside a simple UpdateOne 
-            # without an aggregation pipeline, we'll use an aggregation pipeline in UpdateOne 
-            # (MongoDB 4.2+ feature). Wait, simpler is to do it in application memory if we 
-            # don't want pipeline updates. But bulk writes with pipelines are possible.
-            # To keep it safe and compatible, we can use a standard update and assume the user's
-            # test data won't have downgrading versions.
-            # BUT the prompt asks to conditionally update IF newer.
-            # Let's use pipeline updates.
-        }
-        
         # Pipeline update:
         pipeline = [
             {
@@ -90,7 +80,9 @@ async def upsert_transactions(
                     },
                     "last_updated_at": now,
                     "first_seen_at": {"$ifNull": ["$first_seen_at", now]},
-                    **base_data, # ensure base data is set (upsert)
+                    # Narrations/account aliases beginning with '$' are data,
+                    # not aggregation field references.
+                    **{key: {"$literal": value} for key, value in base_data.items()},
                 }
             },
             {
@@ -157,13 +149,17 @@ async def upsert_transactions(
 
         operations.append(
             UpdateOne(
-                {"_id": txn_id},
+                {"_id": txn_id, "user_id": user_id},
                 pipeline,
                 upsert=True
             )
         )
         
-    result = await db.transactions.bulk_write(operations, ordered=False)
+    try:
+        result = await db.transactions.bulk_write(operations, ordered=False)
+    finally:
+        # A failed unordered batch can still have written some transactions.
+        await invalidate_spending_analysis(user_id)
     
     # upserted_count: completely new docs inserted
     new_count = result.upserted_count
@@ -178,6 +174,10 @@ async def upsert_transactions(
 
 async def get_user_transactions(user_id: ObjectId | str) -> list[dict]:
     """Retrieve all transactions belonging to a user."""
+    return await shared_transaction_read(user_id, lambda: _load_user_transactions(user_id))
+
+
+async def _load_user_transactions(user_id: ObjectId | str) -> list[dict]:
     if isinstance(user_id, str):
         user_id = ObjectId(user_id)
 
@@ -208,6 +208,22 @@ async def get_transactions_by_job_id(user_id: ObjectId | str, job_id: str) -> li
     for doc in docs:
         doc["transaction_id"] = doc.pop("_id")
         
+    return docs
+
+
+async def get_month_transactions(user_id: ObjectId | str, month: str) -> list[dict]:
+    """Use the (user_id, date) index for an ISO calendar month's rows."""
+    from datetime import date
+
+    year, number = map(int, month.split("-"))
+    start = date(year, number, 1)
+    end = date(year + (number == 12), 1 if number == 12 else number + 1, 1)
+    docs = await get_database().transactions.find({
+        "user_id": ObjectId(user_id),
+        "date": {"$gte": start.isoformat(), "$lt": end.isoformat()},
+    }).sort("date", 1).to_list(length=None)
+    for doc in docs:
+        doc["transaction_id"] = doc.pop("_id")
     return docs
 
 

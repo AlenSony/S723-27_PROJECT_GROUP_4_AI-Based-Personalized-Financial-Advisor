@@ -20,6 +20,7 @@ class _RiskQuestionnaireScreenState
   int _currentStep = 0; // 0: Section A, 1: Section B, 2: Section C
   bool _isSubmitting = false;
   String? _errorMessage;
+  final Map<String, String> _answers = {};
 
   // Section A: Financial Declaration Form Controllers
   final _formKeyA = GlobalKey<FormState>();
@@ -51,6 +52,7 @@ class _RiskQuestionnaireScreenState
     // Pre-fill existing profile data if available
     final profile = ref.read(riskProfileProvider).value?.profile;
     if (profile != null) {
+      _answers.addAll(profile.toleranceResponses);
       final decl = profile.financialDeclaration;
       if (decl != null) {
         final income = decl['monthly_income'];
@@ -58,7 +60,7 @@ class _RiskQuestionnaireScreenState
           _incomeController.text = income.toInt().toString();
         }
         final exp = decl['essential_expenses'];
-        if (exp != null && (exp as num) > 0) {
+        if (exp != null && (exp as num) >= 0) {
           _expensesController.text = exp.toInt().toString();
         }
         final emi = decl['monthly_emi'];
@@ -66,7 +68,7 @@ class _RiskQuestionnaireScreenState
           _emiController.text = (emi as num).toInt().toString();
         }
         final sav = decl['liquid_savings'];
-        if (sav != null && (sav as num) > 0) {
+        if (sav != null && (sav as num) >= 0) {
           _savingsController.text = sav.toInt().toString();
         }
         final inv = decl['existing_investments'];
@@ -108,12 +110,29 @@ class _RiskQuestionnaireScreenState
   }
 
   bool _validateSectionA() {
-    if (!_formKeyA.currentState!.validate()) {
+    if (_formKeyA.currentState?.validate() == false) {
+      return false;
+    }
+    // Section A's Form may be detached while submitting from a later step.
+    final values = [
+      _expensesController,
+      _emiController,
+      _savingsController,
+      _investmentsController
+    ].map((c) => double.tryParse(c.text.trim())).toList();
+    final age = int.tryParse(_ageController.text.trim());
+    if (values.any((v) => v == null || !v.isFinite || v < 0) ||
+        age == null ||
+        age < 18 ||
+        age > 100) {
+      setState(() => _errorMessage =
+          'Enter valid expenses, savings, investments, and age in Financial Situation.');
       return false;
     }
     final income = double.tryParse(_incomeController.text.trim()) ?? 0;
-    if (income <= 0) {
-      setState(() => _errorMessage = 'Monthly income must be greater than zero.');
+    if (!income.isFinite || income <= 0) {
+      setState(
+          () => _errorMessage = 'Monthly income must be greater than zero.');
       return false;
     }
     setState(() => _errorMessage = null);
@@ -127,7 +146,8 @@ class _RiskQuestionnaireScreenState
     }
     for (final g in _goals) {
       if (g.horizonYears <= 0) {
-        setState(() => _errorMessage = 'Goal horizon must be greater than 0 years.');
+        setState(
+            () => _errorMessage = 'Goal horizon must be greater than 0 years.');
         return false;
       }
     }
@@ -135,13 +155,14 @@ class _RiskQuestionnaireScreenState
     return true;
   }
 
-  Future<void> _submit([List<ToleranceQuestion>? questions]) async {
+  Future<void> _submit() async {
     if (!_validateSectionA()) {
       setState(() => _currentStep = 0);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(_errorMessage ?? 'Please complete Section A: Financial Situation'),
+            content: Text(_errorMessage ??
+                'Please complete Section A: Financial Situation'),
             backgroundColor: AppColors.error,
             behavior: SnackBarBehavior.floating,
           ),
@@ -154,12 +175,25 @@ class _RiskQuestionnaireScreenState
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(_errorMessage ?? 'Please complete Section B: Financial Goals'),
+            content: Text(
+                _errorMessage ?? 'Please complete Section B: Financial Goals'),
             backgroundColor: AppColors.error,
             behavior: SnackBarBehavior.floating,
           ),
         );
       }
+      return;
+    }
+
+    final questions =
+        ref.read(riskQuestionnaireProvider).value?.questions ?? [];
+    if (questions.isEmpty ||
+        questions.any((q) => !q.options.any((o) => o.id == _answers[q.id]))) {
+      setState(() {
+        _currentStep = 2;
+        _errorMessage =
+            'Please answer all risk tolerance questions before submitting.';
+      });
       return;
     }
 
@@ -174,7 +208,8 @@ class _RiskQuestionnaireScreenState
       essentialExpenses: double.tryParse(_expensesController.text.trim()) ?? 0,
       monthlyEmi: double.tryParse(_emiController.text.trim()) ?? 0,
       liquidSavings: double.tryParse(_savingsController.text.trim()) ?? 0,
-      existingInvestments: double.tryParse(_investmentsController.text.trim()) ?? 0,
+      existingInvestments:
+          double.tryParse(_investmentsController.text.trim()) ?? 0,
       dependents: _dependents,
       hasHealthInsurance: _hasHealthInsurance,
       hasLifeInsurance: _hasLifeInsurance,
@@ -185,10 +220,10 @@ class _RiskQuestionnaireScreenState
 
     try {
       await ref.read(riskProfileProvider.notifier).submitAssessment(
-            financialDeclaration: declaration.toJson(),
-            goals: goalsPayload,
-            responses: const {},
-          );
+        financialDeclaration: declaration.toJson(),
+        goals: goalsPayload,
+        responses: {for (final q in questions) q.id: _answers[q.id]!},
+      );
       // Ensure local state reflects latest server computation
       await ref.read(riskProfileProvider.notifier).loadProfile();
 
@@ -218,9 +253,6 @@ class _RiskQuestionnaireScreenState
 
   @override
   Widget build(BuildContext context) {
-    if (_currentStep > 1) {
-      _currentStep = 1;
-    }
     final questionnaireAsync = ref.watch(riskQuestionnaireProvider);
     final profileAsync = ref.watch(riskProfileProvider);
     final isRetake = profileAsync.value?.profile != null;
@@ -247,14 +279,17 @@ class _RiskQuestionnaireScreenState
               onPressed: _isSubmitting ? null : () => _submit(),
               style: FilledButton.styleFrom(
                 backgroundColor: AppColors.primary,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10)),
               ),
               icon: _isSubmitting
                   ? const SizedBox(
                       width: 14,
                       height: 14,
-                      child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                      child: CircularProgressIndicator(
+                          color: Colors.white, strokeWidth: 2),
                     )
                   : const Icon(Icons.check_circle_outline_rounded, size: 16),
               label: const Text(
@@ -354,6 +389,7 @@ class _RiskQuestionnaireScreenState
     final steps = [
       '1. Situation',
       '2. Goals',
+      '3. Attitude',
     ];
 
     return Container(
@@ -432,12 +468,56 @@ class _RiskQuestionnaireScreenState
       case 0:
         return _buildSectionA(questionnaire.sectionA);
       case 1:
-      default:
         return _buildSectionB(questionnaire.sectionB);
+      default:
+        return _buildToleranceSection(questions);
     }
   }
 
   // ── SECTION A: FINANCIAL SITUATION ──────────────────────────────────────────
+
+  Widget _buildToleranceSection(List<ToleranceQuestion> questions) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('Risk Tolerance',
+            style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 8),
+        const Text(
+            'Your experience and comfort with investment risk are assessed separately from your financial capacity.'),
+        const SizedBox(height: 16),
+        for (final q in questions)
+          Card(
+            margin: const EdgeInsets.only(bottom: 16),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(q.text,
+                        style: const TextStyle(fontWeight: FontWeight.w600)),
+                    RadioGroup<String>(
+                      groupValue: _answers[q.id],
+                      onChanged: (value) => setState(() {
+                        if (value != null) _answers[q.id] = value;
+                        _errorMessage = null;
+                      }),
+                      child: Column(children: [
+                        for (final option in q.options)
+                          RadioListTile<String>(
+                            value: option.id,
+                            title: Text(option.text),
+                            enabled: !_isSubmitting,
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                      ]),
+                    ),
+                  ]),
+            ),
+          ),
+      ],
+    );
+  }
 
   Widget _buildSectionA(SectionASchema? schema) {
     final income = double.tryParse(_incomeController.text.trim()) ?? 0;
@@ -465,7 +545,9 @@ class _RiskQuestionnaireScreenState
             isRequired: true,
             validator: (v) {
               final val = double.tryParse(v ?? '');
-              if (val == null || val <= 0) return 'Enter a valid positive monthly income';
+              if (val == null || val <= 0) {
+                return 'Enter a valid positive monthly income';
+              }
               return null;
             },
             onChanged: (_) => setState(() {}),
@@ -599,27 +681,37 @@ class _RiskQuestionnaireScreenState
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                 ),
                 const SizedBox(height: 8),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Health Insurance Policy',
-                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                  subtitle: const Text('Protects against unexpected medical expenses',
-                      style: TextStyle(fontSize: 12, color: Colors.grey)),
-                  value: _hasHealthInsurance,
-                  activeThumbColor: AppColors.primary,
-                  onChanged: (val) => setState(() => _hasHealthInsurance = val),
-                ),
+                Material(
+                    color: Colors.transparent,
+                    child: SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Health Insurance Policy',
+                          style: TextStyle(
+                              fontSize: 14, fontWeight: FontWeight.w600)),
+                      subtitle: const Text(
+                          'Protects against unexpected medical expenses',
+                          style: TextStyle(fontSize: 12, color: Colors.grey)),
+                      value: _hasHealthInsurance,
+                      activeThumbColor: AppColors.primary,
+                      onChanged: (val) =>
+                          setState(() => _hasHealthInsurance = val),
+                    )),
                 const Divider(),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Life / Term Insurance Policy',
-                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                  subtitle: const Text('Provides financial security for dependents',
-                      style: TextStyle(fontSize: 12, color: Colors.grey)),
-                  value: _hasLifeInsurance,
-                  activeThumbColor: AppColors.primary,
-                  onChanged: (val) => setState(() => _hasLifeInsurance = val),
-                ),
+                Material(
+                    color: Colors.transparent,
+                    child: SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Life / Term Insurance Policy',
+                          style: TextStyle(
+                              fontSize: 14, fontWeight: FontWeight.w600)),
+                      subtitle: const Text(
+                          'Provides financial security for dependents',
+                          style: TextStyle(fontSize: 12, color: Colors.grey)),
+                      value: _hasLifeInsurance,
+                      activeThumbColor: AppColors.primary,
+                      onChanged: (val) =>
+                          setState(() => _hasLifeInsurance = val),
+                    )),
               ],
             ),
           ),
@@ -650,7 +742,8 @@ class _RiskQuestionnaireScreenState
       children: [
         const Text(
           'Employment Type',
-          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.black),
+          style: TextStyle(
+              fontSize: 13, fontWeight: FontWeight.w600, color: Colors.black),
         ),
         const SizedBox(height: 6),
         DropdownButtonFormField<String>(
@@ -680,7 +773,8 @@ class _RiskQuestionnaireScreenState
       children: [
         const Text(
           'Dependents',
-          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.black),
+          style: TextStyle(
+              fontSize: 13, fontWeight: FontWeight.w600, color: Colors.black),
         ),
         const SizedBox(height: 6),
         DropdownButtonFormField<int>(
@@ -691,8 +785,8 @@ class _RiskQuestionnaireScreenState
               11,
               (i) => DropdownMenuItem(
                   value: i,
-                  child: Text('$i',
-                      style: const TextStyle(color: Colors.black)))),
+                  child:
+                      Text('$i', style: const TextStyle(color: Colors.black)))),
           onChanged: (val) {
             if (val != null) setState(() => _dependents = val);
           },
@@ -714,14 +808,17 @@ class _RiskQuestionnaireScreenState
       children: [
         Text(
           label,
-          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.black),
+          style: const TextStyle(
+              fontSize: 13, fontWeight: FontWeight.w600, color: Colors.black),
         ),
         const SizedBox(height: 6),
         TextFormField(
           controller: controller,
           style: const TextStyle(color: Colors.black),
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d*'))],
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d*'))
+          ],
           decoration: _inputDecoration(hint),
           validator: validator,
           onChanged: onChanged,
@@ -789,7 +886,8 @@ class _RiskQuestionnaireScreenState
           style: OutlinedButton.styleFrom(
             foregroundColor: AppColors.primary,
             side: const BorderSide(color: AppColors.primary),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             minimumSize: const Size.fromHeight(48),
           ),
         ),
@@ -801,13 +899,15 @@ class _RiskQuestionnaireScreenState
             onPressed: _isSubmitting ? null : () => _submit(),
             style: FilledButton.styleFrom(
               backgroundColor: AppColors.primary,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14)),
             ),
             icon: _isSubmitting
                 ? const SizedBox(
                     width: 20,
                     height: 20,
-                    child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                    child: CircularProgressIndicator(
+                        color: Colors.white, strokeWidth: 2),
                   )
                 : const Icon(Icons.check_circle_outline_rounded, size: 20),
             label: const Text(
@@ -849,17 +949,20 @@ class _RiskQuestionnaireScreenState
                   color: AppColors.primary.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: const Icon(Icons.flag_rounded, color: AppColors.primary, size: 20),
+                child: const Icon(Icons.flag_rounded,
+                    color: AppColors.primary, size: 20),
               ),
               const SizedBox(width: 10),
               Text(
                 'Goal #${index + 1}',
-                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                style:
+                    const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
               ),
               const Spacer(),
               if (_goals.length > 1)
                 IconButton(
-                  icon: const Icon(Icons.delete_outline_rounded, color: AppColors.error),
+                  icon: const Icon(Icons.delete_outline_rounded,
+                      color: AppColors.error),
                   onPressed: () => setState(() => _goals.removeAt(index)),
                 ),
             ],
@@ -867,18 +970,36 @@ class _RiskQuestionnaireScreenState
           const SizedBox(height: 16),
 
           // Goal Type
-          const Text('Goal Type', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.black)),
+          const Text('Goal Type',
+              style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.black)),
           const SizedBox(height: 4),
           DropdownButtonFormField<String>(
             value: (schema?.goalTypes ??
-                    ['emergency_fund', 'house', 'education', 'retirement', 'wealth_growth', 'other'])
-                .contains(goal.goalType)
+                        [
+                          'emergency_fund',
+                          'house',
+                          'education',
+                          'retirement',
+                          'wealth_growth',
+                          'other'
+                        ])
+                    .contains(goal.goalType)
                 ? goal.goalType
                 : 'wealth_growth',
             style: const TextStyle(color: Colors.black, fontSize: 14),
             decoration: _inputDecoration(''),
             items: (schema?.goalTypes ??
-                    ['emergency_fund', 'house', 'education', 'retirement', 'wealth_growth', 'other'])
+                    [
+                      'emergency_fund',
+                      'house',
+                      'education',
+                      'retirement',
+                      'wealth_growth',
+                      'other'
+                    ])
                 .map((gt) => DropdownMenuItem(
                     value: gt,
                     child: Text(goalLabels[gt] ?? gt,
@@ -892,10 +1013,15 @@ class _RiskQuestionnaireScreenState
 
           // Target Amount (Optional)
           const Text('Target Amount (INR - Optional)',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.black)),
+              style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.black)),
           const SizedBox(height: 4),
           TextFormField(
-            initialValue: goal.targetAmount != null ? goal.targetAmount!.toInt().toString() : '',
+            initialValue: goal.targetAmount != null
+                ? goal.targetAmount!.toInt().toString()
+                : '',
             style: const TextStyle(color: Colors.black),
             keyboardType: TextInputType.number,
             inputFormatters: [FilteringTextInputFormatter.digitsOnly],
@@ -933,22 +1059,28 @@ class _RiskQuestionnaireScreenState
           const SizedBox(height: 4),
 
           // May Need Early Withdrawal
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('May need early withdrawal?',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-            subtitle: const Text('Caps effective risk at Conservative to avoid liquidity lock-in',
-                style: TextStyle(fontSize: 11, color: Colors.grey)),
-            value: goal.mayNeedEarlyWithdrawal,
-            activeThumbColor: AppColors.primary,
-            onChanged: (val) => setState(() => goal.mayNeedEarlyWithdrawal = val),
-          ),
+          Material(
+              color: Colors.transparent,
+              child: SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('May need early withdrawal?',
+                    style:
+                        TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                subtitle: const Text(
+                    'Caps effective risk at Conservative to avoid liquidity lock-in',
+                    style: TextStyle(fontSize: 11, color: Colors.grey)),
+                value: goal.mayNeedEarlyWithdrawal,
+                activeThumbColor: AppColors.primary,
+                onChanged: (val) =>
+                    setState(() => goal.mayNeedEarlyWithdrawal = val),
+              )),
         ],
       ),
     );
   }
 
-  Widget _buildSectionHeader({required String title, required String description}) {
+  Widget _buildSectionHeader(
+      {required String title, required String description}) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -974,8 +1106,7 @@ class _RiskQuestionnaireScreenState
   }
 
   Widget _buildBottomBar(List<ToleranceQuestion> questions) {
-    final effectiveStep = _currentStep.clamp(0, 1);
-    final isLastStep = effectiveStep == 1;
+    final isLastStep = _currentStep == 2;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
@@ -1001,8 +1132,10 @@ class _RiskQuestionnaireScreenState
                         _errorMessage = null;
                       }),
               style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
               ),
               child: const Text('Back'),
             ),
@@ -1021,17 +1154,21 @@ class _RiskQuestionnaireScreenState
                           } else {
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
-                                content: Text(_errorMessage ?? 'Please complete Section A'),
+                                content: Text(_errorMessage ??
+                                    'Please complete Section A'),
                                 backgroundColor: AppColors.error,
                                 behavior: SnackBarBehavior.floating,
                               ),
                             );
                           }
+                        } else if (_validateSectionB()) {
+                          setState(() => _currentStep = 2);
                         }
                       },
                 style: OutlinedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12)),
                 ),
                 child: const Text('Continue'),
               ),
@@ -1045,17 +1182,20 @@ class _RiskQuestionnaireScreenState
               style: FilledButton.styleFrom(
                 backgroundColor: AppColors.primary,
                 padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
               ),
               child: _isSubmitting
                   ? const SizedBox(
                       width: 20,
                       height: 20,
-                      child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                      child: CircularProgressIndicator(
+                          color: Colors.white, strokeWidth: 2),
                     )
                   : Text(
                       isLastStep ? 'Submit Assessment' : 'Submit Now',
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w700, fontSize: 14),
                       overflow: TextOverflow.ellipsis,
                     ),
             ),

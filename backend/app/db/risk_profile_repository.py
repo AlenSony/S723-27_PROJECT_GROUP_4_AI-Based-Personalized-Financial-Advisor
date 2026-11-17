@@ -15,6 +15,7 @@ from app.ml.risk_tolerance_config import (
     OLD_QUESTIONNAIRE_VERSIONS,
     RETAINED_ATTITUDE_QUESTION_IDS,
     CANONICAL_FACTOR_KEYS,
+    RISK_TOLERANCE_QUESTIONNAIRE_VERSION,
 )
 
 RISK_REASSESSMENT_INTERVAL_MONTHS = 6
@@ -63,15 +64,13 @@ def normalize_legacy_profile_doc(doc: Optional[Dict[str, Any]]) -> Optional[Dict
     normalized["factor_scores"] = scores
 
     # Normalize final_risk_score and tolerance_score
-    if normalized.get("tolerance_score") is None:
-        normalized["tolerance_score"] = 50.0
-    if not normalized.get("tolerance_category"):
-        normalized["tolerance_category"] = "Moderate"
+    normalized.setdefault("tolerance_score", None)
+    normalized.setdefault("tolerance_category", None)
     if normalized.get("final_risk_score") is None:
         normalized["final_risk_score"] = (
-            normalized.get("tolerance_score")
-            or normalized.get("capacity_score")
-            or 50.0
+            normalized["tolerance_score"] if normalized["tolerance_score"] is not None
+            else normalized.get("capacity_score") if normalized.get("capacity_score") is not None
+            else 50.0
         )
 
     # Normalize llm_explanation
@@ -85,7 +84,8 @@ def normalize_legacy_profile_doc(doc: Optional[Dict[str, Any]]) -> Optional[Dict
     version = normalized.get("questionnaire_version", "v1")
     has_declaration = bool(normalized.get("financial_declaration"))
 
-    if version in OLD_QUESTIONNAIRE_VERSIONS or not has_declaration:
+    complete_answers = RETAINED_ATTITUDE_QUESTION_IDS.issubset(normalized.get("tolerance_responses") or {})
+    if version != RISK_TOLERANCE_QUESTIONNAIRE_VERSION or not has_declaration or not complete_answers:
         normalized["needs_reassessment"] = True
     else:
         normalized["needs_reassessment"] = False

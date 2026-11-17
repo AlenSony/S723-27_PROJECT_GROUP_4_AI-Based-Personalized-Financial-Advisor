@@ -11,6 +11,12 @@ import pytest
 from bson import ObjectId
 
 
+@pytest.fixture(autouse=True)
+def mock_risk_explanation(monkeypatch):
+    # API contracts and scores must be deterministic and independent of Groq.
+    monkeypatch.setattr("app.api.routes.risk_profile.generate_risk_explanation", lambda **kwargs: "Deterministic assessment explanation.")
+
+
 VALID_RESPONSES = {
     "gl01_guaranteed_vs_gamble": "equal_chance_5000",
     "gl02_risk_comfort": "totally_comfortable",
@@ -123,6 +129,9 @@ class TestNewUserFlow:
         assert resp.status_code == 200
         data = resp.json()
         assert data["tolerance_category"] == "Aggressive"
+        assert data["tolerance_responses"] == VALID_RESPONSES
+        assert data["tolerance_score"] == 100
+        assert data["tolerance_raw_score"] == 27
         assert data["capacity_category"] == "insufficient_data"
         assert data["used_tolerance_only"] is True
         assert data["final_category"] == "Aggressive"
@@ -291,3 +300,66 @@ class TestUserWithFinancialHistory:
         assert data["mismatch"] is True
         assert data["used_tolerance_only"] is False
         assert data["binding_constraint"] in ("tolerance", "capacity")
+
+
+def test_investment_contributions_are_not_emergency_reserves(client, user_with_financial_history, mongo_db):
+    first = client.post("/risk-profile/assess", json={"tolerance_responses": VALID_RESPONSES}, headers=user_with_financial_history)
+    assert first.status_code == 200
+    data = first.json()
+    assert data["factor_scores"]["savings_buffer"] is None
+    assert data["data_source"]["savings_buffer"] == "none"
+    assert "emergency_fund_months" not in data["evidence"]
+
+    async def inflate_investments():
+        await mongo_db.monthly_summaries.update_many({}, {"$set": {"total_savings": 999999999}})
+    asyncio.run(inflate_investments())
+    again = client.post("/risk-profile/assess", json={"tolerance_responses": VALID_RESPONSES}, headers=user_with_financial_history)
+    assert again.status_code == 200
+    assert again.json()["capacity_score"] == data["capacity_score"]
+
+
+@pytest.mark.parametrize("liquid,expected", [(0, 0), (180000, 5.14)])
+def test_declared_liquidity_uses_statement_essentials_and_obligations(client, user_with_financial_history, liquid, expected):
+    response = client.post("/risk-profile/assess", headers=user_with_financial_history, json={
+        "tolerance_responses": VALID_RESPONSES,
+        "financial_declaration": {
+            "monthly_income": 80000, "employment_type": "private",
+            "essential_expenses": 1000, "monthly_emi": 0,
+            "liquid_savings": liquid, "existing_investments": 99999999,
+        },
+    })
+    assert response.status_code == 200, response.text
+    profile = response.json()
+    assert profile["evidence"]["emergency_fund_months"] == expected
+    assert profile["evidence"]["emergency_monthly_cost"] == 35000
+    assert profile["data_source"]["savings_buffer"] == "declared"
+    assert profile["confidence"] == "medium"
+
+
+def test_capacity_only_does_not_invent_tolerance(client, auth_headers):
+    response = client.post("/risk-profile/assess", headers=auth_headers, json={
+        "financial_declaration": {"monthly_income": 50000, "employment_type": "private",
+                                  "essential_expenses": 20000, "monthly_emi": 5000, "liquid_savings": 100000},
+    })
+    assert response.status_code == 200
+    profile = response.json()
+    assert profile["tolerance_score"] is None
+    assert profile["tolerance_category"] is None
+    assert profile["used_capacity_only"] is True
+    assert profile["final_risk_score"] == profile["capacity_score"]
+    assert profile["needs_reassessment"] is True
+
+
+def test_recomputation_keeps_attitude_answers_and_reassessment_date(client, user_with_financial_history, registered_user):
+    from app.api.routes.risk_profile import recompute_profile_from_statements
+    response = client.post("/risk-profile/assess", json={"tolerance_responses": VALID_RESPONSES}, headers=user_with_financial_history)
+    assert response.status_code == 200
+    original = client.get("/risk-profile/me", headers=user_with_financial_history).json()["profile"]
+    recomputed = asyncio.run(recompute_profile_from_statements(registered_user[0]["id"]))
+    assert recomputed is not None
+    current = client.get("/risk-profile/me", headers=user_with_financial_history).json()["profile"]
+    assert current["tolerance_responses"] == VALID_RESPONSES
+    assert current["tolerance_score"] == 100
+    assert current["computed_at"] == original["computed_at"]
+    assert current["next_reassessment_due"] == original["next_reassessment_due"]
+    assert current["updated_at"] is not None

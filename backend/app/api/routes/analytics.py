@@ -15,20 +15,13 @@ from pydantic import BaseModel, Field
 
 from app.core.security import get_current_user
 from app.models.user import UserOut
-from app.db.transactions_repository import get_user_transactions
 from app.db.spending_analysis_repository import (
-    get_spending_analysis,
     get_spending_analysis_history,
-    upsert_spending_analysis,
     get_user_budget_caps,
     set_user_budget_cap,
     delete_user_budget_cap,
 )
-from app.ml.spending_analyzer import (
-    aggregate_monthly,
-    analyze_spending,
-    SpendingAnalyzerConfig,
-)
+from app.services.spending_analysis_service import get_or_compute_spending_analysis
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
@@ -96,35 +89,6 @@ class SankeyResponse(BaseModel):
     links: List[SankeyLink]
 
 
-# ── Helper: Build monthly history ────────────────────────────────────────────
-
-def _build_monthly_history(
-    all_transactions: list[dict],
-    target_month: str,
-) -> list[dict]:
-    """Build monthly aggregation history from all user transactions.
-
-    Aggregates each month's transactions BEFORE the target month, used
-    as baseline input for the analyzer.
-    """
-    # Collect all distinct months from transaction dates.
-    months: set[str] = set()
-    for txn in all_transactions:
-        date_str = txn.get("date", "")
-        if isinstance(date_str, str) and len(date_str) >= 7:
-            months.add(date_str[:7])
-
-    # Aggregate each month.
-    history = []
-    for month in sorted(months):
-        if month >= target_month:
-            continue
-        agg = aggregate_monthly(all_transactions, month)
-        history.append(agg)
-
-    return history
-
-
 # ── Endpoints ────────────────────────────────────────────────────────────────
 
 @router.get(
@@ -156,44 +120,7 @@ async def get_spending_summary(
 
     user_id = str(current_user.id)
 
-    # Check cache (unless forced recompute).
-    if not force_recompute:
-        cached = await get_spending_analysis(user_id, month)
-        if cached is not None:
-            return SpendingSummaryResponse(**cached)
-
-    # Fetch all user transactions.
-    all_txns = await get_user_transactions(user_id)
-
-    if not all_txns:
-        # Return empty result for users with no transactions.
-        payload = {
-            "user_id": user_id,
-            "month": month,
-            "is_partial": True,
-            "categories": [],
-            "summary": "No transactions found for analysis.",
-        }
-        return SpendingSummaryResponse(**payload)
-
-    # Build monthly history for baselines.
-    history = _build_monthly_history(all_txns, month)
-
-    # Fetch user budget caps.
-    caps = await get_user_budget_caps(user_id)
-
-    # Run analysis.
-    payload = analyze_spending(
-        user_id=user_id,
-        transactions=all_txns,
-        monthly_history=history,
-        target_month=month,
-        budget_caps=caps,
-    )
-
-    # Cache result.
-    await upsert_spending_analysis(user_id, month, payload)
-
+    payload = await get_or_compute_spending_analysis(user_id, month, force_recompute=force_recompute)
     return SpendingSummaryResponse(**payload)
 
 
