@@ -20,7 +20,8 @@ class RiskProfileSummaryCard extends ConsumerStatefulWidget {
       _RiskProfileSummaryCardState();
 }
 
-class _RiskProfileSummaryCardState extends ConsumerState<RiskProfileSummaryCard> {
+class _RiskProfileSummaryCardState
+    extends ConsumerState<RiskProfileSummaryCard> {
   bool _isExpanded = false;
 
   String _buildMismatchExplanation(RiskProfile profile) {
@@ -87,7 +88,9 @@ class _RiskProfileSummaryCardState extends ConsumerState<RiskProfileSummaryCard>
         ),
       ),
       data: (response) {
-        if (response == null || !response.hasProfile || response.profile == null) {
+        if (response == null ||
+            !response.hasProfile ||
+            response.profile == null) {
           return _buildUnassessedCard(context);
         }
         return _buildCard(response.profile!);
@@ -195,7 +198,9 @@ class _RiskProfileSummaryCardState extends ConsumerState<RiskProfileSummaryCard>
     final categoryColor = CategoryColors.forRiskCategory(profile.finalCategory);
     final confidenceColor = profile.confidence == 'high'
         ? AppColors.success
-        : (profile.confidence == 'medium' ? Colors.orange.shade700 : Colors.blue.shade700);
+        : (profile.confidence == 'medium'
+            ? Colors.orange.shade700
+            : Colors.blue.shade700);
 
     return Container(
       padding: const EdgeInsets.all(22),
@@ -307,7 +312,8 @@ class _RiskProfileSummaryCardState extends ConsumerState<RiskProfileSummaryCard>
               decoration: BoxDecoration(
                 color: AppColors.warning.withValues(alpha: 0.08),
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: AppColors.warning.withValues(alpha: 0.25)),
+                border: Border.all(
+                    color: AppColors.warning.withValues(alpha: 0.25)),
               ),
               child: Row(
                 children: [
@@ -399,7 +405,7 @@ class _RiskProfileSummaryCardState extends ConsumerState<RiskProfileSummaryCard>
                   decoration: BoxDecoration(
                     color: CategoryColors.forRiskCategory(
                       profile.capacityCategory == 'insufficient_data'
-                          ? profile.finalCategory
+                          ? 'Not assessed'
                           : profile.capacityCategory,
                     ).withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(10),
@@ -409,7 +415,7 @@ class _RiskProfileSummaryCardState extends ConsumerState<RiskProfileSummaryCard>
                     size: 20,
                     color: CategoryColors.forRiskCategory(
                       profile.capacityCategory == 'insufficient_data'
-                          ? profile.finalCategory
+                          ? 'Not assessed'
                           : profile.capacityCategory,
                     ),
                   ),
@@ -430,14 +436,14 @@ class _RiskProfileSummaryCardState extends ConsumerState<RiskProfileSummaryCard>
                       const SizedBox(height: 2),
                       Text(
                         profile.capacityCategory == 'insufficient_data'
-                            ? profile.finalCategory
+                            ? 'Not assessed'
                             : profile.capacityCategory,
                         style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w700,
                           color: CategoryColors.forRiskCategory(
                             profile.capacityCategory == 'insufficient_data'
-                                ? profile.finalCategory
+                                ? 'Not assessed'
                                 : profile.capacityCategory,
                           ),
                         ),
@@ -446,9 +452,9 @@ class _RiskProfileSummaryCardState extends ConsumerState<RiskProfileSummaryCard>
                   ),
                 ),
                 Text(
-                  (profile.capacityScore ?? profile.finalRiskScore) != null
-                      ? 'Score: ${(profile.capacityScore ?? profile.finalRiskScore)!.toStringAsFixed(1)}'
-                      : 'Estimated',
+                  profile.capacityScore != null
+                      ? 'Score: ${profile.capacityScore!.toStringAsFixed(1)}'
+                      : 'Not assessed',
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -535,9 +541,8 @@ class _RiskProfileSummaryCardState extends ConsumerState<RiskProfileSummaryCard>
   Widget _buildFactorRow(
       String label, String factorValue, IconData icon, String source) {
     final color = CategoryColors.forRiskCategory(factorValue);
-    final displayValue = factorValue == 'insufficient_data'
-        ? 'Incomplete'
-        : factorValue;
+    final displayValue =
+        factorValue == 'insufficient_data' ? 'Incomplete' : factorValue;
 
     final isStatement = source.toLowerCase() == 'statements';
 
@@ -568,7 +573,8 @@ class _RiskProfileSummaryCardState extends ConsumerState<RiskProfileSummaryCard>
               style: TextStyle(
                 fontSize: 8,
                 fontWeight: FontWeight.w800,
-                color: isStatement ? Colors.teal.shade800 : Colors.indigo.shade800,
+                color:
+                    isStatement ? Colors.teal.shade800 : Colors.indigo.shade800,
               ),
             ),
           ),

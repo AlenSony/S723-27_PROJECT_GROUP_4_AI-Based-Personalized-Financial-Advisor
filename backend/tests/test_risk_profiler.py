@@ -160,13 +160,22 @@ class TestRiskToleranceScoring:
 # ── Part 3: Capacity Scoring (Dual Sources, Modifiers, No Double Counting) ──
 
 class TestRiskCapacityScoring:
+    def test_declared_buffer_includes_debt_and_never_fabricates_zero_burn_runway(self):
+        declaration = {"monthly_income": 100000, "employment_type": "private",
+                       "essential_expenses": 30000, "monthly_emi": 10000, "liquid_savings": 180000}
+        assessed = compute_risk_capacity(financial_declaration=declaration)
+        assert assessed["evidence"]["emergency_fund_months"] == 4.5
+        unknown = compute_risk_capacity(financial_declaration={**declaration, "essential_expenses": 0, "monthly_emi": 0})
+        assert unknown["factor_scores"]["savings_buffer"] is None
+        assert unknown["data_source"]["savings_buffer"] == "none"
+
     def test_declared_only_path(self):
         decl = {
             "monthly_income": 100000.0,
             "employment_type": "private",  # proxy CV = 0.08
             "essential_expenses": 30000.0,  # expense ratio = 0.30
             "monthly_emi": 10000.0,        # debt ratio = 0.10
-            "liquid_savings": 180000.0,    # buffer = 180000 / 30000 = 6 months
+            "liquid_savings": 180000.0,    # buffer = 180000 / (30000 + 10000) = 4.5 months
             "dependents": 0,
             "has_health_insurance": True,
             "has_life_insurance": True,
@@ -298,6 +307,40 @@ class TestRiskBlendingAndMismatch:
         assert res["mismatch"] is False
         assert res["binding_constraint"] == "none"
         assert res["final_risk_score"] == 55.0
+
+
+def test_build_profile_uses_real_attitude_answers_and_keeps_zero_score():
+    declaration = {"monthly_income": 100000, "employment_type": "private",
+                   "essential_expenses": 20000, "monthly_emi": 0, "liquid_savings": 240000}
+    low = build_risk_profile("owner", MIN_RESPONSES, financial_declaration=declaration)
+    high = build_risk_profile("owner", MAX_RESPONSES, financial_declaration=declaration)
+    assert low["tolerance_score"] == 0
+    assert high["tolerance_score"] == 100
+    assert low["final_risk_score"] == 0
+    assert low["binding_constraint"] == "tolerance"
+    assert high["final_risk_score"] > low["final_risk_score"]
+    assert low["capacity_score"] == high["capacity_score"]
+    assert low["tolerance_responses"] == MIN_RESPONSES
+    assert high["tolerance_responses"] == MAX_RESPONSES
+
+
+def test_missing_both_scores_has_an_explicit_insufficient_data_explanation():
+    with patch("app.ml.risk_profiler.call_llm_with_fallback", None):
+        explanation = generate_risk_explanation(None, None, 50, "Moderate", False, False, confidence="low")
+    assert "Insufficient information" in explanation
+    assert "placeholder" in explanation
+
+
+def test_legacy_capacity_only_profiles_require_reassessment_and_zero_is_not_missing():
+    from app.ml.risk_tolerance_config import RISK_TOLERANCE_QUESTIONNAIRE_VERSION
+    doc = {"questionnaire_version": "grable_lytton_adapted_v2", "financial_declaration": {"monthly_income": 50000},
+           "tolerance_responses": {}, "tolerance_score": 50, "tolerance_category": "Moderate"}
+    assert normalize_legacy_profile_doc(doc)["needs_reassessment"] is True
+    zero = normalize_legacy_profile_doc({**doc, "questionnaire_version": RISK_TOLERANCE_QUESTIONNAIRE_VERSION,
+                                         "tolerance_responses": MIN_RESPONSES, "tolerance_score": 0,
+                                         "final_risk_score": None})
+    assert zero["final_risk_score"] == 0
+    assert zero["needs_reassessment"] is False
 
 
 # ── Part 5: Pure Orchestrator (build_risk_profile) ──────────────────────────

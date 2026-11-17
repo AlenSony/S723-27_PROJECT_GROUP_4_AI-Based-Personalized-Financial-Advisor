@@ -262,10 +262,20 @@ class ProfileScreen extends ConsumerWidget {
                     ],
                   ),
                 )
+              else if (profileState.errorMessage != null)
+                MaterialBanner(
+                  content: Text(profileState.errorMessage!),
+                  leading: const Icon(Icons.error_outline_rounded),
+                  actions: [
+                    TextButton(
+                      onPressed: () => profileNotifier.refresh(),
+                      child: const Text('Retry summary'),
+                    ),
+                  ],
+                )
               else if (profileState.cumulativeMonthly.isNotEmpty)
                 CumulativeAnalysisView(
                   cumulativeMonthly: profileState.cumulativeMonthly,
-                  overlappingMonthsCount: profileState.overlappingMonthsCount,
                 )
               else if (profileState.hasFetched && !profileState.isLoading && profileState.history.isEmpty)
                 Container(
@@ -332,31 +342,6 @@ class ProfileScreen extends ConsumerWidget {
                     child: CircularProgressIndicator(strokeWidth: 3, color: AppColors.primary),
                   ),
                 )
-              else if (profileState.errorMessage != null && profileState.history.isEmpty)
-                Container(
-                  padding: const EdgeInsets.all(20),
-                  decoration: BoxDecoration(
-                    color: AppColors.error.withValues(alpha: 0.05),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: AppColors.error.withValues(alpha: 0.2)),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.error_outline_rounded, color: AppColors.error, size: 20),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          profileState.errorMessage!,
-                          style: const TextStyle(
-                            color: AppColors.error, 
-                            fontSize: 14, 
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                )
               else
                 UploadHistoryList(history: profileState.history),
 
@@ -415,12 +400,15 @@ class ProfileScreen extends ConsumerWidget {
                 color: Colors.grey.shade500,
               ),
               const SizedBox(width: 8),
-              Text(
-                'Bank-grade encrypted • In-memory processing • Never shared',
-                style: textTheme.bodySmall?.copyWith(
-                  color: Colors.grey.shade500,
-                  fontWeight: FontWeight.w500,
-                  fontSize: 12,
+              Flexible(
+                child: Text(
+                  'Bank-grade encrypted • In-memory processing • Never shared',
+                  textAlign: TextAlign.center,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: Colors.grey.shade500,
+                    fontWeight: FontWeight.w500,
+                    fontSize: 12,
+                  ),
                 ),
               ),
             ],

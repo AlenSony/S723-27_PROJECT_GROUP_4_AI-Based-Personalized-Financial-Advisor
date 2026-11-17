@@ -13,6 +13,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 import logging
 from typing import Any, Dict, List, Optional, Tuple
+from app.ml.liquidity import emergency_fund_months
 
 from app.schemas.dashboard import (
     AlertItem,
@@ -48,6 +49,32 @@ def to_decimal(val: Any) -> Decimal:
         return d.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     except Exception:
         return Decimal("0.00")
+
+
+def transaction_amounts(txn: Dict[str, Any]) -> Tuple[Decimal, Decimal]:
+    """Return (debit, credit), preferring the persisted amount/direction pair.
+
+    Split debit/credit fields are supported for legacy callers only. When an
+    amount is present, direction is required: categories cannot establish it.
+    """
+    zero = Decimal("0.00")
+
+    def positive(value: Any) -> Decimal:
+        amount = to_decimal(value)
+        return max(zero, amount) if amount.is_finite() else zero
+
+    if "amount" in txn:
+        amount = positive(txn["amount"])
+        if txn.get("is_expense") is True:
+            return amount, zero
+        if txn.get("is_expense") is False:
+            return zero, amount
+        return zero, zero
+    return positive(txn.get("debit_amount")), positive(txn.get("credit_amount"))
+
+
+def transaction_debit(txn: Dict[str, Any]) -> Decimal:
+    return transaction_amounts(txn)[0]
 
 
 # ── 1. Monthly Snapshot Calculator ───────────────────────────────────────────
@@ -161,17 +188,22 @@ def calculate_emergency_fund(
     target_months: float = 6.0,
 ) -> EmergencyFundWidget:
     """Compute emergency cushion and liquid runway."""
-    if not recent_monthly_summaries and cash_reserves is None:
+    if cash_reserves is None:
         return EmergencyFundWidget(
             status="insufficient_data",
-            basis="Insufficient statement history to evaluate emergency reserves.",
+            basis="Liquid reserves are unknown. Declare available liquid savings or provide a statement closing balance.",
         )
 
     # Average monthly expenses across up to last 3 months
     expenses: List[Decimal] = []
-    for s in recent_monthly_summaries[-3:]:
-        exp = to_decimal(s.get("net", s.get("net_expense", 0)))
-        if exp > Decimal("0.00"):
+    complete = [s for s in recent_monthly_summaries if not s.get("is_partial_month", False)]
+    for s in complete[-3:]:
+        if "total_essential" in s:
+            exp = to_decimal(s["total_essential"]) + to_decimal(s.get("total_recurring_obligation", 0))
+        else:
+            # Compatibility with summaries predating the essential bucket.
+            exp = to_decimal(s.get("net", s.get("net_expense", 0)))
+        if exp.is_finite() and exp >= Decimal("0.00"):
             expenses.append(exp)
 
     avg_monthly_burn = (
@@ -181,13 +213,17 @@ def calculate_emergency_fund(
     )
 
     runway_months: Optional[float] = None
-    if cash_reserves is not None and avg_monthly_burn > Decimal("0.00"):
-        runway_months = round(float(cash_reserves / avg_monthly_burn), 1)
+    coverage = emergency_fund_months(float(cash_reserves), float(avg_monthly_burn))
+    if coverage is not None:
+        runway_months = round(coverage, 1)
+    if runway_months is None:
+        return EmergencyFundWidget(
+            status="insufficient_data", cash_reserves=cash_reserves,
+            basis="A positive monthly essential cost from complete months is required to calculate emergency coverage.",
+        )
 
     health_status: str
-    if runway_months is None:
-        health_status = "building"
-    elif runway_months >= 6.0:
+    if runway_months >= 6.0:
         health_status = "healthy"
     elif runway_months >= 3.0:
         health_status = "building"
@@ -205,7 +241,7 @@ def calculate_emergency_fund(
         is_burn_rate_highlighted=is_burn_highlighted,
         monthly_burn_rate=avg_monthly_burn,
         cash_reserves=cash_reserves,
-        basis="Evaluated against trailing 3-month average living burn rate.",
+        basis="Liquid reserves divided by essential expenses plus recurring obligations across up to three complete months.",
     )
 
 
@@ -217,7 +253,7 @@ def calculate_category_vs_average(
 ) -> CategoryVsAverageWidget:
     """Compare current month category spend against prior 3-month trailing average."""
     # Exclude non-spending categories
-    excluded_categories = {"Income", "Transfer", "Investment", "Credit Card Payment"}
+    excluded_categories = {"Income", "Transfer", "Investment", "Investments", "Credit Card Payment"}
 
     # Aggregate current month by category
     current_by_cat: Dict[str, Decimal] = defaultdict(lambda: Decimal("0.00"))
@@ -225,7 +261,7 @@ def calculate_category_vs_average(
         cat = str(t.get("category", "") or "Uncategorized").strip()
         if cat in excluded_categories:
             continue
-        amt = to_decimal(t.get("debit_amount", t.get("amount", 0)))
+        amt = transaction_debit(t)
         if amt > Decimal("0.00"):
             current_by_cat[cat] += amt
 
@@ -238,7 +274,7 @@ def calculate_category_vs_average(
             if m < target_month:
                 cat = str(t.get("category", "") or "Uncategorized").strip()
                 if cat not in excluded_categories:
-                    amt = to_decimal(t.get("debit_amount", t.get("amount", 0)))
+                    amt = transaction_debit(t)
                     if amt > Decimal("0.00"):
                         prior_txns_by_month[m][cat] += amt
 
@@ -319,19 +355,19 @@ def calculate_alerts(
     # 2. From individual large anomalous debits (> ₹5,000 or top outliers)
     debits = [
         t for t in current_txns
-        if to_decimal(t.get("debit_amount", t.get("amount", 0))) > Decimal("5000.00")
-        and str(t.get("category", "")).lower() not in {"income", "transfer", "investment"}
+        if transaction_debit(t) > Decimal("5000.00")
+        and str(t.get("category", "")).lower() not in {"income", "transfer", "investment", "investments"}
     ]
     # Sort largest debits
-    debits.sort(key=lambda t: to_decimal(t.get("debit_amount", t.get("amount", 0))), reverse=True)
+    debits.sort(key=transaction_debit, reverse=True)
 
     for i, t in enumerate(debits[:3]):
-        amt = to_decimal(t.get("debit_amount", t.get("amount", 0)))
+        amt = transaction_debit(t)
         desc = str(t.get("description", t.get("narration", "Transaction"))).strip()
         cat = str(t.get("category", "Uncategorized")).strip()
         d_str = str(t.get("date", t.get("transaction_date", "")))
 
-        alert_id = f"high_val_{t.get('_id', i)}"
+        alert_id = f"high_val_{t.get('transaction_id', t.get('_id', i))}"
         if not any(a.id == alert_id for a in alerts):
             alerts.append(
                 AlertItem(
@@ -484,11 +520,11 @@ def calculate_debt_load(
         cat = str(t.get("category", "")).lower()
         desc = str(t.get("description", t.get("narration", ""))).lower()
         if "loan" in cat or "emi" in cat or any(k in desc for k in emi_keywords):
-            amt = to_decimal(t.get("debit_amount", t.get("amount", 0)))
+            amt = transaction_debit(t)
             if amt > Decimal("0.00"):
                 emi_txns.append(t)
 
-    total_emi = sum(to_decimal(t.get("debit_amount", t.get("amount", 0))) for t in emi_txns)
+    total_emi = sum((transaction_debit(t) for t in emi_txns), Decimal("0.00"))
     dti_ratio = round(float((total_emi / monthly_income) * 100), 1) if monthly_income > Decimal("0.00") else 0.0
 
     debt_status: str
@@ -558,7 +594,7 @@ def calculate_upcoming_payments(
     grouped: Dict[str, List[Tuple[date, Decimal, str]]] = defaultdict(list)
 
     for t in all_transactions:
-        amt = to_decimal(t.get("debit_amount", 0))
+        amt = transaction_debit(t)
         if amt <= Decimal("0.00"):
             continue
 
@@ -638,8 +674,7 @@ def calculate_cashflow_sankey(
 
     for t in month_txns:
         cat = str(t.get("category", "") or "Uncategorized").strip()
-        credit = to_decimal(t.get("credit_amount", 0))
-        debit = to_decimal(t.get("debit_amount", 0))
+        debit, credit = transaction_amounts(t)
 
         if credit > Decimal("0.00"):
             income_by_category[cat] += credit

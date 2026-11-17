@@ -19,6 +19,7 @@ from app.services.dashboard_service import (
     calculate_trend,
     calculate_upcoming_payments,
     to_decimal,
+    transaction_amounts,
 )
 
 
@@ -96,6 +97,21 @@ def test_calculate_emergency_fund():
     # High variability highlights burn rate
     widget_var = calculate_emergency_fund(reserves, summaries, income_stability_cv=0.45)
     assert widget_var.is_burn_rate_highlighted is True
+
+
+def test_emergency_fund_uses_complete_month_essentials_and_debt():
+    summaries = [
+        {"total_essential": 20000, "total_recurring_obligation": 10000, "net": 90000},
+        {"total_essential": 1000000, "total_recurring_obligation": 1000000, "is_partial_month": True},
+    ]
+    widget = calculate_emergency_fund(Decimal("180000"), summaries)
+    assert widget.monthly_burn_rate == Decimal("30000")
+    assert widget.runway_months == 6
+    assert calculate_emergency_fund(Decimal("0"), summaries).runway_months == 0
+    assert calculate_emergency_fund(Decimal("0"), summaries).health_status == "critical"
+    assert calculate_emergency_fund(None, summaries).status == "insufficient_data"
+    assert calculate_emergency_fund(Decimal("100000"), [{"net": 0}]).status == "insufficient_data"
+    assert calculate_emergency_fund(Decimal("100000"), [summaries[1]]).status == "insufficient_data"
 
 
 def test_calculate_category_vs_average():
@@ -206,3 +222,57 @@ def test_calculate_cashflow_sankey():
     assert "Salary" in node_ids
     assert "Rent" in node_ids
     assert "Surplus / Savings" in node_ids
+
+
+@pytest.mark.parametrize("txn,expected", [
+    ({"amount": 123.45, "is_expense": True}, ("123.45", "0.00")),
+    ({"amount": 123.45, "is_expense": False}, ("0.00", "123.45")),
+    ({"debit_amount": 20, "credit_amount": 0}, ("20.00", "0.00")),
+    ({"debit_amount": 0, "credit_amount": 20}, ("0.00", "20.00")),
+    # Stored fields are authoritative even if stale split fields also exist.
+    ({"amount": 20, "is_expense": False, "debit_amount": 999}, ("0.00", "20.00")),
+    ({"amount": 20}, ("0.00", "0.00")),
+    ({"amount": float("nan"), "is_expense": True}, ("0.00", "0.00")),
+])
+def test_transaction_amounts_respects_direction_and_legacy_inputs(txn, expected):
+    assert transaction_amounts(txn) == tuple(Decimal(value) for value in expected)
+
+
+def test_credits_cannot_become_spending_alerts_or_debt():
+    credits = [
+        {"amount": 80000, "is_expense": False, "category": "Salary/Income", "description": "Salary"},
+        {"amount": 12000, "is_expense": False, "category": "Shopping", "description": "Refund"},
+        {"amount": 25000, "is_expense": False, "category": "Loan/EMI", "description": "Loan refund"},
+    ]
+    debit = {"amount": 6000, "is_expense": True, "category": "Shopping",
+             "date": "2026-11-02", "description": "Purchase", "transaction_id": "stored-id"}
+    rows = credits + [debit]
+    categories = calculate_category_vs_average(rows, credits, "2026-11").categories
+    assert [(c.category, c.amount) for c in categories] == [("Shopping", Decimal("6000"))]
+    alerts = calculate_alerts(rows).alerts
+    assert len(alerts) == 1
+    assert alerts[0].id == "high_val_stored-id"
+    assert alerts[0].amount == Decimal("6000")
+    debt = calculate_debt_load(rows, Decimal("80000"))
+    assert debt.total_monthly_emi == 0
+    assert debt.active_debt_count == 0
+
+
+def test_stored_transactions_populate_cashflow_and_recurring_payments():
+    debits = [
+        {"amount": 649, "is_expense": True, "date": f"2026-{month}-10",
+         "category": "Subscriptions", "payee_id": "NETFLIX"}
+        for month in ("09", "10")
+    ]
+    credits = [
+        {"amount": 9000, "is_expense": False, "date": f"2026-{month}-11",
+         "category": "Shopping", "payee_id": "refund"}
+        for month in ("09", "10")
+    ]
+    upcoming = calculate_upcoming_payments(debits + credits, date(2026, 11, 1))
+    assert [p.payee for p in upcoming.payments] == ["NETFLIX"]
+    assert upcoming.total_upcoming_14d == Decimal("649")
+    cashflow = calculate_cashflow_sankey([debits[0], credits[0]], "owner", "2026-09")
+    assert cashflow.total_inflow == Decimal("9000")
+    assert cashflow.total_outflow == Decimal("649")
+    assert cashflow.net_flow == Decimal("8351")

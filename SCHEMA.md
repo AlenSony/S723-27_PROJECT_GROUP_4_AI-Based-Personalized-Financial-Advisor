@@ -21,6 +21,7 @@ This document defines the schema of the MongoDB database (`financial_advisor`) u
   10. [`loan_schemes`](#10-loan_schemes)
   11. [`chat_conversations`](#11-chat_conversations)
   12. [`categories`](#12-categories)
+  13. `spending_analysis_state` — per-user cache revision; `_id` is the owner's ObjectId, `revision` is an atomically incremented integer.
 
 ---
 
@@ -91,8 +92,11 @@ Stores granular financial transactions enriched with categories, spend types, co
 ### Fields
 | Field Name | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
-| `_id` | `String` | Yes | Deterministic unique transaction identifier (`txn_id`) |
+| `_id` | `String` | Yes | Version 2 owner/account/direction/narration/occurrence-scoped ID (`v2:<sha256>`); see README migration instructions |
 | `user_id` | `ObjectId` | Yes | Reference to owner `users._id` |
+| `account_id` | `String` | Yes (v2) | Stable upload account alias; empty string is the default account namespace |
+| `identity_version` | `Integer` | Yes (v2) | Transaction identity format version, currently `2` |
+| `occurrence_index` | `Integer` | Yes (v2) | Zero-based slot for otherwise identical rows within a statement |
 | `date` | `String` | Yes | Transaction date in `"YYYY-MM-DD"` format |
 | `description` | `String` | Yes | Raw narrative / description from statement |
 | `amount` | `Double` | Yes | Monetary amount (absolute value) |
@@ -187,12 +191,12 @@ Stores the active risk profile for each user, synthesizing psychological risk to
 | `_id` | `ObjectId` | Yes | Document identifier |
 | `user_id` | `ObjectId` | Yes | Reference to owner `users._id` |
 | `tolerance_responses` | `Object` | Yes | Map of question ID to selected answer ID (e.g. `{"q1": "opt_a"}`) |
-| `questionnaire_version` | `String` | Yes | Questionnaire version (e.g. `"1.0.0"`) |
-| `tolerance_raw_score` | `Integer` | Yes | Sum of raw tolerance questionnaire points |
-| `tolerance_score` | `Double` | Yes | Normalized risk tolerance score (`0.0` - `100.0`) |
-| `tolerance_category` | `String` | Yes | Category (`"Conservative"`, `"Moderate"`, `"Aggressive"`) |
+| `questionnaire_version` | `String` | Yes | Current contract: `grable_lytton_adapted_v3`; earlier/incomplete profiles require reassessment |
+| `tolerance_raw_score` | `Integer` / null | No | Seven attitude answers total 7–27 points; null when unassessed |
+| `tolerance_score` | `Double` / null | No | Normalized risk tolerance score (`0.0` - `100.0`); null when unassessed |
+| `tolerance_category` | `String` / null | No | Conservative, Moderate, or Aggressive; null when unassessed |
 | `capacity_score` | `Double` | No | Empirical risk capacity score (`0.0` - `100.0`, null if insufficient data) |
-| `capacity_category` | `String` | Yes | Capacity category (`"Low"`, `"Medium"`, `"High"`, `"Unassessed"`) |
+| `capacity_category` | `String` | Yes | Conservative, Moderate, Aggressive, or `insufficient_data` |
 | `factor_scores` | `Object` | Yes | Numerical component scores of capacity |
 | `factor_scores.income_stability` | `Double` | No | Normalized income stability score |
 | `factor_scores.expense_ratio` | `Double` | No | Normalized expense ratio score |
@@ -205,9 +209,13 @@ Stores the active risk profile for each user, synthesizing psychological risk to
 | `factor_breakdown.disposable_income` | `String` | Yes | Qualitative description of disposable income |
 | `evidence` | `Object` | Yes | Underlying metrics supporting calculation (income, expenses, variance, etc.) |
 | `final_risk_score` | `Double` | Yes | Blended composite risk score (`0.0` - `100.0`) |
-| `final_category` | `String` | Yes | Final profile (`"Conservative"`, `"Moderate Conservative"`, `"Moderate"`, `"Moderate Aggressive"`, `"Aggressive"`) |
+| `final_category` | `String` | Yes | Conservative, Moderate, or Aggressive from the blended score and mismatch caps |
 | `mismatch` | `Boolean` | Yes | Flag indicating divergence between tolerance and capacity |
 | `used_tolerance_only` | `Boolean` | Yes | `true` if capacity was unassessed due to insufficient history |
+| `used_capacity_only` | `Boolean` | Yes (v3) | `true` if capacity is available but attitude answers were not supplied |
+| `evidence.liquid_reserves` | `Double` | No | Declared available liquid savings; excludes historical investment contributions |
+| `evidence.emergency_monthly_cost` | `Double` | No | Essential expenses plus recurring obligations used as the coverage denominator |
+| `evidence.emergency_fund_months` | `Double` | No | Liquid reserves divided by essential costs plus recurring obligations; absent if unknown |
 | `llm_explanation` | `String` | Yes | Personalized natural language explanation from LLM |
 | `computed_at` | `Date` (UTC) | Yes | Timestamp of profile generation |
 | `next_reassessment_due` | `Date` (UTC) | Yes | Target date for reassessment (6 months after `computed_at`) |
@@ -235,6 +243,8 @@ Maintains an immutable historical audit log of previous risk assessments for eac
 ---
 
 ## 8. `spending_analysis`
+
+Cache validity additionally requires `data_revision` to match the owner's `spending_analysis_state.revision`, `cache_version` to match `SPENDING_CACHE_VERSION`, and `calendar_month` to match the current YYYY-MM. Unversioned/obsolete rows are ignored. Invalidating inputs increments the user's revision and clears their rows; computations capture revision/calendar context before reading inputs.
 
 Cached monthly category-level spending analysis, baseline metrics, and overspending anomaly detection.
 

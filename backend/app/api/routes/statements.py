@@ -9,6 +9,7 @@ their upload history.
   GET  /statements/status/{job_id} (protected)
   GET  /statements/result/{job_id} (protected)
   GET  /statements/history         (protected)
+  GET  /statements/summary         (protected, cumulative deduplicated report)
 
 All heavy lifting (parsing + categorization) happens in a BackgroundTask so
 the upload response is immediate (HTTP 202).
@@ -60,7 +61,7 @@ from app.ml.rules import RULES
 from app.ml.financial_planning import build_financial_summary
 from app.ml.income_detection import build_monthly_report
 from app.models.user import UserOut
-from app.db.transactions_repository import upsert_transactions, get_transactions_by_job_id
+from app.db.transactions_repository import upsert_transactions, get_transactions_by_job_id, get_user_transactions
 from app.db.payee_profiles_repository import recompute_payee_profiles
 from app.db.monthly_summaries_repository import recompute_monthly_summaries
 
@@ -257,6 +258,7 @@ def _process_statement(
     tmp_path: str,
     file_extension: str,
     password: Optional[str],
+    account_id: str = "",
 ) -> None:
     """Parse and categorize a statement file.
 
@@ -298,7 +300,9 @@ def _process_statement(
                 }
             )
 
-        transactions = enrich_categorized_transactions(transactions)
+        transactions = enrich_categorized_transactions(
+            transactions, user_id=user_id, account_id=account_id,
+        )
 
         # ── Step D: Upsert Transactions to MongoDB ────────────────────────────
         upsert_res = _run_async(upsert_transactions(user_id, job_id, transactions))
@@ -665,6 +669,23 @@ def _fail_job(job_id: str, message: str) -> None:
 # ── Endpoints ─────────────────────────────────────────────────────────────────
 
 
+@router.get(
+    "/summary", response_model=MonthlyReportResponse,
+    summary="Cumulative monthly report from the user's deduplicated transactions",
+)
+async def get_cumulative_summary(
+    current_user: UserOut = Depends(get_current_user),
+) -> MonthlyReportResponse:
+    """Count each stored transaction once, regardless of its statement links.
+
+    Uses the same income/expenditure contract as per-statement reports, with
+    recurring income and partial-month flags calculated across the full history.
+    Upload history pagination does not restrict this report.
+    """
+    transactions = await get_user_transactions(current_user.id)
+    return MonthlyReportResponse(**build_monthly_report(transactions))
+
+
 @router.post(
     "/upload",
     response_model=UploadResponse,
@@ -679,6 +700,7 @@ async def upload_statement(
         default=None,
         description="PDF decryption password (PAN / DOB), if the file is password-protected. Never logged.",
     ),
+    account_id: str = Form(default="", max_length=128, description="Stable account alias; reuse for overlapping statements from the same account."),
 ):
     """Upload a bank statement (.pdf or .csv) for background parsing and categorization.
 
@@ -731,6 +753,7 @@ async def upload_statement(
         tmp_path=tmp_path,
         file_extension=ext,
         password=password,  # Never logged inside _process_statement
+        account_id=account_id.strip(),
     )
 
     logger.info("job_id=%s created for user=%s file='%s' size=%d bytes", job_id, current_user.id, filename, len(contents))

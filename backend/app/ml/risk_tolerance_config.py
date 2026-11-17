@@ -18,10 +18,10 @@ from typing import Any, Dict, List, Optional
 
 # ── Questionnaire Version ───────────────────────────────────────────────────
 
-RISK_TOLERANCE_QUESTIONNAIRE_VERSION = "grable_lytton_adapted_v2"
+RISK_TOLERANCE_QUESTIONNAIRE_VERSION = "grable_lytton_adapted_v3"
 """Version identifier for the 3-part questionnaire schema and 7-item attitude rubric."""
 
-OLD_QUESTIONNAIRE_VERSIONS = {"v1", "grable_lytton_v1"}
+OLD_QUESTIONNAIRE_VERSIONS = {"v1", "grable_lytton_v1", "grable_lytton_adapted_v2"}
 """Historical versions recognized for backward-compatibility migrations."""
 
 

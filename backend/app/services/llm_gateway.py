@@ -23,6 +23,8 @@ import json
 import logging
 import os
 import time
+from functools import wraps
+from threading import RLock
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
@@ -42,23 +44,26 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 _groq_client: Optional[Groq] = None
+_client_lock = RLock()
 
 
 def _get_groq_client() -> Groq:
     """Lazily initialise a shared Groq client."""
     global _groq_client
-    if _groq_client is None:
-        api_key = os.environ.get("GROQ_API_KEY")
-        if not api_key:
-            raise ValueError("GROQ_API_KEY environment variable is not set")
-        _groq_client = Groq(api_key=api_key, http_client=httpx.Client())
-    return _groq_client
+    with _client_lock:
+        if _groq_client is None:
+            api_key = os.environ.get("GROQ_API_KEY")
+            if not api_key:
+                raise ValueError("GROQ_API_KEY environment variable is not set")
+            _groq_client = Groq(api_key=api_key, http_client=httpx.Client())
+        return _groq_client
 
 
 def reset_client() -> None:
     """Force re-creation of the Groq client (useful for tests)."""
     global _groq_client
-    _groq_client = None
+    with _client_lock:
+        _groq_client = None
 
 
 def validate_models_on_startup() -> None:
@@ -97,10 +102,19 @@ def validate_models_on_startup() -> None:
 # Per-model health / cooldown tracker  (in-memory, process-scoped)
 # ---------------------------------------------------------------------------
 
+def _locked_health(method):
+    @wraps(method)
+    def locked(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return locked
+
+
 class ModelHealthTracker:
     """Tracks per-model failure timestamps and rate-limit header snapshots."""
 
     def __init__(self) -> None:
+        self._lock = RLock()
         # model_id -> timestamp when cooldown expires
         self._cooldown_until: Dict[str, float] = {}
         # model_id -> {remaining_requests, remaining_tokens, recorded_at}
@@ -112,6 +126,7 @@ class ModelHealthTracker:
 
     # -- cooldown management --------------------------------------------------
 
+    @_locked_health
     def mark_failure(self, model_id: str, cooldown_seconds: float) -> None:
         """Put *model_id* into cooldown for *cooldown_seconds*."""
         self._cooldown_until[model_id] = time.time() + cooldown_seconds
@@ -119,6 +134,7 @@ class ModelHealthTracker:
             "Model '%s' entering cooldown for %ds", model_id, cooldown_seconds
         )
 
+    @_locked_health
     def mark_tool_failure(self, model_id: str, base_cooldown: float) -> None:
         """Mark a tool failure, extending cooldown if it happens twice in a row."""
         count = self._consecutive_tool_failures.get(model_id, 0) + 1
@@ -126,6 +142,7 @@ class ModelHealthTracker:
         multiplier = 2 if count >= 2 else 1
         self.mark_failure(model_id, base_cooldown * multiplier)
 
+    @_locked_health
     def is_cooling_down(self, model_id: str) -> bool:
         expires = self._cooldown_until.get(model_id, 0)
         if time.time() < expires:
@@ -134,6 +151,7 @@ class ModelHealthTracker:
         self._cooldown_until.pop(model_id, None)
         return False
 
+    @_locked_health
     def mark_success(self, model_id: str) -> None:
         """Clear cooldown and record success timestamp."""
         self._cooldown_until.pop(model_id, None)
@@ -142,6 +160,7 @@ class ModelHealthTracker:
 
     # -- rate-limit header cache ----------------------------------------------
 
+    @_locked_health
     def record_rate_limit_headers(
         self, model_id: str, headers: Dict[str, str]
     ) -> None:
@@ -162,6 +181,7 @@ class ModelHealthTracker:
             "recorded_at": time.time(),
         }
 
+    @_locked_health
     def is_near_limit(
         self, model_id: str, min_requests: int = 2, min_tokens: int = 500
     ) -> bool:
@@ -190,6 +210,7 @@ class ModelHealthTracker:
 
     # -- diagnostics ----------------------------------------------------------
 
+    @_locked_health
     def get_status(self) -> Dict[str, Any]:
         """Return a snapshot of all models' health for debugging."""
         now = time.time()

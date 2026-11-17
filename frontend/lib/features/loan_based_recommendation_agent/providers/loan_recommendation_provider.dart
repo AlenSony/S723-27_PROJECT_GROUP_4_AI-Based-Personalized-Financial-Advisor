@@ -7,7 +7,8 @@ import '../../auth/providers/auth_provider.dart';
 import '../models/loan_assessment.dart';
 
 /// Provider for assessing a specific hypothetical loan.
-final loanAssessmentProvider = FutureProvider.autoDispose.family<LoanAssessResponse?, Map<String, dynamic>>((ref, params) async {
+final loanAssessmentProvider = FutureProvider.autoDispose
+    .family<LoanAssessResponse?, Map<String, dynamic>>((ref, params) async {
   final authState = ref.watch(authProvider);
   final token = authState is AuthAuthenticated ? authState.token : null;
   if (token == null) return null;
@@ -32,7 +33,8 @@ final loanAssessmentProvider = FutureProvider.autoDispose.family<LoanAssessRespo
 });
 
 /// Provider for fetching general borrowing capacity scenarios.
-final loanCapacityProvider = FutureProvider.autoDispose<LoanCapacityResponse?>((ref) async {
+final loanCapacityProvider =
+    FutureProvider.autoDispose<LoanCapacityResponse?>((ref) async {
   final authState = ref.watch(authProvider);
   final token = authState is AuthAuthenticated ? authState.token : null;
   if (token == null) return null;
@@ -53,9 +55,9 @@ final loanCapacityProvider = FutureProvider.autoDispose<LoanCapacityResponse?>((
 class RecommendedScheme {
   final String institution;
   final String productName;
-  final double interestRate;
-  final double emi;
-  final double totalCost;
+  final double? interestRate;
+  final double? emi;
+  final double? totalCost;
   final List<String> specialFeatures;
   final String? sourceUrl;
   final String reasonForRecommendation;
@@ -75,12 +77,16 @@ class RecommendedScheme {
     return RecommendedScheme(
       institution: json['institution'] as String? ?? 'Unknown',
       productName: json['product_name'] as String? ?? 'Unknown',
-      interestRate: (json['interest_rate'] as num?)?.toDouble() ?? 0.0,
-      emi: (json['emi'] as num?)?.toDouble() ?? 0.0,
-      totalCost: (json['total_cost'] as num?)?.toDouble() ?? 0.0,
-      specialFeatures: (json['special_features'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [],
+      interestRate: (json['interest_rate'] as num?)?.toDouble(),
+      emi: (json['emi'] as num?)?.toDouble(),
+      totalCost: (json['total_cost'] as num?)?.toDouble(),
+      specialFeatures: (json['special_features'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          [],
       sourceUrl: json['source_url'] as String?,
-      reasonForRecommendation: json['reason_for_recommendation'] as String? ?? '',
+      reasonForRecommendation:
+          json['reason_for_recommendation'] as String? ?? '',
     );
   }
 }
@@ -89,26 +95,32 @@ class SchemeRecommendationResponse {
   final List<RecommendedScheme> schemes;
   final String synthesis;
   final String disclaimer;
+  final String verdict;
 
   SchemeRecommendationResponse({
     required this.schemes,
     required this.synthesis,
     required this.disclaimer,
+    this.verdict = 'recommended',
   });
 
   factory SchemeRecommendationResponse.fromJson(Map<String, dynamic> json) {
     return SchemeRecommendationResponse(
       schemes: (json['schemes'] as List<dynamic>?)
-              ?.map((e) => RecommendedScheme.fromJson(e as Map<String, dynamic>))
+              ?.map(
+                  (e) => RecommendedScheme.fromJson(e as Map<String, dynamic>))
               .toList() ??
           const [],
       synthesis: json['synthesis'] as String? ?? '',
       disclaimer: json['disclaimer'] as String? ?? '',
+      verdict: json['verdict'] as String? ?? 'recommended',
     );
   }
 }
 
-final schemeRecommendationProvider = FutureProvider.autoDispose.family<SchemeRecommendationResponse?, Map<String, dynamic>>((ref, params) async {
+final schemeRecommendationProvider = FutureProvider.autoDispose
+    .family<SchemeRecommendationResponse?, Map<String, dynamic>>(
+        (ref, params) async {
   final authState = ref.watch(authProvider);
   final token = authState is AuthAuthenticated ? authState.token : null;
   if (token == null) return null;
@@ -132,13 +144,15 @@ final schemeRecommendationProvider = FutureProvider.autoDispose.family<SchemeRec
   }
 });
 
-final allSchemesProvider = FutureProvider.autoDispose.family<SchemeRecommendationResponse?, String>((ref, query) async {
+final allSchemesProvider = FutureProvider.autoDispose
+    .family<SchemeRecommendationResponse?, String>((ref, query) async {
   final authState = ref.watch(authProvider);
   final token = authState is AuthAuthenticated ? authState.token : null;
   if (token == null) return null;
 
-  final url = Uri.parse('${ApiEndpoints.baseUrl}/loan-recommendation/all-schemes?$query');
-  
+  final url = Uri.parse(
+      '${ApiEndpoints.baseUrl}/loan-recommendation/all-schemes?$query');
+
   final response = await http.get(
     url,
     headers: {
@@ -154,4 +168,18 @@ final allSchemesProvider = FutureProvider.autoDispose.family<SchemeRecommendatio
   } else {
     throw Exception('Failed to load all schemes');
   }
+});
+
+final schemeCatalogueProvider = FutureProvider.autoDispose
+    .family<SchemeRecommendationResponse?, String>((ref, loanType) async {
+  final authState = ref.watch(authProvider);
+  if (authState is! AuthAuthenticated) return null;
+  final url = Uri.parse('${ApiEndpoints.baseUrl}/loan-recommendation/catalogue')
+      .replace(queryParameters: {'loan_type': loanType});
+  final response = await http
+      .get(url, headers: {'Authorization': 'Bearer ${authState.token}'});
+  if (response.statusCode != 200) {
+    throw Exception('Failed to load the loan catalogue');
+  }
+  return SchemeRecommendationResponse.fromJson(json.decode(response.body));
 });

@@ -22,8 +22,6 @@ class BottomSheetPanel extends StatelessWidget {
     required Widget child,
     Widget? action,
   }) {
-    final tokens = DashboardThemeTokens.of(context);
-
     return showModalBottomSheet<T>(
       context: context,
       isScrollControlled: true,
@@ -80,7 +78,7 @@ class BottomSheetPanel extends StatelessWidget {
             ),
             // Header
             Padding(
-              padding: const EdgeInsets.fromARGB(255, 20, 8, 20),
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [

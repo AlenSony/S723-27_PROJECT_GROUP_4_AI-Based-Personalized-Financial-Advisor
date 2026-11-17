@@ -7,6 +7,7 @@ Risk Profile API Endpoints.
 """
 
 from datetime import datetime
+from starlette.concurrency import run_in_threadpool
 import logging
 from statistics import pstdev
 from typing import Any, Dict, List, Optional
@@ -153,8 +154,8 @@ class RiskProfileOut(BaseModel):
     questionnaire_version: str = RISK_TOLERANCE_QUESTIONNAIRE_VERSION
     # Tolerance scores
     tolerance_raw_score: Optional[int] = None
-    tolerance_score: Optional[float] = 50.0
-    tolerance_category: Optional[str] = "Moderate"
+    tolerance_score: Optional[float] = None
+    tolerance_category: Optional[str] = None
     # Capacity scores
     capacity_score: Optional[float] = None
     capacity_category: str = "insufficient_data"
@@ -170,6 +171,7 @@ class RiskProfileOut(BaseModel):
     final_category: str = "Moderate"
     mismatch: bool = False
     used_tolerance_only: bool = False
+    used_capacity_only: bool = False
     # LLM explanation
     llm_explanation: Optional[str] = ""
     # Timestamps
@@ -191,7 +193,10 @@ def _extract_financial_inputs(summaries: List[Dict[str, Any]]) -> Dict[str, Any]
     Extracts financial parameters needed for risk capacity scoring from monthly summaries.
     Uses only complete (non-partial) months, matching loan affordability convention.
     """
-    complete_months = [s for s in summaries if not s.get("is_partial_month", False)]
+    complete_months = sorted(
+        [s for s in summaries if not s.get("is_partial_month", False)],
+        key=lambda s: s.get("month", ""),
+    )[-MIN_COMPLETE_MONTHS:]
 
     if len(complete_months) < MIN_COMPLETE_MONTHS:
         return {
@@ -216,19 +221,15 @@ def _extract_financial_inputs(summaries: List[Dict[str, Any]]) -> Dict[str, Any]
     avg_essential = sum(float(s.get("total_essential", 0.0)) for s in complete_months) / n
     disposable = avg_income - avg_fixed - avg_essential
 
-    total_savings = sum(float(s.get("total_savings", 0.0)) for s in complete_months)
-    if avg_essential > 0 and total_savings > 0:
-        emergency_fund_months = round(total_savings / avg_essential, 2)
-    else:
-        emergency_fund_months = None
-
     return {
         "monthly_reliable_income": round(avg_income, 2),
         "income_stability_cv": round(cv, 4),
         "recurring_obligation": round(avg_fixed, 2),
         "essential_expense": round(avg_essential, 2),
         "disposable_income": round(disposable, 2),
-        "emergency_fund_months": emergency_fund_months,
+        # Investment contributions in total_savings do not prove liquid reserves.
+        # Capacity scoring uses explicitly declared liquid_savings instead.
+        "emergency_fund_months": None,
     }
 
 
@@ -248,6 +249,13 @@ async def recompute_profile_from_statements(user_id: Any) -> Optional[Dict[str, 
     decl = profile.get("financial_declaration")
     goals = profile.get("goals")
     responses = profile.get("tolerance_responses") or {}
+    if responses:
+        try:
+            score_risk_tolerance(responses)
+        except RiskToleranceValidationError:
+            # Legacy answers cannot be guessed. Recompute capacity and prompt
+            # reassessment while retaining the original document in history.
+            responses = {}
 
     try:
         new_profile_dict = build_risk_profile(
@@ -258,7 +266,7 @@ async def recompute_profile_from_statements(user_id: Any) -> Optional[Dict[str, 
             goals=goals,
         )
 
-        explanation = generate_risk_explanation(
+        explanation = await run_in_threadpool(generate_risk_explanation,
             tolerance_score=new_profile_dict["tolerance_score"],
             capacity_score=new_profile_dict["capacity_score"],
             final_risk_score=new_profile_dict["final_risk_score"],
@@ -284,14 +292,14 @@ async def recompute_profile_from_statements(user_id: Any) -> Optional[Dict[str, 
 @router.get(
     "/questionnaire",
     response_model=QuestionnaireResponse,
-    summary="Get 2-part questionnaire structure and display copy",
+    summary="Get the three-part risk questionnaire and display copy",
 )
 def get_questionnaire() -> QuestionnaireResponse:
     """
     Returns the questionnaire schemas:
       Section A: Financial situation schema & options
       Section B: Financial goals schema & options
-      Section C: Attitude questions removed (empty list)
+      Section C: Seven risk tolerance attitude questions
     """
     section_a = SectionASchemaOut(
         employment_types=VALID_EMPLOYMENT_TYPES,
@@ -317,14 +325,18 @@ def get_questionnaire() -> QuestionnaireResponse:
         version=RISK_TOLERANCE_QUESTIONNAIRE_VERSION,
         section_a=section_a,
         section_b=section_b,
-        questions=[],
+        questions=[ToleranceQuestionOut(
+            id=q["id"], text=QUESTION_DISPLAY_TEXT[q["id"]]["text"],
+            options=[QuestionOptionOut(id=option_id, text=QUESTION_DISPLAY_TEXT[q["id"]]["options"][option_id])
+                     for option_id, _ in q["options"]],
+        ) for q in TOLERANCE_QUESTIONS],
     )
 
 
 @router.post(
     "/assess",
     response_model=RiskProfileOut,
-    summary="Submit assessment and compute risk profile based on financial capacity",
+    summary="Compute risk tolerance, financial capacity, and a blended risk profile",
 )
 async def assess_risk_profile(
     body: RiskAssessRequest,
@@ -361,7 +373,7 @@ async def assess_risk_profile(
     )
 
     # 4. Generate LLM explanation
-    explanation = generate_risk_explanation(
+    explanation = await run_in_threadpool(generate_risk_explanation,
         tolerance_score=profile_dict["tolerance_score"],
         capacity_score=profile_dict["capacity_score"],
         final_risk_score=profile_dict["final_risk_score"],
