@@ -48,6 +48,7 @@ async def upsert_transactions(
             "user_id": user_id,
             "date": txn.get("date", ""),
             "description": txn.get("description", ""),
+            "transfer_reference": txn.get("transfer_reference"),
             "amount": float(txn.get("amount", 0.0)),
             "is_expense": bool(txn.get("is_expense", True)),
             "payee_id": txn.get("payee_id"),
@@ -157,6 +158,8 @@ async def upsert_transactions(
         
     try:
         result = await db.transactions.bulk_write(operations, ordered=False)
+        from app.services.transaction_review_service import reconcile_transfers
+        await reconcile_transfers(user_id)
     finally:
         # A failed unordered batch can still have written some transactions.
         await invalidate_spending_analysis(user_id)
@@ -187,6 +190,8 @@ async def _load_user_transactions(user_id: ObjectId | str) -> list[dict]:
 
     for doc in docs:
         doc["transaction_id"] = doc.pop("_id")
+        from app.ml.transfer_review import apply_review_fields
+        apply_review_fields(doc)
 
     return docs
 
@@ -207,6 +212,8 @@ async def get_transactions_by_job_id(user_id: ObjectId | str, job_id: str) -> li
     # Map _id back to transaction_id
     for doc in docs:
         doc["transaction_id"] = doc.pop("_id")
+        from app.ml.transfer_review import apply_review_fields
+        apply_review_fields(doc)
         
     return docs
 
@@ -224,6 +231,8 @@ async def get_month_transactions(user_id: ObjectId | str, month: str) -> list[di
     }).sort("date", 1).to_list(length=None)
     for doc in docs:
         doc["transaction_id"] = doc.pop("_id")
+        from app.ml.transfer_review import apply_review_fields
+        apply_review_fields(doc)
     return docs
 
 
@@ -234,28 +243,12 @@ async def get_sankey_data(user_id: ObjectId | str, month: str) -> dict:
     if isinstance(user_id, str):
         user_id = ObjectId(user_id)
 
-    db = get_database()
-    
-    pipeline = [
-        {
-            "$match": {
-                "user_id": user_id,
-                "date": {"$regex": f"^{month}"}
-            }
-        },
-        {
-            "$group": {
-                "_id": {
-                    "category": "$category",
-                    "is_expense": "$is_expense"
-                },
-                "total": {"$sum": "$amount"}
-            }
-        }
-    ]
-    
-    cursor = db.transactions.aggregate(pipeline)
-    results = await cursor.to_list(length=None)
-    
-    return {"data": results}
+    from collections import defaultdict
+    totals = defaultdict(float)
+    for txn in await get_month_transactions(user_id, month):
+        if txn.get('is_internal_transfer') or (txn.get('needs_review') and not txn.get('is_expense')):
+            continue
+        totals[(txn.get('category'), txn.get('is_expense'))] += txn.get('amount', 0)
+    return {'data': [{'_id': {'category': category, 'is_expense': expense}, 'total': total}
+                     for (category, expense), total in totals.items()]}
 

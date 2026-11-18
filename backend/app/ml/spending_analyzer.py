@@ -136,6 +136,10 @@ def aggregate_monthly(
     )
 
     for txn in month_txns:
+        if txn.get('is_internal_transfer') or txn.get('category') == 'Own Account Transfer':
+            continue
+        if txn.get('needs_review') and txn.get('is_expense') is False:
+            continue
         category = txn.get("category", "Uncategorized")
         amount = abs(float(txn.get("amount", 0.0)))
         is_expense = txn.get("is_expense", True)

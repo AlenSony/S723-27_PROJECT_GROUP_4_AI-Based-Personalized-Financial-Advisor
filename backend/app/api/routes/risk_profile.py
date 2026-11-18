@@ -36,6 +36,8 @@ from app.ml.risk_profiler import (
     generate_risk_explanation,
 )
 from app.agents.loan_based_recommendation_agent.loan_affordability import MIN_COMPLETE_MONTHS
+from app.ml.financial_evidence import recent_statement_months
+from math import isfinite
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +74,7 @@ class QuestionnaireResponse(BaseModel):
 
 
 class FinancialDeclarationIn(BaseModel):
+    model_config = {"allow_inf_nan": False}
     monthly_income: float = Field(..., gt=0, description="Monthly take-home income in INR")
     employment_type: str = Field(..., description="Employment type (govt, private, business, freelance, student, other)")
     essential_expenses: float = Field(..., ge=0, description="Monthly essential living expenses")
@@ -98,6 +101,7 @@ class FinancialDeclarationIn(BaseModel):
 
 
 class GoalIn(BaseModel):
+    model_config = {"allow_inf_nan": False}
     goal_type: str = Field(..., description="Goal category")
     target_amount: Optional[float] = Field(None, ge=0, description="Target amount in INR")
     horizon_years: float = Field(..., gt=0, description="Time horizon in years")
@@ -166,6 +170,7 @@ class RiskProfileOut(BaseModel):
     declaration_discrepancy: Optional[Dict[str, Any]] = None
     binding_constraint: str = "none"
     evidence: Dict[str, Any] = Field(default_factory=dict)
+    guidance: Dict[str, Any] = Field(default_factory=dict)
     # Blended result
     final_risk_score: Optional[float] = None
     final_category: str = "Moderate"
@@ -193,13 +198,11 @@ def _extract_financial_inputs(summaries: List[Dict[str, Any]]) -> Dict[str, Any]
     Extracts financial parameters needed for risk capacity scoring from monthly summaries.
     Uses only complete (non-partial) months, matching loan affordability convention.
     """
-    complete_months = sorted(
-        [s for s in summaries if not s.get("is_partial_month", False)],
-        key=lambda s: s.get("month", ""),
-    )[-MIN_COMPLETE_MONTHS:]
+    complete_months, coverage = recent_statement_months(summaries)
 
     if len(complete_months) < MIN_COMPLETE_MONTHS:
         return {
+            "statement_coverage": coverage,
             "monthly_reliable_income": 0.0,
             "income_stability_cv": 0.0,
             "recurring_obligation": 0.0,
@@ -220,8 +223,24 @@ def _extract_financial_inputs(summaries: List[Dict[str, Any]]) -> Dict[str, Any]
     avg_fixed = sum(float(s.get("total_recurring_obligation", 0.0)) for s in complete_months) / n
     avg_essential = sum(float(s.get("total_essential", 0.0)) for s in complete_months) / n
     disposable = avg_income - avg_fixed - avg_essential
+    expenses = []
+    unclassified = []
+    for summary in complete_months:
+        try:
+            net = float(summary["net"])
+            savings = float(summary["total_savings"])
+            unknown = float(summary["total_unclassified"]) + float(summary["total_unclassified_cash"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            break
+        if not all(isfinite(value) and value >= 0 for value in (net, savings, unknown)):
+            break
+        expenses.append(net + savings)
+        unclassified.append(unknown)
 
     return {
+        "statement_coverage": coverage,
+        "monthly_cash_surplus": round(avg_income - sum(expenses) / n, 2) if len(expenses) == n else None,
+        "unclassified_expense_ratio": sum(unclassified) / sum(expenses) if len(expenses) == n and sum(expenses) else None,
         "monthly_reliable_income": round(avg_income, 2),
         "income_stability_cv": round(cv, 4),
         "recurring_obligation": round(avg_fixed, 2),

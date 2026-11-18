@@ -53,12 +53,12 @@ def test_missing_rates_and_missing_inputs_are_not_invented():
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("amount,essential,expected", [(12000, 1000, "recommended"), (72000, 1000, "not_recommended"), (30000, 8000, "not_recommended")])
-async def test_api_catalog_and_direct_chat_tool_share_affordability_gate(client, auth_headers, registered_user, mongo_db, monkeypatch, amount, essential, expected):
+async def test_api_catalog_and_direct_chat_tool_share_affordability_gate(client, auth_headers, registered_user, mongo_db, monkeypatch, recent_complete_months, amount, essential, expected):
     owner = registered_user[0]["id"]
     await mongo_db.monthly_summaries.insert_many([
         {"user_id": ObjectId(owner), "month": month, "is_partial_month": False,
          "total_income": 10000, "total_recurring_obligation": 0, "total_essential": essential}
-        for month in ("2026-05", "2026-06", "2026-07")
+        for month in recent_complete_months[-3:]
     ])
     await mongo_db.loan_schemes.insert_one(scheme())
     await mongo_db.user_risk_profiles.insert_one({"user_id": ObjectId(owner), "final_category": "Aggressive"})

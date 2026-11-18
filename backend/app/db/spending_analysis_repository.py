@@ -21,7 +21,7 @@ from app.db.mongo import get_database
 # Spending analysis cache
 # ---------------------------------------------------------------------------
 
-SPENDING_CACHE_VERSION = 2
+SPENDING_CACHE_VERSION = 3
 
 
 async def get_spending_analysis_revision(user_id: ObjectId | str) -> int:

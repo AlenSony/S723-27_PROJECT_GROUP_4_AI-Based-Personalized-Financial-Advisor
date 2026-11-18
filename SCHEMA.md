@@ -2,6 +2,8 @@
 
 This document defines the schema of the MongoDB database (`financial_advisor`) used across the application backend.
 
+Transaction review fields on `transactions`: optional `transfer_reference` (string), `matched_transfer_id` (counterpart transaction ID or null), `manual_category` (user-confirmed category), and `corrected_at` (UTC timestamp). Existing `category` remains the machine classification. Repository reads apply the manual category and expose derived `is_internal_transfer` and `needs_review` flags, updating the effective role/source/confidence. IDs and source-statement links are unchanged by corrections. Matching is restricted to the same owner and distinct nondefault account labels. Spending analysis cache version is 3.
+
 ---
 
 ## Database Overview

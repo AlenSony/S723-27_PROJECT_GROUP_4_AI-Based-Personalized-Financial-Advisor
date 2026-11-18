@@ -195,6 +195,28 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
           if (profile.mismatch) _buildMismatchCallout(profile),
           if (profile.mismatch) const SizedBox(height: 20),
           _buildToleranceVsCapacity(profile),
+          if (profile.guidance['message'] case final String message) ...[
+            const SizedBox(height: 24),
+            Card(
+              child: ListTile(
+                title: const Text('Your next financial step'),
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(message),
+                    if (profile.guidance['monthly_cash_surplus']
+                        case final num surplus)
+                      Text(
+                          'Recent monthly cash surplus ${_currency.format(surplus)}'),
+                    if (profile.guidance['combined_monthly_goal_need']
+                        case final num need)
+                      Text(
+                          'Combined monthly need for goals with targets ${_currency.format(need)}'),
+                  ],
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 24),
           _buildRadarChartSection(profile),
           const SizedBox(height: 24),

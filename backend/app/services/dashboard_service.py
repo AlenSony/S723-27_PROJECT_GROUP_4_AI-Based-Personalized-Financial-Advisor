@@ -58,6 +58,10 @@ def transaction_amounts(txn: Dict[str, Any]) -> Tuple[Decimal, Decimal]:
     amount is present, direction is required: categories cannot establish it.
     """
     zero = Decimal("0.00")
+    if txn.get('is_internal_transfer') or txn.get('category') == 'Own Account Transfer':
+        return zero, zero
+    if txn.get('needs_review') and txn.get('is_expense') is False:
+        return zero, zero
 
     def positive(value: Any) -> Decimal:
         amount = to_decimal(value)

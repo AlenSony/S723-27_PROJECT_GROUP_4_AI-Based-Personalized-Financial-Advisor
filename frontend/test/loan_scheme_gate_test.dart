@@ -65,7 +65,8 @@ void main() {
     await tester.tap(find.text('Browse all schemes'));
     await tester.pumpAndSettle();
     expect(find.text('Catalogue Bank'), findsOneWidget);
-    await tester.tap(find.byType(DropdownButton<String>).first);
+    await tester.tap(find.byWidgetPredicate(
+        (widget) => widget is DropdownButton<String> && widget.value == 'all'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Two Wheeler Loan').last);
     await tester.pumpAndSettle();

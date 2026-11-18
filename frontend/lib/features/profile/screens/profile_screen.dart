@@ -6,6 +6,10 @@ import '../../auth/providers/auth_provider.dart';
 import '../providers/profile_provider.dart';
 import '../widgets/cumulative_analysis_view.dart';
 import '../widgets/upload_history_list.dart';
+import 'transaction_review_screen.dart';
+import '../../dashboard/providers/dashboard_provider.dart';
+import '../../risk_profile/providers/risk_profile_provider.dart';
+import '../../loan_based_recommendation_agent/providers/loan_recommendation_provider.dart';
 
 import '../../statement_upload/providers/statement_upload_provider.dart';
 import '../../statement_upload/widgets/category_breakdown_view.dart';
@@ -28,7 +32,8 @@ class ProfileScreen extends ConsumerWidget {
       return Scaffold(
         backgroundColor: Colors.grey.shade50,
         body: const Center(
-          child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary),
+          child: CircularProgressIndicator(
+              strokeWidth: 2, color: AppColors.primary),
         ),
       );
     }
@@ -67,6 +72,22 @@ class ProfileScreen extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              OutlinedButton.icon(
+                icon: const Icon(Icons.fact_check_outlined),
+                label: const Text('Review unclear transactions'),
+                onPressed: () async {
+                  await Navigator.of(context).push(MaterialPageRoute<void>(
+                      builder: (_) => const TransactionReviewScreen()));
+                  if (!context.mounted) return;
+                  ref.invalidate(dashboardSummaryProvider);
+                  ref.invalidate(dashboardCashflowProvider);
+                  ref.invalidate(riskProfileProvider);
+                  ref.invalidate(loanCapacityProvider);
+                  ref.invalidate(allSchemesProvider);
+                  ref.invalidate(schemeRecommendationProvider);
+                  await profileNotifier.refresh();
+                },
+              ),
               // ── 1. Personal Details ──────────────────────────────────────────
               Text(
                 'Personal Details',
@@ -104,7 +125,9 @@ class ProfileScreen extends ConsumerWidget {
                       alignment: Alignment.center,
                       child: Text(
                         (user['name'] as String?)?.isNotEmpty == true
-                            ? (user['name'] as String).substring(0, 1).toUpperCase()
+                            ? (user['name'] as String)
+                                .substring(0, 1)
+                                .toUpperCase()
                             : 'U',
                         style: const TextStyle(
                           fontSize: 24,
@@ -134,9 +157,11 @@ class ProfileScreen extends ConsumerWidget {
                               ),
                               const SizedBox(width: 12),
                               Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 4),
                                 decoration: BoxDecoration(
-                                  color: AppColors.success.withValues(alpha: 0.1),
+                                  color:
+                                      AppColors.success.withValues(alpha: 0.1),
                                   borderRadius: BorderRadius.circular(20),
                                 ),
                                 child: Row(
@@ -177,9 +202,11 @@ class ProfileScreen extends ConsumerWidget {
                       ),
                     ),
                     IconButton(
-                      icon: const Icon(Icons.edit_outlined, color: AppColors.primary),
+                      icon: const Icon(Icons.edit_outlined,
+                          color: AppColors.primary),
                       tooltip: 'Edit Profile',
-                      onPressed: () => _showEditProfileDialog(context, ref, user['name'] as String? ?? ''),
+                      onPressed: () => _showEditProfileDialog(
+                          context, ref, user['name'] as String? ?? ''),
                     ),
                   ],
                 ),
@@ -197,7 +224,7 @@ class ProfileScreen extends ConsumerWidget {
                 ),
               ),
               const SizedBox(height: 16),
-              
+
               AnimatedSwitcher(
                 duration: const Duration(milliseconds: 300),
                 transitionBuilder: (child, animation) => FadeTransition(
@@ -206,7 +233,9 @@ class ProfileScreen extends ConsumerWidget {
                 ),
                 child: switch (uploadState) {
                   Idle() || FileSelected() => _buildIdleUpload(context),
-                  Uploading() || Processing() => const ProcessingIndicator(key: ValueKey('processing')),
+                  Uploading() ||
+                  Processing() =>
+                    const ProcessingIndicator(key: ValueKey('processing')),
                   Success(:final result) => CategoryBreakdownView(
                       key: const ValueKey('success'),
                       result: result,
@@ -215,7 +244,8 @@ class ProfileScreen extends ConsumerWidget {
                         profileNotifier.refresh();
                       },
                     ),
-                  Failure(:final message) => _buildFailureBody(context, message, uploadNotifier.reset),
+                  Failure(:final message) =>
+                    _buildFailureBody(context, message, uploadNotifier.reset),
                 },
               ),
 
@@ -277,9 +307,12 @@ class ProfileScreen extends ConsumerWidget {
                 CumulativeAnalysisView(
                   cumulativeMonthly: profileState.cumulativeMonthly,
                 )
-              else if (profileState.hasFetched && !profileState.isLoading && profileState.history.isEmpty)
+              else if (profileState.hasFetched &&
+                  !profileState.isLoading &&
+                  profileState.history.isEmpty)
                 Container(
-                  padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 24),
+                  padding:
+                      const EdgeInsets.symmetric(vertical: 40, horizontal: 24),
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(24),
@@ -339,7 +372,8 @@ class ProfileScreen extends ConsumerWidget {
                 const Center(
                   child: Padding(
                     padding: EdgeInsets.all(32),
-                    child: CircularProgressIndicator(strokeWidth: 3, color: AppColors.primary),
+                    child: CircularProgressIndicator(
+                        strokeWidth: 3, color: AppColors.primary),
                   ),
                 )
               else
@@ -390,6 +424,18 @@ class ProfileScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 24),
           const DropZone(),
+          Consumer(
+              builder: (context, ref, _) => TextFormField(
+                    initialValue:
+                        ref.read(statementUploadProvider.notifier).accountLabel,
+                    decoration: const InputDecoration(
+                        labelText: 'Account label',
+                        helperText:
+                            'Use the same label for every statement of this account. Use different labels for different accounts you own.'),
+                    onChanged: (value) => ref
+                        .read(statementUploadProvider.notifier)
+                        .accountLabel = value,
+                  )),
           const SizedBox(height: 24),
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -418,7 +464,8 @@ class ProfileScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildFailureBody(BuildContext context, String message, VoidCallback onRetry) {
+  Widget _buildFailureBody(
+      BuildContext context, String message, VoidCallback onRetry) {
     final textTheme = Theme.of(context).textTheme;
     return Container(
       padding: const EdgeInsets.all(32),
@@ -504,9 +551,10 @@ class ProfileScreen extends ConsumerWidget {
     );
   }
 
-  void _showEditProfileDialog(BuildContext context, WidgetRef ref, String currentName) {
+  void _showEditProfileDialog(
+      BuildContext context, WidgetRef ref, String currentName) {
     final nameController = TextEditingController(text: currentName);
-    
+
     showDialog(
       context: context,
       builder: (context) {

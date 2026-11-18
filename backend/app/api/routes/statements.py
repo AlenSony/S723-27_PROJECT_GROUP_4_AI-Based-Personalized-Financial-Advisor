@@ -592,6 +592,8 @@ def _build_result(transactions: list[dict]) -> dict:
         if "spend_type" not in txn:
             txn["spend_type"] = get_spend_type(cat)
             
+        if txn.get('is_internal_transfer') or txn.get('category') == 'Own Account Transfer':
+            continue
         amt = float(txn.get("amount", 0.0))
         if txn.get("is_expense", True):
             total_spend += amt
@@ -599,7 +601,7 @@ def _build_result(transactions: list[dict]) -> dict:
             
             pat = txn.get("expense_pattern", "one_off")
             spend_by_pattern[pat] = spend_by_pattern.get(pat, 0.0) + amt
-        else:
+        elif not txn.get('needs_review'):
             total_income += amt
 
     # Category totals — sum debit_amount (spend) by category, sorted descending

@@ -70,6 +70,7 @@ class RiskProfile {
   final Map<String, dynamic>? declarationDiscrepancy;
   final String bindingConstraint;
   final Map<String, dynamic> evidence;
+  final Map<String, dynamic> guidance;
   final double? finalRiskScore;
   final String finalCategory;
   final bool mismatch;
@@ -98,6 +99,7 @@ class RiskProfile {
     this.declarationDiscrepancy,
     this.bindingConstraint = 'none',
     required this.evidence,
+    this.guidance = const {},
     this.finalRiskScore,
     required this.finalCategory,
     required this.mismatch,
@@ -163,6 +165,7 @@ class RiskProfile {
           : null,
       bindingConstraint: json['binding_constraint'] as String? ?? 'none',
       evidence: evidenceRaw,
+      guidance: (json['guidance'] as Map?)?.cast<String, dynamic>() ?? {},
       finalRiskScore: (json['final_risk_score'] as num?)?.toDouble(),
       finalCategory: json['final_category'] as String? ?? 'Moderate',
       mismatch: json['mismatch'] as bool? ?? false,

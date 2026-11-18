@@ -28,6 +28,8 @@ def detect_recurring_income_sources(
     """
     by_payee = defaultdict(list)
     for t in transactions:
+        if t.get('needs_review') or t.get('is_internal_transfer'):
+            continue
         payee_id = t.get("payee_id")
         if payee_id and not t.get("is_expense", True):
             by_payee[payee_id].append(t)
@@ -98,14 +100,16 @@ def classify_income(transactions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
       - "one_off_income": any other credit
     Debit transactions are untouched.
     """
-    credits = [t for t in transactions if not t.get("is_expense", True)]
+    credits = [t for t in transactions if not t.get("is_expense", True) and not t.get('needs_review') and not t.get('is_internal_transfer')]
     recurring_sources = detect_recurring_income_sources(credits)
 
     for t in transactions:
         if t.get("is_expense", True):
             continue
 
-        if t.get("category") == "Salary/Income":
+        if t.get('needs_review'):
+            t['income_type'] = 'unverified_credit'
+        elif t.get("category") == "Salary/Income":
             t["income_type"] = "salary_labeled"
         elif t.get("payee_id") in recurring_sources:
             t["income_type"] = "recurring_income"
@@ -157,6 +161,8 @@ def compute_monthly_income_expenditure(transactions: List[Dict[str, Any]]) -> Li
             cat = t.get("category", "Uncategorized")
             by_month[month_key]["expenditure_by_category"][cat] += amount
         else:
+            if t.get('needs_review') or t.get('income_type') == 'unverified_credit':
+                continue
             by_month[month_key]["total_income"] += amount
             income_type = t.get("income_type", "")
             if income_type in ("salary_labeled", "recurring_income"):
@@ -205,6 +211,7 @@ def build_monthly_report(transactions: List[Dict[str, Any]]) -> Dict[str, Any]:
     Runs classify_income() then compute_monthly_income_expenditure().
     Returns {"monthly": [...], "recurring_income_sources": {...}}
     """
+    transactions = [t for t in transactions if not t.get('is_internal_transfer') and t.get('category') != 'Own Account Transfer']
     if not transactions:
         return {"monthly": [], "recurring_income_sources": {}}
         
