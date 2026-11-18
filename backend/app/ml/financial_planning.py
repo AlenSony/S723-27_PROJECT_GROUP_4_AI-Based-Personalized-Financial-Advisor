@@ -113,6 +113,10 @@ def bucket_for_transaction(
     categories are never silently lost).
     """
     category = transaction.get("category", "")
+    if transaction.get('is_internal_transfer') or category == 'Own Account Transfer':
+        return 'Internal Transfer'
+    if transaction.get('needs_review'):
+        return 'Unclassified' if transaction.get('is_expense') else 'Unverified Credit'
 
     raw_role = get_financial_role(category)
     if raw_role == "Ambiguous Transfer":

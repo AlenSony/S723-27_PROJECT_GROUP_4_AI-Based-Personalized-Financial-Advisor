@@ -62,7 +62,7 @@ class TestInsufficientData:
 # ── With synthetic financial data ────────────────────────────────────────────
 
 @pytest.fixture
-def user_with_data(client, auth_headers, mongo_db):
+def user_with_data(client, auth_headers, mongo_db, recent_complete_months):
     """Insert synthetic monthly summaries so the user has enough data."""
     import asyncio
     from bson import ObjectId
@@ -75,7 +75,7 @@ def user_with_data(client, auth_headers, mongo_db):
 
     # Insert 4 complete months of data
     summaries = []
-    for i, month in enumerate(["2026-03", "2026-04", "2026-05", "2026-06"]):
+    for i, month in enumerate(recent_complete_months):
         summaries.append({
             "user_id": user_id,
             "month": month,
@@ -231,7 +231,7 @@ class TestWithData:
 # ── With risk profile ───────────────────────────────────────────────────────
 
 @pytest.fixture
-def user_with_data_and_profile(client, auth_headers, mongo_db):
+def user_with_data_and_profile(client, auth_headers, mongo_db, recent_complete_months):
     """Insert synthetic monthly summaries AND a risk profile for the user."""
     import asyncio
     from bson import ObjectId
@@ -244,7 +244,7 @@ def user_with_data_and_profile(client, auth_headers, mongo_db):
 
     # Insert monthly summaries (same as user_with_data)
     summaries = []
-    for month in ["2026-03", "2026-04", "2026-05", "2026-06"]:
+    for month in recent_complete_months:
         summaries.append({
             "user_id": user_id,
             "month": month,

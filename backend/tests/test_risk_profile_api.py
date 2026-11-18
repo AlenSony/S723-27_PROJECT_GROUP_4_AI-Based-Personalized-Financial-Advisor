@@ -242,7 +242,7 @@ class TestNewUserFlow:
 # ── User With Financial History ───────────────────────────────────────────────
 
 @pytest.fixture
-def user_with_financial_history(mongo_db, auth_headers, registered_user):
+def user_with_financial_history(mongo_db, auth_headers, registered_user, recent_complete_months):
     """Seed 4 complete months of financial data for registered_user."""
     user_data, _ = registered_user
     user_id = ObjectId(user_data["id"])
@@ -250,7 +250,7 @@ def user_with_financial_history(mongo_db, auth_headers, registered_user):
 
     summaries = []
     # 4 complete months with low obligations and substantial savings
-    for month in ["2026-01", "2026-02", "2026-03", "2026-04"]:
+    for month in recent_complete_months:
         summaries.append({
             "user_id": user_id,
             "month": month,
@@ -334,6 +334,9 @@ def test_declared_liquidity_uses_statement_essentials_and_obligations(client, us
     assert profile["evidence"]["emergency_monthly_cost"] == 35000
     assert profile["data_source"]["savings_buffer"] == "declared"
     assert profile["confidence"] == "medium"
+    assert profile["guidance"]["status"] == "cash_flow_first"
+    assert profile["guidance"]["monthly_cash_surplus"] == 0
+    assert profile["guidance"]["statement_coverage"]["status"] == "current"
 
 
 def test_capacity_only_does_not_invent_tolerance(client, auth_headers):

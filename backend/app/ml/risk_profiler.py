@@ -28,6 +28,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 from .liquidity import emergency_fund_months as calculate_emergency_fund_months
+from .financial_evidence import planning_guidance
 
 from .risk_tolerance_config import (
     RISK_TOLERANCE_QUESTIONNAIRE_VERSION,
@@ -673,6 +674,18 @@ def build_risk_profile(
             g_dict["effective_category"] = eff_cat
             processed_goals.append(g_dict)
 
+    evidence = dict(capacity_result.get("evidence", {}))
+    confidence = capacity_result.get("confidence", "low")
+    if "statement_coverage" in stmt_inputs:
+        for key in ("statement_coverage", "monthly_cash_surplus", "unclassified_expense_ratio"):
+            evidence[key] = stmt_inputs.get(key)
+        if capacity_result.get("declaration_discrepancy"):
+            evidence["confidence_reason"] = "income_disagreement"
+        elif (evidence["unclassified_expense_ratio"] or 0) >= 0.20:
+            evidence["confidence_reason"] = "unclassified_spending"
+        if "confidence_reason" in evidence:
+            confidence = "low"
+
     return {
         "user_id": user_id,
         "tolerance_responses": tolerance["filtered_responses"] if tolerance else {},
@@ -688,10 +701,11 @@ def build_risk_profile(
         "capacity_category": capacity_result["capacity_category"],
         "factor_scores": capacity_result.get("factor_scores", {}),
         "factor_breakdown": capacity_result.get("factor_breakdown", {}),
-        "confidence": capacity_result.get("confidence", "low"),
+        "confidence": confidence,
         "data_source": capacity_result.get("data_source", {}),
         "declaration_discrepancy": capacity_result.get("declaration_discrepancy"),
-        "evidence": capacity_result.get("evidence", {}),
+        "evidence": evidence,
+        "guidance": planning_guidance(evidence, confidence, processed_goals),
         # Blended result
         "final_risk_score": blend_result["final_risk_score"],
         "final_category": blend_result["risk_category"],

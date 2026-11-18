@@ -11,6 +11,7 @@ from typing import Any, Dict, Optional
 from bson import ObjectId
 
 from app.db.mongo import get_database
+from app.ml.financial_evidence import EVIDENCE_WINDOW_MONTHS, month_index, planning_guidance
 from app.ml.risk_tolerance_config import (
     OLD_QUESTIONNAIRE_VERSIONS,
     RETAINED_ATTITUDE_QUESTION_IDS,
@@ -99,6 +100,29 @@ def normalize_legacy_profile_doc(doc: Optional[Dict[str, Any]]) -> Optional[Dict
     if "goals" not in normalized or normalized["goals"] is None:
         normalized["goals"] = []
 
+    due = normalized.get("next_reassessment_due")
+    now = datetime.now(timezone.utc)
+    overdue = isinstance(due, datetime) and due.replace(tzinfo=due.tzinfo or timezone.utc) <= now
+    evidence = normalized.get("evidence") or {}
+    coverage = evidence.get("statement_coverage")
+    if coverage is not None:
+        current = now.year * 12 + now.month
+        aged_out = any(
+            (index := month_index(month)) is None or current - index > EVIDENCE_WINDOW_MONTHS
+            for month in coverage.get("months", [])
+        )
+        if aged_out:
+            evidence = {**evidence, "statement_coverage": {**coverage, "status": "stale"}}
+            normalized["evidence"] = evidence
+        if overdue or aged_out:
+            normalized["confidence"] = "low"
+        normalized["guidance"] = planning_guidance(
+            evidence, normalized["confidence"], normalized["goals"], expired=overdue or aged_out
+        )
+    else:
+        normalized["guidance"] = planning_guidance({}, "low", normalized["goals"], expired=overdue)
+    if overdue:
+        normalized["needs_reassessment"] = True
     return normalized
 
 

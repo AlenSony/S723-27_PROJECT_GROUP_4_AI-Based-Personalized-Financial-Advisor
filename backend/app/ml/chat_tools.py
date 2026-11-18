@@ -157,7 +157,7 @@ async def assess_loan_affordability_tool(
     if financials["complete_month_count"] < 3: # MIN_COMPLETE_MONTHS
         return {
             "insufficient_data": True, 
-            "reason": f"Need at least 3 complete months of data for a reliable affordability assessment. Found {financials['complete_month_count']}."
+            "reason": f"Need at least 3 usable complete months within the last six completed calendar months for an affordability assessment. Found {financials['complete_month_count']}."
         }
         
     from app.agents.loan_based_recommendation_agent.loan_affordability import compute_emi
@@ -214,7 +214,7 @@ async def get_max_safe_loan(user_id: str, annual_interest_rate: float, tenure_mo
     if financials["complete_month_count"] < 3: # MIN_COMPLETE_MONTHS
         return {
             "insufficient_data": True, 
-            "reason": f"Need at least 3 complete months of data for borrowing capacity estimates. Found {financials['complete_month_count']}."
+            "reason": f"Need at least 3 usable complete months within the last six completed calendar months for borrowing capacity estimates. Found {financials['complete_month_count']}."
         }
         
     result = max_safe_loan_amount(
@@ -314,6 +314,7 @@ async def get_risk_profile(user_id: str) -> dict:
         "emergency_fund_priority": (ctx.buffer_months is not None and ctx.buffer_months < 3.0),
         "high_debt_burden": (ctx.debt_ratio is not None and ctx.debt_ratio >= 0.40),
         "goals": ctx.to_sanitized_prompt_dict().get("goals_summary", []),
+        "guidance": profile.get("guidance") or {},
     }
 
 GET_RISK_PROFILE_SCHEMA = {

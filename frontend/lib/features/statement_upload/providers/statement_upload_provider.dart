@@ -5,6 +5,7 @@
 ///                                             └──→ Failure
 ///                   (any error at any step) ──→ Failure
 library;
+
 import 'dart:async';
 
 import 'package:dio/dio.dart';
@@ -130,8 +131,9 @@ class FinancialSummary {
         .map(MonthlySummary.fromJson)
         .toList();
 
-    final labels = (json['transfer_payee_labels'] as Map<String, dynamic>? ?? {})
-        .map((k, v) => MapEntry(k, v.toString()));
+    final labels =
+        (json['transfer_payee_labels'] as Map<String, dynamic>? ?? {})
+            .map((k, v) => MapEntry(k, v.toString()));
 
     return FinancialSummary(
       monthly: monthlyList,
@@ -176,10 +178,12 @@ class StatementResult {
       categoryTotals: catList,
       totalSpend: (json['total_spend'] as num? ?? 0).toDouble(),
       totalIncome: (json['total_income'] as num? ?? 0).toDouble(),
-      financialSummary:
-          financialJson != null ? FinancialSummary.fromJson(financialJson) : null,
-      monthlyReport: json['monthly_report'] != null 
-          ? MonthlyReport.fromJson(json['monthly_report'] as Map<String, dynamic>) 
+      financialSummary: financialJson != null
+          ? FinancialSummary.fromJson(financialJson)
+          : null,
+      monthlyReport: json['monthly_report'] != null
+          ? MonthlyReport.fromJson(
+              json['monthly_report'] as Map<String, dynamic>)
           : null,
     );
   }
@@ -229,6 +233,7 @@ const Duration _pollTimeout = Duration(minutes: 5);
 // ── Notifier ──────────────────────────────────────────────────────────────────
 
 class StatementUploadNotifier extends Notifier<StatementUploadState> {
+  String accountLabel = '';
   Timer? _pollTimer;
   DateTime? _pollStartTime;
 
@@ -355,6 +360,7 @@ class StatementUploadNotifier extends Notifier<StatementUploadState> {
     final response = await ApiClient.instance.postMultipart(
       ApiEndpoints.statementsUpload,
       multipart,
+      fields: {'account_id': accountLabel.trim()},
     );
 
     final jobId = response['job_id'] as String?;
@@ -392,7 +398,8 @@ class StatementUploadNotifier extends Notifier<StatementUploadState> {
             _cancelPolling();
             final error = statusData['error'] as String?;
             state = Failure(
-              error ?? 'The statement could not be processed. Please try again.',
+              error ??
+                  'The statement could not be processed. Please try again.',
             );
           case 'processing':
             // Still working — keep polling; state stays Processing
@@ -447,7 +454,9 @@ class StatementUploadNotifier extends Notifier<StatementUploadState> {
     }
     if (e is ServerException) {
       final code = e.statusCode;
-      if (code == 413) return 'The file is too large. Please use a file smaller than 15 MB.';
+      if (code == 413) {
+        return 'The file is too large. Please use a file smaller than 15 MB.';
+      }
       if (code == 400) return e.message;
       if (code != null && code >= 500) {
         return 'The server encountered an error. Please try again in a moment.';
@@ -456,7 +465,6 @@ class StatementUploadNotifier extends Notifier<StatementUploadState> {
     }
     return e.message;
   }
-
 }
 
 // ── Provider ──────────────────────────────────────────────────────────────────

@@ -42,7 +42,7 @@ def affordable_schemes(schemes: list[dict], financials: dict, loan_amount: float
     fixed = number(financials.get("existing_fixed_obligations"))
     essential = number(financials.get("essential_expense"))
     if financials.get("complete_month_count", 0) < MIN_COMPLETE_MONTHS or income is None or income <= 0 or fixed is None or essential is None:
-        return empty("insufficient_data", f"At least {MIN_COMPLETE_MONTHS} complete months with reliable income and expense data are required.")
+        return empty("insufficient_data", f"At least {MIN_COMPLETE_MONTHS} complete months with reliable income and expense data are required within the last six completed calendar months.")
 
     matches = []
     caution = False

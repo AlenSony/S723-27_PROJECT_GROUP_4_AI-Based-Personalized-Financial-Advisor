@@ -32,6 +32,7 @@ from app.agents.loan_based_recommendation_agent.loan_affordability import (
     ILLUSTRATIVE_TENURES,
 )
 from app.ml.risk_framing import get_loan_verdict_framing
+from app.ml.financial_evidence import recent_statement_months
 from .scheme_eligibility import affordable_schemes, loan_type_query, scheme_disclaimer
 
 import logging
@@ -179,10 +180,7 @@ def _extract_user_financials(summaries: list[dict]) -> dict:
         monthly_reliable_income, existing_fixed_obligations,
         essential_expense, complete_month_count
     """
-    complete_months = [
-        s for s in summaries
-        if not s.get("is_partial_month", False)
-    ]
+    complete_months, coverage = recent_statement_months(summaries)
 
     n = len(complete_months)
     if n == 0:
@@ -191,6 +189,7 @@ def _extract_user_financials(summaries: list[dict]) -> dict:
             "existing_fixed_obligations": 0.0,
             "essential_expense": 0.0,
             "complete_month_count": 0,
+            "statement_coverage": coverage,
         }
 
     # Reliable income: total_income from complete months (this includes
@@ -227,6 +226,7 @@ def _extract_user_financials(summaries: list[dict]) -> dict:
         "existing_fixed_obligations": round(avg_fixed, 2),
         "essential_expense": round(avg_essential, 2),
         "complete_month_count": n,
+        "statement_coverage": coverage,
     }
 
 
@@ -254,7 +254,7 @@ async def assess_loan(
         return InsufficientDataResponse(
             message=(
                 f"You need at least {MIN_COMPLETE_MONTHS} complete months of "
-                f"financial data for a reliable affordability assessment. "
+                f"financial data within the last six completed calendar months for an affordability assessment. "
                 f"You currently have {financials['complete_month_count']}."
             ),
             disclaimer=DISCLAIMER,
@@ -315,7 +315,7 @@ async def get_loan_capacity(
         return InsufficientDataResponse(
             message=(
                 f"You need at least {MIN_COMPLETE_MONTHS} complete months of "
-                f"financial data to see borrowing capacity estimates. "
+                f"financial data within the last six completed calendar months for borrowing capacity estimates. "
                 f"You currently have {financials['complete_month_count']}."
             ),
             disclaimer=DISCLAIMER,
@@ -347,14 +347,8 @@ async def get_loan_capacity(
 
 async def _get_affordable_scheme_result(user_id: str, loan_type: str, loan_amount: float | None, tenure_months: int | None) -> tuple[dict, dict]:
     from app.db.mongo import get_database
-    def valid_metrics(summary):
-        try:
-            return all(isfinite(float(summary[key])) and float(summary[key]) >= 0
-                       for key in ("total_income", "total_recurring_obligation", "total_essential"))
-        except (KeyError, TypeError, ValueError):
-            return False
     summaries = await get_monthly_summaries(user_id)
-    financials = _extract_user_financials([s for s in summaries if valid_metrics(s)])
+    financials = _extract_user_financials(summaries)
     # Evaluate missing parameters/history before loading the catalogue.
     preliminary = affordable_schemes([], financials, loan_amount, tenure_months)
     if preliminary["verdict"] in {"parameters_required", "invalid_parameters", "insufficient_data"}:
@@ -373,8 +367,11 @@ async def get_loan_schemes(body: SchemeRecommendationRequest, current_user: User
     synthesis = result["message"]
     if top_schemes:
         profile = await get_current_risk_profile(current_user.id)
+        risk_category = "Unknown"
+        if profile and profile.get("guidance", {}).get("status") not in {None, "verify_finances"}:
+            risk_category = profile.get("final_category") or "Unknown"
         synthesis, top_schemes = await run_in_threadpool(synthesize_loan_schemes,
-            schemes=top_schemes, risk_profile=profile.get("final_category", "Unknown") if profile else "Unknown",
+            schemes=top_schemes, risk_profile=risk_category,
             monthly_income=financials["monthly_reliable_income"],
             existing_emi=financials["existing_fixed_obligations"], loan_purpose=body.loan_type,
         )

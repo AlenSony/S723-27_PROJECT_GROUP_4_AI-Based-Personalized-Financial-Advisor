@@ -48,8 +48,10 @@ async def recompute_monthly_summaries(user_id: ObjectId | str, affected_months: 
     # 2. Pre-compute transfer payee labels from ALL user transactions so
     #    cross-month recurring payees are correctly classified even when
     #    recomputing a single month's summary.
-    all_txn_cursor = db.transactions.find({"user_id": user_id})
-    all_txns = await all_txn_cursor.to_list(length=None)
+    from app.db.transactions_repository import get_user_transactions
+    all_txns = await get_user_transactions(user_id)
+    # A counterpart arriving in a later upload can change an earlier month.
+    affected_months.update(t['date'][:7] for t in all_txns if isinstance(t.get('date'), str) and len(t['date']) >= 7)
     all_transfer_txns = [t for t in all_txns if t.get("category") == "Transfer"]
     transfer_labels = classify_transfer_payees(all_transfer_txns)
 

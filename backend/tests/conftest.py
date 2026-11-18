@@ -18,6 +18,18 @@ import sys
 
 import pytest
 
+
+@pytest.fixture
+def recent_complete_months():
+    from datetime import date, timedelta
+
+    cursor = date.today().replace(day=1)
+    months = []
+    for _ in range(4):
+        cursor = (cursor - timedelta(days=1)).replace(day=1)
+        months.append(cursor.strftime("%Y-%m"))
+    return sorted(months)
+
 # ── Fixture: mongomock-motor database ────────────────────────────────────────
 
 @pytest.fixture(autouse=True)

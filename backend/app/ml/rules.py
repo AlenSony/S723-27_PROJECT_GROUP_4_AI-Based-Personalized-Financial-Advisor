@@ -97,6 +97,7 @@ _COMPILED_RULES = [(re.compile(pattern), category) for pattern, category, _, _ i
 
 _CATEGORY_TO_ROLE = {category: role for _, category, role, _ in RULES}
 _CATEGORY_TO_ROLE.update({
+    "Own Account Transfer": "Internal Transfer",
     "Salary/Income": "Income",
     "Transfer": "Ambiguous Transfer",
     "Uncategorized": "Unclassified",
@@ -104,6 +105,7 @@ _CATEGORY_TO_ROLE.update({
 
 _CATEGORY_TO_SPEND_TYPE = {category: spend_type for _, category, _, spend_type in RULES}
 _CATEGORY_TO_SPEND_TYPE.update({
+    "Own Account Transfer": "non_discretionary",
     "Salary/Income": "non_discretionary",
     "Transfer": "discretionary",
     "Uncategorized": "discretionary",
