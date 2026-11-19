@@ -10,7 +10,7 @@ import '../../profile/screens/transaction_review_screen.dart';
 import '../providers/dashboard_provider.dart';
 import '../widgets/dashboard_panel.dart';
 import '../widgets/dashboard_cashflow_chart.dart';
-import '../widgets/spending_breakdown.dart';
+import '../widgets/expenses_pie_chart.dart';
 
 class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
@@ -176,14 +176,24 @@ class _CumulativeOverview extends StatelessWidget {
     final breakdown = DashboardPanel(
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Text('Where your money goes',
-          style: theme.textTheme.titleLarge
-              ?.copyWith(fontSize: 20, letterSpacing: -0.4)),
-      const SizedBox(height: 6),
-      Text('Every category. A clearer picture.',
-          style: theme.textTheme.bodyMedium),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          Text('Expenses',
+              style: theme.textTheme.titleLarge
+                  ?.copyWith(fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: -0.4)),
+          Text(CurrencyFormatter.formatRupees(spending),
+              style: theme.textTheme.titleLarge?.copyWith(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.6,
+                  fontFeatures: const [FontFeature.tabularFigures()])),
+        ],
+      ),
       const SizedBox(height: 20),
-      SpendingBreakdown(categories: categories, total: spending),
+      ExpensesPieChart(categories: categories, total: spending),
       const SizedBox(height: 16),
       Align(
           alignment: Alignment.centerLeft,
