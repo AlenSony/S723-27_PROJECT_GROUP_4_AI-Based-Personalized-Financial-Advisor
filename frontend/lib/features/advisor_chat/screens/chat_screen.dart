@@ -85,7 +85,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
 
     return Scaffold(
-      backgroundColor: Colors.grey.shade50,
+      backgroundColor: AppColors.backgroundLight,
       resizeToAvoidBottomInset: true,
       extendBodyBehindAppBar: true,
       appBar: _buildAppBar(),
@@ -124,7 +124,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
           child: AppBar(
-            backgroundColor: Colors.grey.shade50.withValues(alpha: 0.72),
+            backgroundColor: AppColors.backgroundLight.withValues(alpha: 0.72),
             elevation: 0,
             surfaceTintColor: Colors.transparent,
             leading: IconButton(
@@ -190,7 +190,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
-                            color: Colors.grey.shade500,
+                            color: AppColors.textMuted,
                           ),
                         ),
                       ],
@@ -230,7 +230,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 height: 40,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  border: Border.all(color: Colors.grey.shade100, width: 1.5),
+                  border: Border.all(color: AppColors.surfaceSubtle, width: 1.5),
                 ),
                 child: const Icon(
                   Icons.keyboard_arrow_down_rounded,
@@ -280,7 +280,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     offset: const Offset(0, 10),
                   ),
                 ],
-                border: Border.all(color: Colors.grey.shade100, width: 1.5),
+                border: Border.all(color: AppColors.surfaceSubtle, width: 1.5),
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -324,7 +324,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     'The AI advisor service is being prepared. Check back shortly to ask follow-up questions about your financial statements.',
                     style: TextStyle(
                       fontSize: 15,
-                      color: Colors.grey.shade600,
+                      color: AppColors.textSecondaryLight,
                       height: 1.5,
                     ),
                     textAlign: TextAlign.center,
@@ -374,7 +374,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               fontSize: 11,
               fontWeight: FontWeight.w800,
               letterSpacing: 0.8,
-              color: Colors.grey.shade500,
+              color: AppColors.textMuted,
             ),
           ),
           const SizedBox(height: 12),
@@ -394,7 +394,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(16),
                     border: Border.all(
-                      color: Colors.grey.shade200,
+                      color: AppColors.borderLight,
                       width: 1.5,
                     ),
                   ),
@@ -474,7 +474,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   offset: const Offset(0, 4),
                 ),
               ],
-              border: Border.all(color: Colors.grey.shade100, width: 1.5),
+              border: Border.all(color: AppColors.surfaceSubtle, width: 1.5),
             ),
             child: const Row(
               mainAxisSize: MainAxisSize.min,
@@ -535,7 +535,7 @@ class _TypingDotState extends State<_TypingDot>
         width: 6,
         height: 6,
         decoration: BoxDecoration(
-          color: Colors.grey.shade400,
+          color: AppColors.textMuted,
           shape: BoxShape.circle,
         ),
       ),

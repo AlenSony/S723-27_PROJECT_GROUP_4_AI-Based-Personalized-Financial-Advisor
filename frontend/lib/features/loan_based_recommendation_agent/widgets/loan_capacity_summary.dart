@@ -22,7 +22,7 @@ class LoanCapacitySummary extends ConsumerWidget {
             context,
             title: 'Borrowing Capacity',
             content: Text(
-              capacity.disclaimer, // Usually holds the insufficient data message here
+              capacity.message ?? capacity.disclaimer,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     color: Theme.of(context).textTheme.bodyMedium?.color ?? AppColors.textSecondaryLight,
                   ),

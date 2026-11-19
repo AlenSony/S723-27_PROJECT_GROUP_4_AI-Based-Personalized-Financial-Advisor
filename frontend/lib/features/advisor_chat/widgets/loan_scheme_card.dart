@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/utils/currency_format.dart';
 
 class LoanSchemeCard extends StatelessWidget {
   const LoanSchemeCard({
@@ -29,7 +30,14 @@ class LoanSchemeCard extends StatelessWidget {
     final productName = scheme['product_name']?.toString() ?? 'Loan Scheme';
     final rate = scheme['interest_rate']?.toString() ?? '-';
     final emi = scheme['emi']?.toString() ?? '-';
-    final processingFee = scheme['processing_fee']?.toString() ?? 'N/A';
+    final feeAmount = (scheme['processing_fee_amount'] as num?)?.toDouble();
+    final feeMissing = scheme['processing_fee_missing'] == true;
+    final repayment = (scheme['total_cost'] ?? scheme['repayment_before_fees']) as num?;
+    final processingFee = feeMissing
+        ? 'Unknown'
+        : feeAmount != null
+            ? formatINR(feeAmount)
+            : scheme['processing_fee']?.toString() ?? 'Unknown';
     final prepaymentCharges = scheme['prepayment_charges']?.toString() ?? 'N/A';
     final minCreditScore = scheme['min_credit_score']?.toString();
     final sourceUrl = scheme['source_url']?.toString();
@@ -48,7 +56,7 @@ class LoanSchemeCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: AppColors.borderLight),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.04),
@@ -162,6 +170,11 @@ class LoanSchemeCard extends StatelessWidget {
                 
                 // Details
                 _buildDetailRow('Processing Fee', processingFee),
+                if (repayment != null)
+                  _buildDetailRow(
+                    feeMissing ? 'Repayment before fees' : 'Repayment incl. processing fee',
+                    formatINR(repayment.toDouble()),
+                  ),
                 _buildDetailRow('Prepayment', prepaymentCharges),
                 if (minCreditScore != null)
                   _buildDetailRow('Min Credit Score', minCreditScore),
@@ -186,7 +199,7 @@ class LoanSchemeCard extends StatelessWidget {
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w500,
-                            color: isStale ? Colors.orange.shade700 : Colors.grey.shade500,
+                            color: isStale ? Colors.orange.shade700 : AppColors.textMuted,
                           ),
                         ),
                       ],

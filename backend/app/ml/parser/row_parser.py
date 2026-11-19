@@ -64,11 +64,6 @@ def _is_skip_row(row_text: str) -> bool:
     return False
 
 
-def _has_valid_date(date_str: str) -> bool:
-    """Check if a string can be parsed as a valid date."""
-    return bool(parse_date(date_str))
-
-
 def _has_valid_amount(amount_str: str) -> bool:
     """Check if a string contains a parseable amount > 0."""
     return normalize_amount(amount_str) > 0.0
@@ -141,10 +136,6 @@ def parse_rows(
 
             continue  # Don't emit as a transaction
 
-        # ── Check for non-transaction rows ───────────────────────────────
-        if _is_skip_row(row_text):
-            continue
-
         # ── Extract fields using column map ──────────────────────────────
         date_str = _get_cell(row, column_map.get("transaction_date"))
         value_date_str = _get_cell(row, column_map.get("value_date"))
@@ -170,8 +161,14 @@ def parse_rows(
         # ── Multi-line merge check ───────────────────────────────────────
         # A continuation row has no valid date AND no valid amounts, but
         # has non-empty description text.
-        has_date = _has_valid_date(date_str)
+        transaction_date = parse_date(date_str)
+        has_date = bool(transaction_date)
         has_amount = debit_amount > 0 or credit_amount > 0
+
+        # Text such as "interest" or "branch" can appear in a real transaction.
+        # Use disclaimer and header patterns only when the row lacks dated movement.
+        if not (has_date and has_amount) and _is_skip_row(row_text):
+            continue
 
         if not has_date and not has_amount and description_str:
             # This is a continuation of the previous transaction's description
@@ -187,13 +184,13 @@ def parse_rows(
                 )
             continue
 
-        # ── Skip rows with no date AND no amount (empty/noise rows) ──────
-        if not has_date and not has_amount:
+        # A date or a carried balance alone does not indicate money movement.
+        if not has_amount:
             continue
 
         # ── Build transaction dict ───────────────────────────────────────
         transaction = {
-            "transaction_date": parse_date(date_str),
+            "transaction_date": transaction_date,
             "value_date": parse_date(value_date_str),
             "description": re.sub(r"\s+", " ", description_str).strip(),
             "debit_amount": debit_amount,

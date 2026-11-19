@@ -17,7 +17,7 @@ class FinancialAdvisorApp extends ConsumerWidget {
       title: 'Financial Advisor',
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,
-      themeMode: ThemeMode.system,
+      themeMode: ThemeMode.light,
       routerConfig: router,
       debugShowCheckedModeBanner: false,
     );

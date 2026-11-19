@@ -61,6 +61,9 @@ class RecommendedScheme {
   final double? interestRate;
   final double? emi;
   final double? totalCost;
+  final double? repaymentBeforeFees;
+  final double? processingFeeAmount;
+  final bool processingFeeMissing;
   final List<String> specialFeatures;
   final String? sourceUrl;
   final String reasonForRecommendation;
@@ -71,6 +74,9 @@ class RecommendedScheme {
     required this.interestRate,
     required this.emi,
     required this.totalCost,
+    this.repaymentBeforeFees,
+    this.processingFeeAmount,
+    this.processingFeeMissing = false,
     required this.specialFeatures,
     this.sourceUrl,
     required this.reasonForRecommendation,
@@ -83,6 +89,9 @@ class RecommendedScheme {
       interestRate: (json['interest_rate'] as num?)?.toDouble(),
       emi: (json['emi'] as num?)?.toDouble(),
       totalCost: (json['total_cost'] as num?)?.toDouble(),
+      repaymentBeforeFees: (json['repayment_before_fees'] as num?)?.toDouble(),
+      processingFeeAmount: (json['processing_fee_amount'] as num?)?.toDouble(),
+      processingFeeMissing: json['processing_fee_missing'] == true,
       specialFeatures: (json['special_features'] as List<dynamic>?)
               ?.map((e) => e.toString())
               .toList() ??

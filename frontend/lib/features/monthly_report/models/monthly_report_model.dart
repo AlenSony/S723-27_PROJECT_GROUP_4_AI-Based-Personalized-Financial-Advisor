@@ -27,8 +27,9 @@ class MonthlyIncomeExpense {
       salaryIncome: (json['salary_income'] as num? ?? 0).toDouble(),
       otherIncome: (json['other_income'] as num? ?? 0).toDouble(),
       totalExpenditure: (json['total_expenditure'] as num? ?? 0).toDouble(),
-      expenditureByCategory: (json['expenditure_by_category'] as Map<String, dynamic>? ?? {})
-          .map((k, v) => MapEntry(k, (v as num).toDouble())),
+      expenditureByCategory:
+          (json['expenditure_by_category'] as Map<String, dynamic>? ?? {})
+              .map((k, v) => MapEntry(k, (v as num).toDouble())),
       net: (json['net'] as num? ?? 0).toDouble(),
     );
   }
@@ -61,10 +62,12 @@ class MonthlyReport {
   const MonthlyReport({
     required this.monthly,
     required this.recurringIncomeSources,
+    this.transactionsNeedingReview = 0,
   });
 
   final List<MonthlyIncomeExpense> monthly;
   final Map<String, RecurringIncomeSource> recurringIncomeSources;
+  final int transactionsNeedingReview;
 
   factory MonthlyReport.fromJson(Map<String, dynamic> json) {
     final monthlyList = (json['monthly'] as List<dynamic>? ?? [])
@@ -72,12 +75,16 @@ class MonthlyReport {
         .map(MonthlyIncomeExpense.fromJson)
         .toList();
 
-    final sourcesMap = (json['recurring_income_sources'] as Map<String, dynamic>? ?? {})
-        .map((k, v) => MapEntry(k, RecurringIncomeSource.fromJson(v as Map<String, dynamic>)));
+    final sourcesMap =
+        (json['recurring_income_sources'] as Map<String, dynamic>? ?? {}).map(
+            (k, v) => MapEntry(
+                k, RecurringIncomeSource.fromJson(v as Map<String, dynamic>)));
 
     return MonthlyReport(
       monthly: monthlyList,
       recurringIncomeSources: sourcesMap,
+      transactionsNeedingReview:
+          (json['transactions_needing_review'] as num? ?? 0).toInt(),
     );
   }
 }

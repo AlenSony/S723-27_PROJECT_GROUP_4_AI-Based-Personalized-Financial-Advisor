@@ -1,3 +1,5 @@
+import '../../dashboard/widgets/dashboard_panel.dart';
+import '../../../core/widgets/section_frame.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -20,36 +22,25 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
   double? _selectedAmount;
   int? _selectedTenure;
   bool _showRecommendations = false;
-  String _selectedSort = 'rate'; // 'rate' or 'emi'
+  String _selectedSort = 'cost';
 
   @override
   Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-
-    return Scaffold(
-      backgroundColor: Colors.grey.shade50,
-      appBar: AppBar(
-        title: Text(
-          'Available Loans',
-          style: textTheme.headlineSmall?.copyWith(
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.5,
-          ),
-        ),
-        centerTitle: false,
-        elevation: 0,
-        backgroundColor: Colors.transparent,
-        surfaceTintColor: Colors.transparent,
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+    return SectionFrame(
+      title: 'Loans',
+      eyebrow: 'Borrow with clarity',
+      description: 'Compare products. Understand what fits your finances.',
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
               'Browse and compare loan products across verified banks and financial institutions.',
               style: TextStyle(
-                  fontSize: 14, color: Colors.grey.shade600, height: 1.4),
+                  fontSize: 14,
+                  color: AppColors.textSecondaryLight,
+                  height: 1.4),
             ),
             const SizedBox(height: 20),
             const LoanCapacitySummary(),
@@ -82,13 +73,17 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: AppColors.surfaceLight,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: AppColors.borderLight),
       ),
-      child: Row(
-        children: [
-          Expanded(
+      child: LayoutBuilder(builder: (context, constraints) {
+        final fieldWidth = constraints.maxWidth < 640
+            ? constraints.maxWidth
+            : (constraints.maxWidth - 32) / 3;
+        return Wrap(spacing: 16, runSpacing: 12, children: [
+          SizedBox(
+            width: fieldWidth,
             child: DropdownButtonHideUnderline(
               child: DropdownButton<String>(
                 value: _selectedLoanType,
@@ -121,13 +116,8 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
               ),
             ),
           ),
-          Container(
-            width: 1,
-            height: 24,
-            color: Colors.grey.shade300,
-            margin: const EdgeInsets.symmetric(horizontal: 12),
-          ),
-          Expanded(
+          SizedBox(
+            width: fieldWidth,
             child: DropdownButtonHideUnderline(
               child: DropdownButton<double>(
                 value: _selectedAmount,
@@ -162,8 +152,8 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
               ),
             ),
           ),
-          const SizedBox(width: 16),
-          Expanded(
+          SizedBox(
+            width: fieldWidth,
             child: DropdownButtonHideUnderline(
               child: DropdownButton<int>(
                 value: _selectedTenure,
@@ -178,14 +168,16 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
               ),
             ),
           ),
-        ],
-      ),
+        ]);
+      }),
     );
   }
 
   Widget _buildSortControl() {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    return Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      spacing: 16,
+      runSpacing: 8,
       children: [
         const Text(
           'Loan Schemes',
@@ -195,8 +187,10 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
             color: AppColors.textPrimaryLight,
           ),
         ),
-        Row(
-          mainAxisSize: MainAxisSize.min,
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             const Text(
               'Sort by: ',
@@ -217,19 +211,26 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
                       .primary, // For the selected item shown on the screen
                 ),
                 selectedItemBuilder: (BuildContext context) {
-                  return ['rate', 'emi'].map((String value) {
+                  return ['cost', 'rate', 'emi'].map((String value) {
                     return Container(
                       alignment: Alignment.centerLeft,
                       child: Text(
-                        value == 'rate'
-                            ? 'Rate (Low to High)'
-                            : 'EMI (Low to High)',
+                        switch (value) {
+                          'rate' => 'Rate (Low to High)',
+                          'emi' => 'EMI (Low to High)',
+                          _ => 'Repayment cost',
+                        },
                         style: const TextStyle(color: AppColors.primary),
                       ),
                     );
                   }).toList();
                 },
                 items: const [
+                  DropdownMenuItem(
+                    value: 'cost',
+                    child: Text('Repayment cost',
+                        style: TextStyle(color: Colors.white)),
+                  ),
                   DropdownMenuItem(
                     value: 'rate',
                     child: Text('Rate (Low to High)',
@@ -306,14 +307,14 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
           return Container(
             padding: const EdgeInsets.all(32),
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: AppColors.surfaceLight,
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: Colors.grey.shade200),
+              border: Border.all(color: AppColors.borderLight),
             ),
             child: Column(
               children: [
                 Icon(Icons.search_off_rounded,
-                    size: 48, color: Colors.grey.shade400),
+                    size: 48, color: AppColors.textMuted),
                 const SizedBox(height: 12),
                 Text(
                   response?.verdict == 'parameters_required'
@@ -333,7 +334,7 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
                       ? response!.synthesis
                       : 'Choose an amount and tenure to check affordability.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.grey.shade500, fontSize: 13),
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 13),
                 ),
               ],
             ),
@@ -341,15 +342,14 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
         }
 
         final sortedSchemes = List<RecommendedScheme>.from(response.schemes);
-        sortedSchemes.sort((a, b) {
-          if (_selectedSort == 'rate') {
-            return (a.interestRate ?? double.infinity)
-                .compareTo(b.interestRate ?? double.infinity);
-          } else {
-            return (a.emi ?? double.infinity)
-                .compareTo(b.emi ?? double.infinity);
-          }
-        });
+        // The server's default order compares known totals and places offers
+        // with missing fees afterward. Rate and EMI are optional user sorts.
+        if (_selectedSort != 'cost') {
+          double sortValue(RecommendedScheme scheme) =>
+              (_selectedSort == 'rate' ? scheme.interestRate : scheme.emi) ??
+              double.infinity;
+          sortedSchemes.sort((a, b) => sortValue(a).compareTo(sortValue(b)));
+        }
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -371,7 +371,7 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
               response.disclaimer,
               style: TextStyle(
                 fontSize: 11,
-                color: Colors.grey.shade500,
+                color: AppColors.textMuted,
                 fontStyle: FontStyle.italic,
               ),
               textAlign: TextAlign.center,
@@ -383,231 +383,89 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
   }
 
   Widget _buildSchemeCard(RecommendedScheme scheme) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.grey.shade200, width: 1.5),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.02),
-            blurRadius: 15,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Header
-          Padding(
-            padding: const EdgeInsets.all(20),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    color: AppColors.primary.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Icon(
-                    Icons.account_balance_rounded,
-                    color: AppColors.primary,
-                    size: 24,
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
+    final theme = Theme.of(context);
+    final repayment = scheme.totalCost ?? scheme.repaymentBeforeFees;
+    return Padding(
+        padding: const EdgeInsets.only(bottom: 20),
+        child: DashboardPanel(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(scheme.institution,
+                      style: theme.textTheme.labelLarge
+                          ?.copyWith(color: theme.colorScheme.primary)),
+                  const SizedBox(height: 10),
+                  Text(scheme.productName, style: theme.textTheme.titleLarge),
+                  const SizedBox(height: 16),
+                  Text(
+                      scheme.interestRate == null
+                          ? 'Rate not published'
+                          : scheme.interestRate.toString() + '% p.a.',
+                      style: theme.textTheme.titleMedium),
+                  if (scheme.emi != null && repayment != null) ...[
+                    const SizedBox(height: 24),
+                    Wrap(spacing: 40, runSpacing: 16, children: [
+                      Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Estimated EMI',
+                                style: theme.textTheme.bodySmall),
+                            const SizedBox(height: 6),
+                            Text(formatINR(scheme.emi!),
+                                style: theme.textTheme.titleLarge)
+                          ]),
+                      Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                                scheme.processingFeeMissing
+                                    ? 'Repayment before fees'
+                                    : 'Repayment incl. processing fee',
+                                style: theme.textTheme.bodySmall),
+                            const SizedBox(height: 6),
+                            Text(formatINR(repayment),
+                                style: theme.textTheme.titleLarge)
+                          ]),
+                    ]),
+                    if (scheme.processingFeeMissing ||
+                        scheme.processingFeeAmount != null) ...[
+                      const SizedBox(height: 12),
                       Text(
-                        scheme.institution,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.textMuted,
-                          letterSpacing: 0.5,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        scheme.productName,
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.textPrimaryLight,
-                          letterSpacing: -0.3,
-                        ),
+                        scheme.processingFeeMissing
+                            ? 'Processing fee unknown. Full cost unavailable.'
+                            : 'Processing fee ${formatINR(scheme.processingFeeAmount!)}',
+                        style: theme.textTheme.bodySmall,
                       ),
                     ],
-                  ),
-                ),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: AppColors.success.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    scheme.interestRate == null
-                        ? 'Rate not published'
-                        : '${scheme.interestRate}% p.a.',
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.success,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          const Divider(height: 1, color: Color(0xFFEEEEEE)),
-
-          // Stats
-          if (scheme.emi != null && scheme.totalCost != null)
-            Padding(
-              padding: const EdgeInsets.all(20),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Estimated EMI',
-                          style: TextStyle(
-                              fontSize: 12,
-                              color: AppColors.textMuted,
-                              fontWeight: FontWeight.w600),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          formatINR(scheme.emi!),
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.textPrimaryLight,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Total Cost',
-                          style: TextStyle(
-                              fontSize: 12,
-                              color: AppColors.textMuted,
-                              fontWeight: FontWeight.w600),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          formatINR(scheme.totalCost!),
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.textPrimaryLight,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-          // Reasoning (if present)
-          if (scheme.reasonForRecommendation.isNotEmpty)
-            Container(
-              margin: const EdgeInsets.symmetric(horizontal: 20),
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.amber.shade50,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.amber.shade200),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(Icons.lightbulb_outline_rounded,
-                      size: 18, color: Colors.amber.shade800),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      scheme.reasonForRecommendation,
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: Colors.amber.shade900,
-                        fontWeight: FontWeight.w500,
-                        height: 1.4,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-          if (scheme.reasonForRecommendation.isNotEmpty)
-            const SizedBox(height: 20),
-
-          // Footer / CTA
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: scheme.specialFeatures
-                        .map((f) => Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: Colors.grey.shade100,
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                f,
-                                style: TextStyle(
-                                    fontSize: 11,
-                                    color: Colors.grey.shade700,
-                                    fontWeight: FontWeight.w500),
-                              ),
-                            ))
-                        .toList(),
-                  ),
-                ),
-                const SizedBox(width: 16),
-                FilledButton.icon(
-                  onPressed: scheme.sourceUrl != null
-                      ? () => _launchURL(scheme.sourceUrl!)
-                      : null,
-                  icon: const Icon(Icons.arrow_forward_rounded, size: 16),
-                  label: const Text('Lender details',
-                      style: TextStyle(fontWeight: FontWeight.w700)),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12)),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
+                  ],
+                  if (scheme.reasonForRecommendation.isNotEmpty) ...[
+                    const SizedBox(height: 20),
+                    Text(scheme.reasonForRecommendation,
+                        style: theme.textTheme.bodyMedium)
+                  ],
+                  if (scheme.specialFeatures.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: scheme.specialFeatures
+                            .map((feature) => Chip(
+                                label: Text(feature,
+                                    style: theme.textTheme.bodySmall)))
+                            .toList()),
+                  ],
+                  const SizedBox(height: 24),
+                  Align(
+                      alignment: Alignment.centerLeft,
+                      child: FilledButton.icon(
+                          onPressed: scheme.sourceUrl != null
+                              ? () => _launchURL(scheme.sourceUrl!)
+                              : null,
+                          icon:
+                              const Icon(Icons.arrow_outward_rounded, size: 16),
+                          label: const Text('Lender details'))),
+                ])));
   }
 
   Future<void> _launchURL(String urlString) async {

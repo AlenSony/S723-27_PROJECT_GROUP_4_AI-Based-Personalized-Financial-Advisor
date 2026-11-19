@@ -68,6 +68,14 @@ class ApiClient {
     }
   }
 
+  Future<void> delete(String path, {Map<String, dynamic>? data}) async {
+    try {
+      await _dio.delete<void>(path, data: data);
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
   /// Multipart POST for file uploads.
   /// [fields] is a map of non-file form fields (e.g. {'password': '...'}).
   Future<Map<String, dynamic>> postMultipart(

@@ -31,15 +31,15 @@ class DataUnavailableChip extends StatelessWidget {
         vertical: compact ? 2 : 3,
       ),
       decoration: BoxDecoration(
-        color: Colors.grey.shade100,
+        color: AppColors.surfaceSubtle,
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: AppColors.borderLight),
       ),
       child: Text(
         'N/A',
         style: TextStyle(
           fontSize: compact ? 10 : 11,
-          color: Colors.grey.shade500,
+          color: AppColors.textMuted,
           fontWeight: FontWeight.w500,
         ),
       ),
@@ -59,7 +59,7 @@ class DataQualityBadge extends StatelessWidget {
       'good' => ('● Live', Colors.green.shade700),
       'partial' => ('◐ Partial', Colors.orange.shade700),
       'stale' => ('⚠ Stale', Colors.amber.shade800),
-      _ => ('○ Unavailable', Colors.grey.shade500),
+      _ => ('○ Unavailable', AppColors.textMuted),
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -131,7 +131,7 @@ class RiskLevelChip extends StatelessWidget {
       'high' => ('High Risk', const Color(0xFFFFF1F2), const Color(0xFF9F1239)),
       'very_high' =>
         ('Very High', const Color(0xFFFEF2F2), const Color(0xFF7F1D1D)),
-      _ => ('Risk N/A', Colors.grey.shade100, Colors.grey.shade600),
+      _ => ('Risk N/A', AppColors.surfaceSubtle, AppColors.textSecondaryLight),
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -303,11 +303,11 @@ class AnalysisEmptyState extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
-                color: Colors.grey.shade100,
+                color: AppColors.surfaceSubtle,
                 shape: BoxShape.circle,
               ),
               child: Icon(Icons.candlestick_chart_rounded,
-                  size: 40, color: Colors.grey.shade400),
+                  size: 40, color: AppColors.textMuted),
             ),
             const SizedBox(height: 20),
             Text(message,
@@ -478,11 +478,11 @@ class OpportunityScoreGauge extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(Icons.help_outline_rounded,
-                  size: size * 0.4, color: Colors.grey.shade400),
+                  size: size * 0.4, color: AppColors.textMuted),
               Text('N/A',
                   style: TextStyle(
                       fontSize: size * 0.14,
-                      color: Colors.grey.shade400,
+                      color: AppColors.textMuted,
                       fontWeight: FontWeight.w600)),
             ],
           ),
@@ -505,7 +505,7 @@ class OpportunityScoreGauge extends StatelessWidget {
             child: CircularProgressIndicator(
               value: pct,
               strokeWidth: size * 0.1,
-              backgroundColor: Colors.grey.shade200,
+              backgroundColor: AppColors.borderLight,
               valueColor: AlwaysStoppedAnimation<Color>(scoreColor),
               strokeCap: StrokeCap.round,
             ),

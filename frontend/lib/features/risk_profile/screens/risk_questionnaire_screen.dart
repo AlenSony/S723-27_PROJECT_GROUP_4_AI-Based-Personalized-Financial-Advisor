@@ -259,7 +259,7 @@ class _RiskQuestionnaireScreenState
     final textTheme = Theme.of(context).textTheme;
 
     return Scaffold(
-      backgroundColor: Colors.grey.shade50,
+      backgroundColor: AppColors.backgroundLight,
       appBar: AppBar(
         title: Text(
           isRetake ? 'Retake Risk Assessment' : 'Risk Assessment',
@@ -301,7 +301,7 @@ class _RiskQuestionnaireScreenState
         ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(1),
-          child: Container(color: Colors.grey.shade200, height: 1),
+          child: Container(color: AppColors.borderLight, height: 1),
         ),
       ),
       body: questionnaireAsync.when(
@@ -433,7 +433,7 @@ class _RiskQuestionnaireScreenState
                                   ? AppColors.primary
                                   : (isCompleted
                                       ? AppColors.textPrimaryLight
-                                      : Colors.grey.shade400),
+                                      : AppColors.textMuted),
                             ),
                           ),
                           const SizedBox(height: 6),
@@ -444,7 +444,7 @@ class _RiskQuestionnaireScreenState
                                   ? AppColors.primary
                                   : (isCompleted
                                       ? AppColors.primary.withValues(alpha: 0.5)
-                                      : Colors.grey.shade200),
+                                      : AppColors.borderLight),
                               borderRadius: BorderRadius.circular(2),
                             ),
                           ),
@@ -671,7 +671,7 @@ class _RiskQuestionnaireScreenState
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: Colors.grey.shade200),
+              border: Border.all(color: AppColors.borderLight),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -830,7 +830,7 @@ class _RiskQuestionnaireScreenState
   InputDecoration _inputDecoration(String hint) {
     return InputDecoration(
       hintText: hint,
-      hintStyle: TextStyle(color: Colors.grey.shade500),
+      hintStyle: TextStyle(color: AppColors.textMuted),
       labelStyle: const TextStyle(color: Colors.black),
       filled: true,
       fillColor: Colors.white,
@@ -936,7 +936,7 @@ class _RiskQuestionnaireScreenState
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: AppColors.borderLight),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1097,7 +1097,7 @@ class _RiskQuestionnaireScreenState
           description,
           style: TextStyle(
             fontSize: 13,
-            color: Colors.grey.shade600,
+            color: AppColors.textSecondaryLight,
             height: 1.4,
           ),
         ),
@@ -1112,7 +1112,7 @@ class _RiskQuestionnaireScreenState
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
       decoration: BoxDecoration(
         color: Colors.white,
-        border: Border(top: BorderSide(color: Colors.grey.shade200)),
+        border: Border(top: BorderSide(color: AppColors.borderLight)),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.05),

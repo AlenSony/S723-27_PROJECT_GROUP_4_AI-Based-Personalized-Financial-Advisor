@@ -112,7 +112,7 @@ class MonthlySummary {
       totalUnclassifiedCash:
           (json['total_unclassified_cash'] as num? ?? 0).toDouble(),
       totalUnclassified: (json['total_unclassified'] as num? ?? 0).toDouble(),
-      netExpense: (json['net_expense'] as num? ?? 0).toDouble(),
+      netExpense: ((json['net_expense'] ?? json['net']) as num? ?? 0).toDouble(),
       savingsRate: (json['savings_rate'] as num?)?.toDouble(),
     );
   }

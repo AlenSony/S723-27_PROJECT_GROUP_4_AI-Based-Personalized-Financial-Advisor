@@ -51,13 +51,53 @@ def test_missing_rates_and_missing_inputs_are_not_invented():
     assert affordable_schemes([scheme()], financials(monthly_reliable_income=0), 10000, 12)["verdict"] == "insufficient_data"
 
 
+@pytest.mark.parametrize(("fee", "expected"), [
+    ({"processing_fee_type": "flat", "processing_fee_value": 345}, 345),
+    ({"processing_fee_type": "waived"}, 0),
+    ({"processing_fee_type": "percentage", "processing_fee_value": 2}, 200),
+    ({"processing_fee_type": "percentage", "processing_fee_value": 2,
+      "processing_fee_min_amount": 500}, 500),
+    ({"processing_fee_type": "percentage", "processing_fee_value": 2,
+      "processing_fee_max_amount": 150}, 150),
+    ({"processing_fee_type": "percentage", "processing_fee_value": "not specified"}, None),
+    ({"processing_fee_type": "flat", "processing_fee_value": -10}, None),
+    ({"processing_fee_type": "percentage", "processing_fee_value": 2,
+      "processing_fee_min_amount": 500, "processing_fee_max_amount": 150}, None),
+    ({"processing_fee": "₹1,200"}, 1200),
+    ({"processing_fee": "Up to 2% plus taxes"}, None),
+])
+def test_published_processing_fee_affects_total_only_when_calculable(fee, expected):
+    offer = affordable_schemes([scheme(**fee)], financials(), 10000, 12)["schemes"][0]
+    assert offer["processing_fee_amount"] == expected
+    assert offer["processing_fee_missing"] is (expected is None)
+    if expected is None:
+        assert offer["total_cost"] is None
+    else:
+        assert offer["total_cost"] == pytest.approx(offer["repayment_before_fees"] + expected)
+
+
+def test_fee_changes_ranking_and_missing_fee_goes_last():
+    offers = [
+        scheme(product_name="Missing fee"),
+        scheme(product_name="Low rate", interest_rate_max=1,
+               processing_fee_type="flat", processing_fee_value=1500),
+        scheme(product_name="Higher rate", interest_rate_max=5,
+               processing_fee_type="waived"),
+    ]
+    matches = affordable_schemes(offers, financials(), 10000, 12)["schemes"]
+    before = sorted(matches, key=lambda offer: offer["repayment_before_fees"])
+    assert [s["product_name"] for s in before] == ["Missing fee", "Low rate", "Higher rate"]
+    assert [s["product_name"] for s in matches] == ["Higher rate", "Low rate", "Missing fee"]
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize("amount,essential,expected", [(12000, 1000, "recommended"), (72000, 1000, "not_recommended"), (30000, 8000, "not_recommended")])
 async def test_api_catalog_and_direct_chat_tool_share_affordability_gate(client, auth_headers, registered_user, mongo_db, monkeypatch, recent_complete_months, amount, essential, expected):
     owner = registered_user[0]["id"]
     await mongo_db.monthly_summaries.insert_many([
         {"user_id": ObjectId(owner), "month": month, "is_partial_month": False,
-         "total_income": 10000, "total_recurring_obligation": 0, "total_essential": essential}
+         "total_income": 10000, "total_recurring_obligation": 0, "total_essential": essential,
+         "loan_reliable_income": 10000, "loan_fixed_obligations": 0, "loan_essential_expense": essential}
         for month in recent_complete_months[-3:]
     ])
     await mongo_db.loan_schemes.insert_one(scheme())
@@ -81,6 +121,8 @@ async def test_api_catalog_and_direct_chat_tool_share_affordability_gate(client,
         for s in schemes:
             assert s["affordability"]["verdict"] == "recommended"
             assert s["affordability"]["disposable_income_after_loan"] >= 0
+            assert s["processing_fee_missing"] is True
+            assert s["total_cost"] is None and s["repayment_before_fees"] > 0
     assert len(narrations) == (1 if expected == "recommended" else 0)
 
 

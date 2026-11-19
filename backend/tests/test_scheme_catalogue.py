@@ -17,7 +17,7 @@ def test_catalogue_requires_authentication(client):
 @pytest.mark.anyio
 async def test_catalogue_loads_database_products_without_terms_or_history(client, auth_headers, mongo_db, monkeypatch):
     forbidden = AsyncMock(side_effect=AssertionError("Browsing does not assess personal finances"))
-    monkeypatch.setattr("app.agents.loan_based_recommendation_agent.loan_recommendation.get_monthly_summaries", forbidden)
+    monkeypatch.setattr("app.agents.loan_based_recommendation_agent.loan_recommendation.get_loan_monthly_summaries", forbidden)
     await mongo_db.loan_schemes.insert_many([
         {"institution": "Database Bank", "product_name": "Personal Zero", "loan_type": "personal",
          "interest_rate_min": 0, "interest_rate_max": 0},

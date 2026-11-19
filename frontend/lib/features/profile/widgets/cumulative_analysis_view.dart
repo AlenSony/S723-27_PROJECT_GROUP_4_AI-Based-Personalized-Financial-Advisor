@@ -1,53 +1,58 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
+import '../../../core/utils/currency_format.dart';
+import '../../financial_summary/widgets/cash_flow_overview.dart';
 import '../../monthly_report/models/monthly_report_model.dart';
 import '../../monthly_report/widgets/income_expenditure_chart.dart';
+import '../../monthly_report/widgets/category_breakdown_toggle.dart';
 
-class CumulativeAnalysisView extends StatelessWidget {
-  const CumulativeAnalysisView({
-    super.key,
-    required this.cumulativeMonthly,
-  });
+class CumulativeAnalysisView extends StatefulWidget {
+  const CumulativeAnalysisView({super.key, required this.cumulativeMonthly});
 
   final List<MonthlyIncomeExpense> cumulativeMonthly;
 
   @override
+  State<CumulativeAnalysisView> createState() => _CumulativeAnalysisViewState();
+}
+
+class _CumulativeAnalysisViewState extends State<CumulativeAnalysisView> {
+  String? _month;
+
+  @override
   Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-    final colorScheme = Theme.of(context).colorScheme;
+    final months = widget.cumulativeMonthly;
+    if (months.isEmpty) return const SizedBox.shrink();
+    final month = months.firstWhere((item) => item.month == _month,
+        orElse: () => months.last);
+    final date = DateTime.tryParse('${month.month}-01');
+    final label = date == null ? month.month : DateFormat.yMMMM().format(date);
 
-    if (cumulativeMonthly.isEmpty) {
-      return const SizedBox.shrink();
-    }
-
-    return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Overall Financial Picture',
-              style: textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Combined trend from your deduplicated transaction history.',
-              style: textTheme.bodySmall
-                  ?.copyWith(color: colorScheme.onSurfaceVariant),
-            ),
-            const SizedBox(height: 16),
-
-            // Reuse the existing chart
-            IncomeExpenditureChart(
-              data: cumulativeMonthly,
-              selectedMonth: null,
-              onMonthSelected: (_) {}, // No-op for now on cumulative view
-            ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        CashFlowOverview(
+          caption:
+              '$label · All statements${month.isPartialMonth ? ' · Partial month' : ''}',
+          label: 'Net cash flow',
+          value: formatINR(month.net),
+          metrics: [
+            (label: 'Income', value: formatINR(month.totalIncome)),
+            (label: 'Expenses', value: formatINR(month.totalExpenditure)),
           ],
         ),
-      ),
+        const SizedBox(height: 20),
+        Text('Select a month to compare cash flow',
+            style: Theme.of(context).textTheme.titleSmall),
+        const SizedBox(height: 12),
+        IncomeExpenditureChart(
+          data: months,
+          selectedMonth: month.month,
+          onMonthSelected: (value) => setState(() => _month = value),
+        ),
+        const SizedBox(height: 20),
+        CategoryBreakdownToggle(monthData: month),
+      ],
     );
   }
 }

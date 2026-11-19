@@ -177,3 +177,33 @@ def test_register_short_password(client):
     body = resp.json()
     detail_text = str(body).lower()
     assert "8 characters" in detail_text or "at least" in detail_text
+
+
+def test_account_details_update_and_removal(client, registered_user):
+    user, password = registered_user
+    headers = {"Authorization": f"Bearer {create_access_token(user['id'])}"}
+    url = "/auth/me"
+
+    assert client.patch(url, headers=headers, json={"name": "   "}).status_code == 422
+    assert client.patch(url, headers=headers, json={"email": "new@example.com"}).status_code == 403
+    updated = client.patch(url, headers=headers, json={
+        "name": "  Updated Name  ",
+        "email": "  NEW@example.com  ",
+        "current_password": password,
+    })
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["name"] == "Updated Name"
+    assert updated.json()["email"] == "new@example.com"
+    assert "hashed_password" not in updated.json()
+    assert client.post("/auth/login", json={
+        "email": "new@example.com", "password": password,
+    }).status_code == 200
+
+    assert client.request("DELETE", url, headers=headers, json={
+        "current_password": "incorrect",
+    }).status_code == 403
+    assert client.get(url, headers=headers).status_code == 200
+    assert client.request("DELETE", url, headers=headers, json={
+        "current_password": password,
+    }).status_code == 204
+    assert client.get(url, headers=headers).status_code == 401

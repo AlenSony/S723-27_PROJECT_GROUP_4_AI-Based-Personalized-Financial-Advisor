@@ -30,6 +30,55 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.db.mongo import get_database
 
+
+def test_only_upi_debit_with_purpose_memo_reaches_fallback(monkeypatch, mock_categorizer):
+    import pandas as pd
+    from app.api.routes import statements
+
+    provider = MagicMock()
+    provider.categorize.return_value = {"category": "Food & Delivery", "confidence": 0.95}
+    monkeypatch.setattr(statements, "get_llm_fallback_provider", lambda: provider)
+    mock_categorizer.categorize.return_value = {
+        "category": "Transfer", "source": "rule", "confidence": 1.0,
+    }
+    entries = [
+        ("DR", "lunch contribution order 123456", 100, 0),
+        ("DR", "Paid", 100, 0),
+        ("CR", "lunch contribution", 0, 100),
+    ]
+    df = pd.DataFrame([
+        {"description": f"UPI/{direction}/123456789012/Person/BANK/private@upi/{memo}",
+         "transaction_date": "2026-06-01", "payee_id": "private@upi",
+         "debit_amount": debit, "credit_amount": credit}
+        for direction, memo, debit, credit in entries
+    ])
+    result = statements._categorize(df, "upi-memo")
+    assert result["category"].tolist() == ["Food & Delivery", "Transfer", "Transfer"]
+    provider.categorize.assert_called_once()
+    assert provider.categorize.call_args.kwargs["memo"] == "lunch contribution order"
+    assert provider.categorize.call_args.kwargs["upi_debit"] is True
+
+
+@pytest.mark.parametrize("category", ["Cash Deposit", "UPI Reversal"])
+def test_non_income_credits_stay_visible_without_inflating_income(category):
+    from app.api.routes.statements import _build_result
+
+    transactions = [
+        {"date": f"2026-0{month}-05", "description": category,
+         "category": category, "amount": 1000.0, "is_expense": False, "payee_id": "test-payee"}
+        for month in (4, 5, 6)
+    ]
+    transactions.append(
+        {"date": "2026-06-05", "description": "Interest credit",
+         "category": "Interest & Cashback", "amount": 25.0, "is_expense": False}
+    )
+    result = _build_result(transactions)
+    assert len(result["transactions"]) == 4
+    assert result["total_income"] == 25.0
+    monthly = result["monthly_report"]
+    assert sum(row["total_income"] for row in monthly["monthly"]) == 25.0
+    assert monthly["recurring_income_sources"] == {}
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -263,7 +312,9 @@ def test_cumulative_summary_requires_auth(client):
 def test_cumulative_summary_empty(client, auth_headers):
     response = client.get("/statements/summary", headers=auth_headers)
     assert response.status_code == 200
-    assert response.json() == {"monthly": [], "recurring_income_sources": {}}
+    assert response.json() == {
+        "monthly": [], "recurring_income_sources": {}, "transactions_needing_review": 0,
+    }
 
 
 def test_cumulative_summary_deduplicates_overlapping_uploads(client, auth_headers):
@@ -311,3 +362,25 @@ async def test_cumulative_summary_uses_all_history_and_only_current_user(client,
     assert [m["month"] for m in months] == ["2026-01", "2026-02", "2026-03"]
     assert [m["total_expenditure"] for m in months] == [100, 100, 100]
     assert [m["is_partial_month"] for m in months] == [True, False, True]
+
+
+def test_cumulative_summary_counts_only_pending_reviews(client, auth_headers, monkeypatch):
+    from app.api.routes import statements
+
+    async def ledger(user_id):
+        return [
+            {"date": "2026-10-01", "amount": 100, "category": "Shopping",
+             "is_expense": True, "needs_review": True},
+            {"date": "2026-10-02", "amount": 200, "category": "Own Account Transfer",
+             "is_expense": True, "is_internal_transfer": True, "needs_review": False},
+            {"date": "2026-10-03", "amount": 300, "category": "Shopping",
+             "is_expense": True, "manual_category": "Shopping", "needs_review": False},
+            {"date": "2026-10-04", "amount": 400, "category": "Unverified",
+             "is_expense": False, "needs_review": True},
+        ]
+
+    monkeypatch.setattr(statements, "get_user_transactions", ledger)
+    response = client.get("/statements/summary", headers=auth_headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["transactions_needing_review"] == 2
+    assert response.json()["monthly"][0]["total_expenditure"] == 400

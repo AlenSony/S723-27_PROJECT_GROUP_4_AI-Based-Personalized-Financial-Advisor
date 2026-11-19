@@ -192,7 +192,7 @@ class _ChatInputBarState extends State<ChatInputBar>
                   child: Icon(
                     Icons.close_rounded,
                     size: 13,
-                    color: Colors.grey.shade600,
+                    color: AppColors.textSecondaryLight,
                   ),
                 ),
               ),
@@ -223,10 +223,10 @@ class _ChatInputBarState extends State<ChatInputBar>
       child: Container(
         constraints: const BoxConstraints(minHeight: 48),
         decoration: BoxDecoration(
-          color: Colors.grey.shade50,
+          color: AppColors.backgroundLight,
           borderRadius: BorderRadius.circular(26),
           border: Border.all(
-            color: _isFocused ? AppColors.primary : Colors.grey.shade200,
+            color: _isFocused ? AppColors.primary : AppColors.borderLight,
             width: _isFocused ? 1.5 : 1.0,
           ),
         ),
@@ -278,7 +278,7 @@ class _ChatInputBarState extends State<ChatInputBar>
                       size: 22,
                       color: widget.isSending
                           ? Colors.grey.shade300
-                          : Colors.grey.shade500,
+                          : AppColors.textMuted,
                     ),
                   ),
                 ),
@@ -319,7 +319,7 @@ class _ChatInputBarState extends State<ChatInputBar>
         hintStyle: TextStyle(
           fontSize: 15,
           fontWeight: FontWeight.w400,
-          color: Colors.grey.shade400,
+          color: AppColors.textMuted,
           height: 1.45,
         ),
         filled: false,
@@ -360,7 +360,7 @@ class _ChatInputBarState extends State<ChatInputBar>
                   : null,
               color: (_hasText && !widget.isSending)
                   ? null
-                  : Colors.grey.shade100,
+                  : AppColors.surfaceSubtle,
               shape: BoxShape.circle,
               boxShadow: (_hasText && !widget.isSending)
                   ? [
@@ -393,7 +393,7 @@ class _ChatInputBarState extends State<ChatInputBar>
                               ? Icons.arrow_upward_rounded
                               : Icons.mic_none_rounded,
                           size: 22,
-                          color: _hasText ? Colors.white : Colors.grey.shade400,
+                          color: _hasText ? Colors.white : AppColors.textMuted,
                         ),
                 ),
               ),

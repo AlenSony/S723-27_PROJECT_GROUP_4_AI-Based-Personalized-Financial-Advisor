@@ -4,14 +4,18 @@
 /// months only).
 /// Body: MonthlyBarChart, SavingsRateTrend, and scrollable MonthDetailCards.
 library;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/utils/currency_format.dart';
+import '../../statement_upload/providers/statement_upload_provider.dart'
+    show MonthlySummary;
 import '../providers/financial_summary_provider.dart';
 import '../widgets/month_detail_card.dart';
 import '../widgets/monthly_bar_chart.dart';
+import '../widgets/cash_flow_overview.dart';
 import '../widgets/savings_rate_trend.dart';
 
 class FinancialSummaryScreen extends ConsumerWidget {
@@ -19,15 +23,35 @@ class FinancialSummaryScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final summary = ref.watch(financialSummaryProvider);
-    final allMonths = ref.watch(monthlySummariesProvider);
-    final completeMonths = ref.watch(completeMonthsProvider);
+    return ref.watch(monthlySummariesProvider).when(
+          loading: () => const Scaffold(
+            body: Center(child: CircularProgressIndicator()),
+          ),
+          error: (_, __) => Scaffold(
+            appBar: AppBar(title: const Text('Monthly Trends')),
+            body: Center(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                const Text('Could not load monthly totals.'),
+                TextButton(
+                  onPressed: () => ref.invalidate(monthlySummariesProvider),
+                  child: const Text('Retry'),
+                ),
+              ]),
+            ),
+          ),
+          data: (months) => _buildSummary(context, months),
+        );
+  }
+
+  Widget _buildSummary(BuildContext context, List<MonthlySummary> allMonths) {
+    final completeMonths = allMonths.where((month) => !month.isPartialMonth);
 
     final textTheme = Theme.of(context).textTheme;
 
-    if (summary == null || allMonths.isEmpty) {
+    if (allMonths.isEmpty) {
       return Scaffold(
-        backgroundColor: Colors.grey.shade50, // Or AppColors.backgroundLight
+        backgroundColor:
+            AppColors.backgroundLight, // Or AppColors.backgroundLight
         appBar: AppBar(
           title: const Text('Monthly Trends'),
           elevation: 0,
@@ -60,7 +84,7 @@ class FinancialSummaryScreen extends ConsumerWidget {
     }
 
     return Scaffold(
-      backgroundColor: Colors.grey.shade50, // Clean light background
+      backgroundColor: AppColors.backgroundLight, // Clean light background
       appBar: AppBar(
         title: Text(
           'Monthly Trends',
@@ -80,29 +104,18 @@ class FinancialSummaryScreen extends ConsumerWidget {
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: _HeadlineStat(
-                      label: 'Avg. Income',
-                      value: formatINR(avgIncome),
-                      color: AppColors.income,
-                      badgeText: 'Net',
-                      // Passing the raw color so we can create a tinted background inside
-                      baseColor: AppColors.income, 
-                    ),
-                  ),
-                  const SizedBox(width: 16), // Slightly wider gap
-                  Expanded(
-                    child: _HeadlineStat(
-                      label: 'Avg. Savings',
-                      value: monthsWithRate > 0
-                          ? '${avgSavingsRate.toStringAsFixed(1)}%'
-                          : 'N/A',
-                      color: AppColors.primary,
-                      badgeText: 'Target 20%',
-                      baseColor: AppColors.primary,
-                    ),
+              child: CashFlowOverview(
+                caption: '${completeMonths.length} complete months',
+                label: 'Average monthly income',
+                value: completeMonths.isEmpty
+                    ? 'Unavailable'
+                    : formatINR(avgIncome),
+                metrics: [
+                  (
+                    label: 'Average savings rate',
+                    value: monthsWithRate > 0
+                        ? '${avgSavingsRate.toStringAsFixed(1)}%'
+                        : 'Unavailable',
                   ),
                 ],
               ),
@@ -150,7 +163,7 @@ class FinancialSummaryScreen extends ConsumerWidget {
             child: MonthlyBarChart(months: allMonths),
           ),
           const SliverToBoxAdapter(child: SizedBox(height: 32)),
-          
+
           SliverToBoxAdapter(
             child: SavingsRateTrend(months: allMonths),
           ),
@@ -161,7 +174,7 @@ class FinancialSummaryScreen extends ConsumerWidget {
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
               child: Text(
-                'Month-by-Month Breakdown',
+                'Monthly breakdown',
                 style: textTheme.titleLarge?.copyWith(
                   fontSize: 20,
                   fontWeight: FontWeight.w800,
@@ -176,97 +189,12 @@ class FinancialSummaryScreen extends ConsumerWidget {
             sliver: SliverList(
               delegate: SliverChildBuilderDelegate(
                 (context, index) {
-                  // The backend returns them chronologically (oldest first).
-                  return MonthDetailCard(summary: allMonths[index]);
+                  // Show recent months first.
+                  return MonthDetailCard(
+                      summary: allMonths[allMonths.length - 1 - index]);
                 },
                 childCount: allMonths.length,
               ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _HeadlineStat extends StatelessWidget {
-  const _HeadlineStat({
-    required this.label,
-    required this.value,
-    required this.color,
-    required this.badgeText,
-    required this.baseColor,
-  });
-
-  final String label;
-  final String value;
-  final Color color;
-  final String badgeText;
-  final Color baseColor;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white, // Clean white surface
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03), // Subtle shadow
-            blurRadius: 20,
-            offset: const Offset(0, 8),
-          ),
-        ],
-        border: Border.all(color: Colors.grey.shade100, width: 1.5),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.grey.shade600, // Modern secondary text
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              // Modern pill-shaped badge
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: baseColor.withValues(alpha: 0.1), // Soft tinted background
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  badgeText,
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    color: baseColor, // Strong text color matching the tint
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16), // Increased spacing for breathing room
-          Text(
-            value,
-            style: const TextStyle(
-              fontSize: 24, // Slightly larger
-              fontWeight: FontWeight.w800,
-              letterSpacing: -0.5,
-              color: AppColors.textPrimary,
-              fontFeatures: AppColors.tabularFigures,
             ),
           ),
         ],

@@ -31,6 +31,8 @@ Write:
    one short sentence per scheme, in the same order as the input list, on why THAT specific scheme was included for THIS user — reference concrete numbers or profile factors.
 
 Return scheme_reasoning as a flat array of strings in the same order and count as the input scheme list.
+Repayment totals include known processing fees only. When a processing fee is
+unknown, say that the full cost is unavailable and avoid calling the offer cheaper.
 
 You must respond in pure JSON format matching this schema:
 {json_schema}
@@ -40,9 +42,14 @@ def build_scheme_list_block(schemes: List[Dict[str, Any]]) -> str:
     lines = []
     for i, s in enumerate(schemes):
         features = s.get('special_features', [])
+        cost = (
+            f"repayment before fees: {s.get('repayment_before_fees')} | processing fee unknown"
+            if s.get("processing_fee_missing")
+            else f"repayment including known processing fee: {s.get('total_cost')}"
+        )
         lines.append(
             f"{i}. {s.get('institution')} - {s.get('product_name')} | "
-            f"rate: {s.get('interest_rate')}% | EMI: {s.get('emi')} | total cost: {s.get('total_cost')} | "
+            f"rate: {s.get('interest_rate')}% | EMI: {s.get('emi')} | {cost} | "
             f"features: {features}"
         )
     return "\n".join(lines)

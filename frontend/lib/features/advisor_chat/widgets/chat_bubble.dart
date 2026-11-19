@@ -88,7 +88,7 @@ class _ChatBubbleState extends State<ChatBubble> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: BoxDecoration(
-          color: Colors.grey.shade100,
+          color: AppColors.surfaceSubtle,
           borderRadius: BorderRadius.circular(16),
         ),
         child: Row(
@@ -99,7 +99,7 @@ class _ChatBubbleState extends State<ChatBubble> {
               child: Icon(
                 Icons.verified_user_rounded,
                 size: 16,
-                color: Colors.grey.shade500,
+                color: AppColors.textMuted,
               ),
             ),
             const SizedBox(width: 12),
@@ -109,7 +109,7 @@ class _ChatBubbleState extends State<ChatBubble> {
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w500,
-                  color: Colors.grey.shade600,
+                  color: AppColors.textSecondaryLight,
                   height: 1.5,
                 ),
               ),
@@ -218,7 +218,7 @@ class _ChatBubbleState extends State<ChatBubble> {
                         ),
                       ],
                       border:
-                          Border.all(color: Colors.grey.shade100, width: 1.5),
+                          Border.all(color: AppColors.surfaceSubtle, width: 1.5),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,

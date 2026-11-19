@@ -51,12 +51,12 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
     // Shared input decoration for modern, clean text fields
     final inputDecoration = InputDecoration(
       filled: true,
-      fillColor: Colors.grey.shade50,
+      fillColor: AppColors.backgroundLight,
       contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
       // ... your borders ...
 
       // Default color when NOT active
-      labelStyle: TextStyle(color: Colors.grey.shade600, fontSize: 14),
+      labelStyle: TextStyle(color: AppColors.textSecondaryLight, fontSize: 14),
 
       // ADD THIS: Color when ACTIVE (focused)
       floatingLabelStyle: const TextStyle(
@@ -66,7 +66,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
         fontWeight: FontWeight.w600,
       ),
 
-      hintStyle: TextStyle(color: Colors.grey.shade400, fontSize: 14),
+      hintStyle: TextStyle(color: AppColors.textMuted, fontSize: 14),
     );
 
     // --- SIGN UP FORM UI ---
@@ -210,7 +210,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                         prefixIcon: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           child: Icon(Icons.person_outline_rounded,
-                              size: 22, color: Colors.grey.shade500),
+                              size: 22, color: AppColors.textMuted),
                         ),
                       ),
                       validator: (value) {
@@ -248,7 +248,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                         prefixIcon: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           child: Icon(Icons.mail_outline_rounded,
-                              size: 22, color: Colors.grey.shade500),
+                              size: 22, color: AppColors.textMuted),
                         ),
                       ),
                       validator: (value) {
@@ -281,7 +281,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                         prefixIcon: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           child: Icon(Icons.lock_outline_rounded,
-                              size: 22, color: Colors.grey.shade500),
+                              size: 22, color: AppColors.textMuted),
                         ),
                         suffixIcon: Padding(
                           padding: const EdgeInsets.only(right: 8),
@@ -291,7 +291,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                                   ? Icons.visibility_outlined
                                   : Icons.visibility_off_outlined,
                               size: 22,
-                              color: Colors.grey.shade500,
+                              color: AppColors.textMuted,
                             ),
                             onPressed: () {
                               setState(() {
@@ -340,7 +340,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                         prefixIcon: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           child: Icon(Icons.lock_outline_rounded,
-                              size: 22, color: Colors.grey.shade500),
+                              size: 22, color: AppColors.textMuted),
                         ),
                         suffixIcon: Padding(
                           padding: const EdgeInsets.only(right: 8),
@@ -350,7 +350,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                                   ? Icons.visibility_outlined
                                   : Icons.visibility_off_outlined,
                               size: 22,
-                              color: Colors.grey.shade500,
+                              color: AppColors.textMuted,
                             ),
                             onPressed: () {
                               setState(() {
@@ -411,7 +411,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                         Text(
                           'Already have an account?',
                           style: TextStyle(
-                            color: Colors.grey.shade600,
+                            color: AppColors.textSecondaryLight,
                             fontSize: 14,
                           ),
                         ),
