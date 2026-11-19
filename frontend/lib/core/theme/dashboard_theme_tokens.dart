@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 @immutable
 class DashboardThemeTokens extends ThemeExtension<DashboardThemeTokens> {
@@ -32,14 +31,14 @@ class DashboardThemeTokens extends ThemeExtension<DashboardThemeTokens> {
   final double spacing24;
 
   const DashboardThemeTokens({
-    this.accentYellow = const Color(0xFFFFE94A),
-    this.ink = const Color(0xFF111111),
-    this.inkSecondary = const Color(0xFF555552),
-    this.inkMuted = const Color(0xFF7A7A76),
-    this.background = const Color(0xFFE9E9E6),
-    this.surface = const Color(0xFFF6F6F3),
-    this.surfaceElevated = const Color(0xFFFFFFFF),
-    this.border = const Color(0xFFD6D6D0),
+    this.accentYellow = const Color(0xFFE8DFF7),
+    this.ink = const Color(0xFF25232D),
+    this.inkSecondary = const Color(0xFF625E70),
+    this.inkMuted = const Color(0xFF767184),
+    this.background = const Color(0xFFF4F2F8),
+    this.surface = const Color(0xFFFDFCFF),
+    this.surfaceElevated = const Color(0xFFFDFCFF),
+    this.border = const Color(0xFFE3DFEC),
     this.positive = const Color(0xFF16A34A),
     this.positiveSubtle = const Color(0xFFDCFCE7),
     this.warning = const Color(0xFFD97706),
@@ -56,8 +55,8 @@ class DashboardThemeTokens extends ThemeExtension<DashboardThemeTokens> {
 
   // Dark variant factory for future switch without refactoring
   const DashboardThemeTokens.dark({
-    this.accentYellow = const Color(0xFFFFE94A),
-    this.ink = const Color(0xFFF6F6F3),
+    this.accentYellow = const Color(0xFFE8DFF7),
+    this.ink = const Color(0xFFFDFCFF),
     this.inkSecondary = const Color(0xFFB5B5AF),
     this.inkMuted = const Color(0xFF8E8E88),
     this.background = const Color(0xFF121210),
@@ -84,7 +83,7 @@ class DashboardThemeTokens extends ThemeExtension<DashboardThemeTokens> {
   }
 
   // Typography helpers with GoogleFonts Plus Jakarta Sans
-  TextStyle get headlineHero => GoogleFonts.plusJakartaSans(
+  TextStyle get headlineHero => TextStyle(
         fontSize: 32,
         fontWeight: FontWeight.w700,
         color: ink,
@@ -92,7 +91,7 @@ class DashboardThemeTokens extends ThemeExtension<DashboardThemeTokens> {
         height: 1.15,
       );
 
-  TextStyle get headlineLarge => GoogleFonts.plusJakartaSans(
+  TextStyle get headlineLarge => TextStyle(
         fontSize: 26,
         fontWeight: FontWeight.w700,
         color: ink,
@@ -100,7 +99,7 @@ class DashboardThemeTokens extends ThemeExtension<DashboardThemeTokens> {
         height: 1.2,
       );
 
-  TextStyle get headlineMedium => GoogleFonts.plusJakartaSans(
+  TextStyle get headlineMedium => TextStyle(
         fontSize: 20,
         fontWeight: FontWeight.w600,
         color: ink,
@@ -108,41 +107,41 @@ class DashboardThemeTokens extends ThemeExtension<DashboardThemeTokens> {
         height: 1.25,
       );
 
-  TextStyle get titleSmall => GoogleFonts.plusJakartaSans(
+  TextStyle get titleSmall => TextStyle(
         fontSize: 15,
         fontWeight: FontWeight.w600,
         color: ink,
         letterSpacing: -0.1,
       );
 
-  TextStyle get bodyMedium => GoogleFonts.plusJakartaSans(
+  TextStyle get bodyMedium => TextStyle(
         fontSize: 14,
         fontWeight: FontWeight.w400,
         color: inkSecondary,
         height: 1.4,
       );
 
-  TextStyle get bodySmall => GoogleFonts.plusJakartaSans(
+  TextStyle get bodySmall => TextStyle(
         fontSize: 12,
         fontWeight: FontWeight.w400,
         color: inkMuted,
         height: 1.35,
       );
 
-  TextStyle get labelPill => GoogleFonts.plusJakartaSans(
+  TextStyle get labelPill => TextStyle(
         fontSize: 12,
         fontWeight: FontWeight.w600,
         letterSpacing: 0.1,
       );
 
-  TextStyle get numberLarge => GoogleFonts.plusJakartaSans(
+  TextStyle get numberLarge => TextStyle(
         fontSize: 28,
         fontWeight: FontWeight.w700,
         color: ink,
         letterSpacing: -0.5,
       );
 
-  TextStyle get numberMedium => GoogleFonts.plusJakartaSans(
+  TextStyle get numberMedium => TextStyle(
         fontSize: 20,
         fontWeight: FontWeight.w700,
         color: ink,

@@ -263,7 +263,9 @@ def test_cumulative_summary_requires_auth(client):
 def test_cumulative_summary_empty(client, auth_headers):
     response = client.get("/statements/summary", headers=auth_headers)
     assert response.status_code == 200
-    assert response.json() == {"monthly": [], "recurring_income_sources": {}}
+    assert response.json() == {
+        "monthly": [], "recurring_income_sources": {}, "transactions_needing_review": 0,
+    }
 
 
 def test_cumulative_summary_deduplicates_overlapping_uploads(client, auth_headers):
@@ -311,3 +313,25 @@ async def test_cumulative_summary_uses_all_history_and_only_current_user(client,
     assert [m["month"] for m in months] == ["2026-01", "2026-02", "2026-03"]
     assert [m["total_expenditure"] for m in months] == [100, 100, 100]
     assert [m["is_partial_month"] for m in months] == [True, False, True]
+
+
+def test_cumulative_summary_counts_only_pending_reviews(client, auth_headers, monkeypatch):
+    from app.api.routes import statements
+
+    async def ledger(user_id):
+        return [
+            {"date": "2026-10-01", "amount": 100, "category": "Shopping",
+             "is_expense": True, "needs_review": True},
+            {"date": "2026-10-02", "amount": 200, "category": "Own Account Transfer",
+             "is_expense": True, "is_internal_transfer": True, "needs_review": False},
+            {"date": "2026-10-03", "amount": 300, "category": "Shopping",
+             "is_expense": True, "manual_category": "Shopping", "needs_review": False},
+            {"date": "2026-10-04", "amount": 400, "category": "Unverified",
+             "is_expense": False, "needs_review": True},
+        ]
+
+    monkeypatch.setattr(statements, "get_user_transactions", ledger)
+    response = client.get("/statements/summary", headers=auth_headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["transactions_needing_review"] == 2
+    assert response.json()["monthly"][0]["total_expenditure"] == 400

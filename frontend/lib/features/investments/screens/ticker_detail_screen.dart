@@ -348,7 +348,7 @@ class _TickerDetailBody extends ConsumerWidget {
                       decoration: BoxDecoration(
                         color: analysis.suitabilityStatus == 'assessed'
                             ? AppColors.success.withOpacity(0.1)
-                            : Colors.grey.shade100,
+                            : AppColors.surfaceSubtle,
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
@@ -360,7 +360,7 @@ class _TickerDetailBody extends ConsumerWidget {
                           fontWeight: FontWeight.w600,
                           color: analysis.suitabilityStatus == 'assessed'
                               ? AppColors.success
-                              : Colors.grey.shade500,
+                              : AppColors.textMuted,
                         ),
                       ),
                     ),
@@ -392,7 +392,7 @@ class _TickerDetailBody extends ConsumerWidget {
                           children: [
                             Icon(Icons.info_outline_rounded,
                                 size: 14,
-                                color: Colors.grey.shade500),
+                                color: AppColors.textMuted),
                             const SizedBox(width: 6),
                             Expanded(
                               child: Text(w,
@@ -460,7 +460,7 @@ class _PriceChartSectionState extends ConsumerState<_PriceChartSection> {
                               decoration: BoxDecoration(
                                 color: period == p.$2
                                     ? AppColors.primary
-                                    : Colors.grey.shade100,
+                                    : AppColors.surfaceSubtle,
                                 borderRadius: BorderRadius.circular(8),
                               ),
                               child: Text(
@@ -902,7 +902,7 @@ class _ScoreComponentRow extends StatelessWidget {
                 child: LinearProgressIndicator(
                   value: contribution,
                   minHeight: 5,
-                  backgroundColor: Colors.grey.shade200,
+                  backgroundColor: AppColors.borderLight,
                   valueColor: AlwaysStoppedAnimation<Color>(
                     contribution >= 0.6
                         ? AppColors.success

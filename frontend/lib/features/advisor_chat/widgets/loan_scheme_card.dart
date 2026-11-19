@@ -48,7 +48,7 @@ class LoanSchemeCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: AppColors.borderLight),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.04),
@@ -186,7 +186,7 @@ class LoanSchemeCard extends StatelessWidget {
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w500,
-                            color: isStale ? Colors.orange.shade700 : Colors.grey.shade500,
+                            color: isStale ? Colors.orange.shade700 : AppColors.textMuted,
                           ),
                         ),
                       ],

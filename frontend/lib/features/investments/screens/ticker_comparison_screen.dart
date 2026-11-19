@@ -23,7 +23,7 @@ class TickerComparisonScreen extends ConsumerWidget {
     final textTheme = Theme.of(context).textTheme;
 
     return Scaffold(
-      backgroundColor: Colors.grey.shade50,
+      backgroundColor: AppColors.backgroundLight,
       appBar: AppBar(
         title: const Text('Compare',
             style:
@@ -180,7 +180,7 @@ class _ComparisonTable extends StatelessWidget {
             child: Row(
               children: [
                 Icon(Icons.info_outline_rounded,
-                    size: 14, color: Colors.grey.shade500),
+                    size: 14, color: AppColors.textMuted),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(w,
@@ -221,7 +221,7 @@ class _ComparisonTable extends StatelessWidget {
             color: Colors.white,
             borderRadius:
                 const BorderRadius.vertical(bottom: Radius.circular(16)),
-            border: Border.all(color: Colors.grey.shade200),
+            border: Border.all(color: AppColors.borderLight),
           ),
           child: Column(
             children: result.fields.asMap().entries.map((entry) {
@@ -232,7 +232,7 @@ class _ComparisonTable extends StatelessWidget {
               return Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                color: isEven ? Colors.grey.shade50 : Colors.white,
+                color: isEven ? AppColors.backgroundLight : Colors.white,
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [

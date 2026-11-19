@@ -36,52 +36,60 @@ class AppNavigationShell extends ConsumerWidget {
 
     if (isWide) {
       return Scaffold(
-        body: Row(
-          children: [
-            NavigationRail(
-              selectedIndex: navigationShell.currentIndex,
-              onDestinationSelected: _onGoBranch,
-              labelType: NavigationRailLabelType.all,
-              destinations: const [
-                NavigationRailDestination(
-                  icon: Icon(Icons.dashboard_outlined),
-                  selectedIcon: Icon(Icons.dashboard),
-                  label: Text('Dashboard'),
-                ),
-                NavigationRailDestination(
-                  icon: Icon(Icons.trending_up_outlined),
-                  selectedIcon: Icon(Icons.trending_up),
-                  label: Text('Investments'),
-                ),
-                NavigationRailDestination(
-                  icon: Icon(Icons.account_balance_outlined),
-                  selectedIcon: Icon(Icons.account_balance),
-                  label: Text('Loans'),
-                ),
-                NavigationRailDestination(
-                  icon: Icon(Icons.person_outline),
-                  selectedIcon: Icon(Icons.person),
-                  label: Text('Profile'),
-                ),
-              ],
-              trailing: Expanded(
-                child: Align(
-                  alignment: Alignment.bottomCenter,
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: 16.0),
-                    child: IconButton(
-                      icon: const Icon(Icons.logout),
-                      onPressed: () => _handleSignOut(context, ref),
-                      tooltip: 'Sign Out',
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            const VerticalDivider(thickness: 1, width: 1),
-            Expanded(child: navigationShell),
-          ],
-        ),
+        body: SafeArea(
+            child: Column(children: [
+          Padding(
+              padding: const EdgeInsets.fromLTRB(24, 16, 24, 12),
+              child: Row(children: [
+                Icon(Icons.account_balance_wallet_outlined,
+                    color: Theme.of(context).colorScheme.primary, size: 28),
+                const SizedBox(width: 24),
+                Expanded(
+                    child: Align(
+                        alignment: Alignment.center,
+                        child: Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                              color: Theme.of(context).colorScheme.surface,
+                              borderRadius: BorderRadius.circular(32)),
+                          child: Wrap(spacing: 4, children: [
+                            for (var index = 0; index < 4; index++)
+                              TextButton(
+                                  onPressed: () => _onGoBranch(index),
+                                  style: TextButton.styleFrom(
+                                    backgroundColor:
+                                        navigationShell.currentIndex == index
+                                            ? Theme.of(context)
+                                                .colorScheme
+                                                .primary
+                                                .withValues(alpha: 0.10)
+                                            : null,
+                                    foregroundColor:
+                                        navigationShell.currentIndex == index
+                                            ? Theme.of(context)
+                                                .colorScheme
+                                                .primary
+                                            : Theme.of(context)
+                                                .colorScheme
+                                                .onSurfaceVariant,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 20, vertical: 18),
+                                  ),
+                                  child: Text(const [
+                                    'Dashboard',
+                                    'Investments',
+                                    'Loans',
+                                    'Profile'
+                                  ][index])),
+                          ]),
+                        ))),
+                IconButton(
+                    icon: const Icon(Icons.logout_rounded),
+                    onPressed: () => _handleSignOut(context, ref),
+                    tooltip: 'Sign Out'),
+              ])),
+          Expanded(child: navigationShell),
+        ])),
         floatingActionButton: chatFab,
       );
     }

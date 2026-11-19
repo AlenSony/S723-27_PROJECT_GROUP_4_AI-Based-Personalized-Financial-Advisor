@@ -27,7 +27,7 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
     final textTheme = Theme.of(context).textTheme;
 
     return Scaffold(
-      backgroundColor: Colors.grey.shade50,
+      backgroundColor: AppColors.backgroundLight,
       appBar: AppBar(
         title: Text(
           'Risk Profile',
@@ -141,7 +141,7 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
               'Complete the assessment (Financial Situation and Financial Goals) to calibrate loan recommendations and surplus allocations to your actual capacity.',
               style: TextStyle(
                 fontSize: 15,
-                color: Colors.grey.shade600,
+                color: AppColors.textSecondaryLight,
                 height: 1.5,
               ),
               textAlign: TextAlign.center,
@@ -350,7 +350,7 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
             style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w600,
-              color: Colors.grey.shade600,
+              color: AppColors.textSecondaryLight,
             ),
           ),
           const SizedBox(height: 20),
@@ -359,7 +359,7 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: Colors.grey.shade50,
+                color: AppColors.backgroundLight,
                 borderRadius: BorderRadius.circular(16),
               ),
               child: Text(
@@ -431,7 +431,7 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: AppColors.borderLight),
       ),
       child: Row(
         children: [
@@ -474,7 +474,7 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
     final color = CategoryColors.forRiskCategory(category);
     return Column(
       children: [
-        Icon(icon, size: 24, color: Colors.grey.shade500),
+        Icon(icon, size: 24, color: AppColors.textMuted),
         const SizedBox(height: 8),
         Text(
           title,
@@ -498,7 +498,7 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
           subtitle,
           style: TextStyle(
             fontSize: 11,
-            color: Colors.grey.shade500,
+            color: AppColors.textMuted,
           ),
         ),
       ],
@@ -535,7 +535,7 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: AppColors.borderLight),
       ),
       child: Column(
         children: [
@@ -571,7 +571,7 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
                 radarBorderData: const BorderSide(color: Colors.transparent),
                 titlePositionPercentageOffset: 0.2,
                 titleTextStyle: TextStyle(
-                    color: Colors.grey.shade600,
+                    color: AppColors.textSecondaryLight,
                     fontSize: 10,
                     fontWeight: FontWeight.w600),
                 getTitle: (index, angle) {
@@ -591,9 +591,9 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
                 tickCount: 3,
                 ticksTextStyle:
                     const TextStyle(color: Colors.transparent, fontSize: 10),
-                tickBorderData: BorderSide(color: Colors.grey.shade200),
+                tickBorderData: BorderSide(color: AppColors.borderLight),
                 gridBorderData:
-                    BorderSide(color: Colors.grey.shade200, width: 2),
+                    BorderSide(color: AppColors.borderLight, width: 2),
               ),
               duration: const Duration(milliseconds: 150),
               curve: Curves.linear,
@@ -612,7 +612,7 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: AppColors.borderLight),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -633,7 +633,7 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
-                  color: Colors.grey.shade500,
+                  color: AppColors.textMuted,
                 ),
               ),
             ],
@@ -690,7 +690,7 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
       children: [
         Row(
           children: [
-            Icon(icon, size: 18, color: Colors.grey.shade600),
+            Icon(icon, size: 18, color: AppColors.textSecondaryLight),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
@@ -741,7 +741,7 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
           borderRadius: BorderRadius.circular(8),
           child: LinearProgressIndicator(
             value: value / 3.0,
-            backgroundColor: Colors.grey.shade100,
+            backgroundColor: AppColors.surfaceSubtle,
             color: color,
             minHeight: 8,
           ),
@@ -765,7 +765,7 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: AppColors.borderLight),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -787,9 +787,9 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
               margin: const EdgeInsets.only(bottom: 12),
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: Colors.grey.shade50,
+                color: AppColors.backgroundLight,
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: Colors.grey.shade200),
+                border: Border.all(color: AppColors.borderLight),
               ),
               child: Row(
                 children: [
@@ -808,7 +808,7 @@ class _RiskProfileScreenState extends ConsumerState<RiskProfileScreen> {
                         Text(
                           'Horizon: ${g.horizonYears.toStringAsFixed(1)} yrs ${g.mayNeedEarlyWithdrawal ? "• Early Liquidity" : ""}',
                           style: TextStyle(
-                              fontSize: 12, color: Colors.grey.shade600),
+                              fontSize: 12, color: AppColors.textSecondaryLight),
                         ),
                       ],
                     ),

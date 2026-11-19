@@ -78,6 +78,9 @@ async def test_review_correction_is_owned_persistent_and_refreshes(client, auth_
     assert recompute.await_count == 1
     effective = await get_user_transactions(uid)
     assert effective[0]['category'] == 'Rent'
+    pending = client.get('/transactions/review', headers=auth_headers).json()
+    assert pending['total'] == 1
+    assert all(t['transaction_id'] != 'a' for t in pending['transactions'])
     assert effective[0]['source'] == 'user_correction'
     assert not effective[0]['is_internal_transfer']
     summary = await mongo_db.monthly_summaries.find_one({'user_id': ObjectId(uid), 'month': '2026-09'})
@@ -87,6 +90,12 @@ async def test_review_correction_is_owned_persistent_and_refreshes(client, auth_
     assert client.post('/transactions/categorize/correct', headers=auth_headers,
         json={'transaction_id': 'a', 'corrected_category': 'Own Account Transfer'}).status_code == 200
     assert (await get_user_transactions(uid))[0]['is_internal_transfer']
+    pending = client.get('/transactions/review', headers=auth_headers).json()
+    assert all(t['transaction_id'] != 'a' for t in pending['transactions'])
+    assert client.post('/transactions/categorize/correct', headers=auth_headers,
+        json={'transaction_id': 'b', 'corrected_category': 'Own Account Transfer'}).status_code == 200
+    assert client.get('/transactions/review', headers=auth_headers).json()['total'] == 0
+    assert len(await get_user_transactions(uid)) == 2
 
 
 @pytest.mark.anyio

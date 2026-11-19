@@ -1,3 +1,4 @@
+import '../../../core/constants/app_colors.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/monthly_report_provider.dart';
@@ -25,11 +26,11 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
       return asyncReport.when(
         data: (report) => _buildReport(context, report),
         loading: () => Scaffold(
-          backgroundColor: Colors.grey.shade50,
+          backgroundColor: AppColors.backgroundLight,
           body: const Center(child: CircularProgressIndicator()),
         ),
         error: (err, stack) => Scaffold(
-          backgroundColor: Colors.grey.shade50,
+          backgroundColor: AppColors.backgroundLight,
           appBar: AppBar(
             title: const Text('Monthly Pattern'),
             elevation: 0,
@@ -49,7 +50,7 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
 
     if (report == null) {
       return Scaffold(
-        backgroundColor: Colors.grey.shade50,
+        backgroundColor: AppColors.backgroundLight,
         appBar: AppBar(
           title: const Text('Monthly Pattern'),
           elevation: 0,
@@ -64,7 +65,7 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
     final monthlyData = report.monthly;
     if (monthlyData.isEmpty) {
       return Scaffold(
-        backgroundColor: Colors.grey.shade50,
+        backgroundColor: AppColors.backgroundLight,
         appBar: AppBar(
           title: const Text('Monthly Pattern'),
           elevation: 0,
@@ -102,7 +103,7 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
     }
 
     return Scaffold(
-      backgroundColor: Colors.grey.shade50, // Clean white theme background
+      backgroundColor: AppColors.backgroundLight, // Clean white theme background
       appBar: AppBar(
         title: Text(
           'Monthly Pattern',
@@ -136,7 +137,7 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
                         offset: const Offset(0, 8),
                       ),
                     ],
-                    border: Border.all(color: Colors.grey.shade100, width: 1.5),
+                    border: Border.all(color: AppColors.surfaceSubtle, width: 1.5),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -146,7 +147,7 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
                         style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
-                          color: Colors.grey.shade600,
+                          color: AppColors.textSecondaryLight,
                         ),
                       ),
                       const SizedBox(height: 20),
@@ -205,7 +206,7 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: Colors.grey.shade200, width: 1.5),
+                  border: Border.all(color: AppColors.borderLight, width: 1.5),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -245,7 +246,7 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
                         'Totals are incomplete (statement started/ended mid-month).',
                         style: TextStyle(
                           fontSize: 13,
-                          color: Colors.grey.shade600,
+                          color: AppColors.textSecondaryLight,
                           height: 1.4,
                         ),
                       ),
@@ -316,7 +317,7 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: Colors.grey.shade100, width: 1.5),
+                      border: Border.all(color: AppColors.surfaceSubtle, width: 1.5),
                     ),
                     child: Row(
                       children: [
@@ -358,7 +359,7 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
       children: [
         Text(
           label, 
-          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Colors.grey.shade500),
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: AppColors.textMuted),
         ),
         const SizedBox(height: 6),
         Text(
@@ -383,7 +384,7 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
       children: [
         Text(
           'Trend', 
-          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Colors.grey.shade500),
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: AppColors.textMuted),
         ),
         const SizedBox(height: 6),
         Container(

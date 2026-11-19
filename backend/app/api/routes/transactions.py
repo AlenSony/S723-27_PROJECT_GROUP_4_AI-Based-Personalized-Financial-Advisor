@@ -107,8 +107,11 @@ async def submit_correction(payload: CorrectionRequest, current_user: UserOut = 
 async def review_transactions(current_user: UserOut = Depends(get_current_user),
                               offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100)):
     rows = await get_user_transactions(current_user.id)
-    rows = [t for t in rows if t.get('needs_review') or t.get('is_internal_transfer') or t.get('manual_category')]
-    rows.reverse()
+    # A manual decision completes review, including confirmed own-account
+    # transfers. Keep it in the ledger/category views, not the pending queue.
+    rows = [t for t in rows if not t.get('manual_category')
+            and (t.get('needs_review') or t.get('is_internal_transfer'))]
+    rows.sort(key=lambda t: (str(t.get('date') or ''), str(t.get('transaction_id') or '')), reverse=True)
     fields = ('transaction_id', 'date', 'description', 'amount', 'is_expense', 'account_id', 'category',
               'needs_review', 'is_internal_transfer', 'matched_transfer_id', 'manual_category')
     return {'transactions': [{k: t.get(k) for k in fields} for t in rows[offset:offset+limit]],

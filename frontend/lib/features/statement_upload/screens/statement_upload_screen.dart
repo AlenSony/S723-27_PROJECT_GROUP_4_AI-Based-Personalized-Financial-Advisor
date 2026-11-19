@@ -22,7 +22,7 @@ class StatementUploadScreen extends ConsumerWidget {
         if (didPop) notifier.reset();
       },
       child: Scaffold(
-        backgroundColor: Colors.grey.shade50, // Clean light background
+        backgroundColor: AppColors.backgroundLight, // Clean light background
         appBar: AppBar(
           title: Text(
             'Upload Statement',
@@ -107,7 +107,7 @@ class _IdleBody extends StatelessWidget {
               Text(
                 'Upload your PDF or CSV bank statement to generate a comprehensive cash flow breakdown and financial advice.',
                 style: textTheme.bodyMedium?.copyWith(
-                  color: Colors.grey.shade600,
+                  color: AppColors.textSecondaryLight,
                   height: 1.5,
                   fontSize: 15,
                 ),
@@ -126,13 +126,13 @@ class _IdleBody extends StatelessWidget {
                   Icon(
                     Icons.shield_outlined,
                     size: 16,
-                    color: Colors.grey.shade500,
+                    color: AppColors.textMuted,
                   ),
                   const SizedBox(width: 8),
                   Text(
                     'Bank-grade encrypted • In-memory processing • Never shared',
                     style: textTheme.bodySmall?.copyWith(
-                      color: Colors.grey.shade500,
+                      color: AppColors.textMuted,
                       fontWeight: FontWeight.w500,
                       fontSize: 12,
                     ),
@@ -180,7 +180,7 @@ class _FailureBody extends StatelessWidget {
                   offset: const Offset(0, 10),
                 ),
               ],
-              border: Border.all(color: Colors.grey.shade100, width: 1.5),
+              border: Border.all(color: AppColors.surfaceSubtle, width: 1.5),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -227,7 +227,7 @@ class _FailureBody extends StatelessWidget {
                 Text(
                   message,
                   style: textTheme.bodyMedium?.copyWith(
-                    color: Colors.grey.shade600,
+                    color: AppColors.textSecondaryLight,
                     height: 1.5,
                     fontSize: 15,
                   ),

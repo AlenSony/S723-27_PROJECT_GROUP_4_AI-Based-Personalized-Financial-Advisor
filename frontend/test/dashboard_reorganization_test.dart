@@ -22,16 +22,29 @@ MonthlyReport report() => MonthlyReport.fromJson({
           'month': '2026-09',
           'total_income': 120000,
           'total_expenditure': 30000,
+          'expenditure_by_category': {
+            'Food & Dining': 10000,
+            'Rent': 15000,
+            'Shopping': 4000,
+            'Transport': 1000,
+          },
           'net': 90000
         },
         {
           'month': '2026-10',
           'total_income': 80000,
           'total_expenditure': 20000,
+          'expenditure_by_category': {
+            'Food & Dining': 10000,
+            'Rent': 5000,
+            'Shopping': 4000,
+            'Transport': 1000,
+          },
           'net': 60000,
           'is_partial_month': true
         },
-      ]
+      ],
+      'transactions_needing_review': 2,
     });
 
 class TestAuth extends AuthNotifier {
@@ -48,7 +61,8 @@ class EmptyRisk extends RiskProfileNotifier {
 }
 
 void main() {
-  testWidgets('dashboard shows only cumulative totals at mobile width',
+  testWidgets(
+      'dashboard shows cumulative totals and supporting data at mobile width',
       (tester) async {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1;
@@ -62,9 +76,41 @@ void main() {
     expect(find.text('₹50,000'), findsOneWidget);
     expect(find.text('₹1,50,000'), findsOneWidget);
     expect(find.textContaining('Includes partial months'), findsOneWidget);
+    expect(find.text('Statement coverage'), findsOneWidget);
+    expect(
+        find.textContaining('Sep 2026 to Oct 2026 · 2 months'), findsOneWidget);
+    expect(find.text('Food & Dining'), findsOneWidget);
+    expect(find.text('Rent'), findsOneWidget);
+    expect(find.text('Shopping'), findsOneWidget);
+    expect(find.text('Transport'), findsOneWidget);
+    expect(find.text('₹20,000'), findsNWidgets(2));
+    expect(find.text('40.0%'), findsNWidgets(2));
+    expect(find.text('₹8,000'), findsOneWidget);
+    expect(find.text('16.0%'), findsOneWidget);
+    expect(find.text('2 transactions need review'), findsOneWidget);
     expect(find.text('Risk Profile'), findsNothing);
     expect(find.text('Priority Alerts'), findsNothing);
     expect(find.text('Safe to Spend'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('dashboard handles income-only data and no pending reviews',
+      (tester) async {
+    await tester.pumpWidget(ProviderScope(overrides: [
+      cumulativeReportProvider
+          .overrideWith((ref) async => MonthlyReport.fromJson({
+                'monthly': [
+                  {'month': '2026-11', 'total_income': 1000}
+                ],
+                'transactions_needing_review': 0,
+              })),
+    ], child: const MaterialApp(home: DashboardScreen())));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Nov 2026 · 1 month'), findsOneWidget);
+    expect(find.text('No spending categories to show yet.'), findsOneWidget);
+    expect(find.text('No transactions need review.'), findsOneWidget);
+    expect(find.text('Review transactions'), findsNothing);
+    expect(find.textContaining('NaN'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

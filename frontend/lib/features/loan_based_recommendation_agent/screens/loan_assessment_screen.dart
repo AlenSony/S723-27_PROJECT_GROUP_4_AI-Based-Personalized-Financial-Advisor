@@ -47,7 +47,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
     final textTheme = Theme.of(context).textTheme;
 
     return Scaffold(
-      backgroundColor: Colors.grey.shade50, // Clean light background
+      backgroundColor: AppColors.backgroundLight, // Clean light background
       appBar: AppBar(
         title: Text(
           'Loan Assessment',
@@ -86,15 +86,15 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
     // Shared input decoration
     final inputDecoration = InputDecoration(
       filled: true,
-      fillColor: Colors.grey.shade50,
+      fillColor: AppColors.backgroundLight,
       contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),
-        borderSide: BorderSide(color: Colors.grey.shade200),
+        borderSide: BorderSide(color: AppColors.borderLight),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),
-        borderSide: BorderSide(color: Colors.grey.shade200),
+        borderSide: BorderSide(color: AppColors.borderLight),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),
@@ -104,7 +104,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
         borderRadius: BorderRadius.circular(16),
         borderSide: BorderSide(color: AppColors.error.withValues(alpha: 0.5)),
       ),
-      labelStyle: TextStyle(color: Colors.grey.shade500, fontSize: 14),
+      labelStyle: TextStyle(color: AppColors.textMuted, fontSize: 14),
       floatingLabelStyle: const TextStyle(
         color: AppColors.primary, 
         fontSize: 14, 
@@ -124,7 +124,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
             offset: const Offset(0, 8),
           ),
         ],
-        border: Border.all(color: Colors.grey.shade100, width: 1.5),
+        border: Border.all(color: AppColors.surfaceSubtle, width: 1.5),
       ),
       child: Form(
         key: _formKey,
@@ -143,7 +143,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
             Text(
               'Enter loan details to see if you can comfortably afford it based on your actual income and expenses.',
               style: textTheme.bodyMedium?.copyWith(
-                color: Colors.grey.shade600,
+                color: AppColors.textSecondaryLight,
                 height: 1.4,
                 fontSize: 14,
               ),
@@ -255,7 +255,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
   Widget _buildInputIcon(IconData icon) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Icon(icon, size: 22, color: Colors.grey.shade400),
+      child: Icon(icon, size: 22, color: AppColors.textMuted),
     );
   }
 
@@ -319,21 +319,21 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: Colors.grey.shade100,
+                color: AppColors.surfaceSubtle,
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Colors.grey.shade200),
+                border: Border.all(color: AppColors.borderLight),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.info_outline_rounded, size: 20, color: Colors.grey.shade500),
+                  Icon(Icons.info_outline_rounded, size: 20, color: AppColors.textMuted),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
                       result.disclaimer,
                       style: TextStyle(
                         fontSize: 13,
-                        color: Colors.grey.shade600,
+                        color: AppColors.textSecondaryLight,
                         height: 1.4,
                       ),
                     ),
@@ -426,13 +426,13 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
             offset: const Offset(0, 4),
           ),
         ],
-        border: Border.all(color: Colors.grey.shade100, width: 1.5),
+        border: Border.all(color: AppColors.surfaceSubtle, width: 1.5),
       ),
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
           iconColor: AppColors.primary,
-          collapsedIconColor: Colors.grey.shade400,
+          collapsedIconColor: AppColors.textMuted,
           tilePadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
           title: const Text(
             'Show the Numbers',
@@ -449,7 +449,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
             _buildStatRow('Essential Monthly Expenses', evidence.essentialExpense),
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 16),
-              child: Divider(color: Colors.grey.shade100, height: 1),
+              child: Divider(color: AppColors.surfaceSubtle, height: 1),
             ),
             _buildStatRow('Hypothetical New EMI', evidence.hypotheticalEmi, isBold: true),
             _buildStatRow(
@@ -467,14 +467,14 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
                     'FOIR (Fixed Obligation to Income)',
                     style: TextStyle(
                       fontSize: 14,
-                      color: Colors.grey.shade600,
+                      color: AppColors.textSecondaryLight,
                       fontWeight: FontWeight.w500,
                     ),
                   ),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     decoration: BoxDecoration(
-                      color: Colors.grey.shade100,
+                      color: AppColors.surfaceSubtle,
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
@@ -506,7 +506,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
             label,
             style: TextStyle(
               fontSize: 14,
-              color: isBold ? AppColors.textPrimaryLight : Colors.grey.shade600,
+              color: isBold ? AppColors.textPrimaryLight : AppColors.textSecondaryLight,
               fontWeight: isBold ? FontWeight.w700 : FontWeight.w500,
             ),
           ),
@@ -534,9 +534,9 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           decoration: BoxDecoration(
-            color: Colors.grey.shade50,
+            color: AppColors.backgroundLight,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.grey.shade200, width: 1),
+            border: Border.all(color: AppColors.borderLight, width: 1),
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -544,7 +544,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
               Icon(
                 Icons.tune_rounded,
                 size: 16,
-                color: Colors.grey.shade400,
+                color: AppColors.textMuted,
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -552,7 +552,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
                   framing.framingHint,
                   style: TextStyle(
                     fontSize: 12.5,
-                    color: Colors.grey.shade600,
+                    color: AppColors.textSecondaryLight,
                     height: 1.5,
                     fontWeight: FontWeight.w400,
                     fontStyle: FontStyle.italic,

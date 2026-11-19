@@ -27,7 +27,7 @@ class FinancialSummaryScreen extends ConsumerWidget {
 
     if (summary == null || allMonths.isEmpty) {
       return Scaffold(
-        backgroundColor: Colors.grey.shade50, // Or AppColors.backgroundLight
+        backgroundColor: AppColors.backgroundLight, // Or AppColors.backgroundLight
         appBar: AppBar(
           title: const Text('Monthly Trends'),
           elevation: 0,
@@ -60,7 +60,7 @@ class FinancialSummaryScreen extends ConsumerWidget {
     }
 
     return Scaffold(
-      backgroundColor: Colors.grey.shade50, // Clean light background
+      backgroundColor: AppColors.backgroundLight, // Clean light background
       appBar: AppBar(
         title: Text(
           'Monthly Trends',
@@ -218,7 +218,7 @@ class _HeadlineStat extends StatelessWidget {
             offset: const Offset(0, 8),
           ),
         ],
-        border: Border.all(color: Colors.grey.shade100, width: 1.5),
+        border: Border.all(color: AppColors.surfaceSubtle, width: 1.5),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -235,7 +235,7 @@ class _HeadlineStat extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
-                    color: Colors.grey.shade600, // Modern secondary text
+                    color: AppColors.textSecondaryLight, // Modern secondary text
                   ),
                 ),
               ),

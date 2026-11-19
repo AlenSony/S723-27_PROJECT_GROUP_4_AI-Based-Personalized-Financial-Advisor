@@ -701,10 +701,10 @@ class _CandidateCard extends StatelessWidget {
                           padding: const EdgeInsets.symmetric(
                               horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
-                            color: Colors.grey.shade50,
+                            color: AppColors.backgroundLight,
                             borderRadius: BorderRadius.circular(6),
                             border:
-                                Border.all(color: Colors.grey.shade200),
+                                Border.all(color: AppColors.borderLight),
                           ),
                           child: Text(s,
                               style: const TextStyle(
@@ -766,7 +766,7 @@ class _OverviewSkeleton extends StatelessWidget {
     return Container(
       height: 130,
       decoration: BoxDecoration(
-        color: Colors.grey.shade100,
+        color: AppColors.surfaceSubtle,
         borderRadius: BorderRadius.circular(20),
       ),
       child: const Center(
@@ -821,7 +821,7 @@ class _CandidateSkeleton extends StatelessWidget {
       child: Container(
         height: 140,
         decoration: BoxDecoration(
-          color: Colors.grey.shade100,
+          color: AppColors.surfaceSubtle,
           borderRadius: BorderRadius.circular(16),
         ),
       ),

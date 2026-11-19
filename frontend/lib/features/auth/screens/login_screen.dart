@@ -44,15 +44,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     // Shared input decoration for a modern, clean look
     final inputDecoration = InputDecoration(
       filled: true,
-      fillColor: Colors.grey.shade50,
+      fillColor: AppColors.backgroundLight,
       contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),
-        borderSide: BorderSide(color: Colors.grey.shade200),
+        borderSide: BorderSide(color: AppColors.borderLight),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),
-        borderSide: BorderSide(color: Colors.grey.shade200),
+        borderSide: BorderSide(color: AppColors.borderLight),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),
@@ -63,14 +63,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         borderSide: BorderSide(color: AppColors.error.withValues(alpha: 0.5)),
       ),
       // Default label color when inactive
-      labelStyle: TextStyle(color: Colors.grey.shade600, fontSize: 14),
+      labelStyle: TextStyle(color: AppColors.textSecondaryLight, fontSize: 14),
       // Color when the text field is ACTIVE
       floatingLabelStyle: const TextStyle(
         color: AppColors.primary,
         fontSize: 14,
         fontWeight: FontWeight.w600,
       ),
-      hintStyle: TextStyle(color: Colors.grey.shade400, fontSize: 14),
+      hintStyle: TextStyle(color: AppColors.textMuted, fontSize: 14),
     );
 
     return Scaffold(
@@ -196,7 +196,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         prefixIcon: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           child: Icon(Icons.mail_outline_rounded,
-                              size: 22, color: Colors.grey.shade500),
+                              size: 22, color: AppColors.textMuted),
                         ),
                       ),
                       validator: (value) {
@@ -238,7 +238,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         prefixIcon: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           child: Icon(Icons.lock_outline_rounded,
-                              size: 22, color: Colors.grey.shade500),
+                              size: 22, color: AppColors.textMuted),
                         ),
                         suffixIcon: Padding(
                           padding: const EdgeInsets.only(right: 8),
@@ -248,7 +248,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   ? Icons.visibility_outlined
                                   : Icons.visibility_off_outlined,
                               size: 22,
-                              color: Colors.grey.shade500,
+                              color: AppColors.textMuted,
                             ),
                             onPressed: () {
                               setState(() {
@@ -308,7 +308,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         Text(
                           "Don't have an account?",
                           style: TextStyle(
-                            color: Colors.grey.shade600,
+                            color: AppColors.textSecondaryLight,
                             fontSize: 14,
                           ),
                         ),

@@ -53,7 +53,7 @@ class _RiskProfileSummaryCardState
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: Colors.grey.shade200, width: 1),
+          border: Border.all(color: AppColors.borderLight, width: 1),
         ),
         child: const Center(
           child: CircularProgressIndicator(
@@ -104,7 +104,7 @@ class _RiskProfileSummaryCardState
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: Colors.grey.shade200, width: 1),
+        border: Border.all(color: AppColors.borderLight, width: 1),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.03),
@@ -148,7 +148,7 @@ class _RiskProfileSummaryCardState
                       'Calibrate loan & investment advice',
                       style: TextStyle(
                         fontSize: 12,
-                        color: Colors.grey.shade600,
+                        color: AppColors.textSecondaryLight,
                       ),
                     ),
                   ],
@@ -161,7 +161,7 @@ class _RiskProfileSummaryCardState
             'Complete the 3-part questionnaire to receive tailored risk-aware financial guidance matching your psychological comfort and true capacity.',
             style: TextStyle(
               fontSize: 13,
-              color: Colors.grey.shade600,
+              color: AppColors.textSecondaryLight,
               height: 1.45,
             ),
           ),
@@ -249,7 +249,7 @@ class _RiskProfileSummaryCardState
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
-                        color: Colors.grey.shade500,
+                        color: AppColors.textMuted,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -297,7 +297,7 @@ class _RiskProfileSummaryCardState
                   _isExpanded
                       ? Icons.keyboard_arrow_up_rounded
                       : Icons.keyboard_arrow_down_rounded,
-                  color: Colors.grey.shade600,
+                  color: AppColors.textSecondaryLight,
                 ),
                 tooltip: _isExpanded ? 'Collapse' : 'Expand details',
               ),
@@ -394,9 +394,9 @@ class _RiskProfileSummaryCardState
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: Colors.grey.shade50,
+              color: AppColors.backgroundLight,
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: Colors.grey.shade200),
+              border: Border.all(color: AppColors.borderLight),
             ),
             child: Row(
               children: [
@@ -483,7 +483,7 @@ class _RiskProfileSummaryCardState
                 ),
                 Text(
                   'Source',
-                  style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+                  style: TextStyle(fontSize: 11, color: AppColors.textMuted),
                 ),
               ],
             ),
@@ -550,7 +550,7 @@ class _RiskProfileSummaryCardState
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
         children: [
-          Icon(icon, size: 16, color: Colors.grey.shade500),
+          Icon(icon, size: 16, color: AppColors.textMuted),
           const SizedBox(width: 8),
           Expanded(
             child: Text(

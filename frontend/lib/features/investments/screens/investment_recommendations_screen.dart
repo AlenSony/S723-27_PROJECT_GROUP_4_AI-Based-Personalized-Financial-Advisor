@@ -1,3 +1,6 @@
+import '../../../core/widgets/section_frame.dart';
+import '../../../core/constants/app_colors.dart';
+
 /// Screen showing personalized investment recommendations.
 ///
 /// Displays:
@@ -25,30 +28,24 @@ class InvestmentRecommendationsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final asyncRecs = ref.watch(recommendationsProvider);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(isSection ? 'Investments' : 'Personalized Recommendations'),
-        automaticallyImplyLeading: !isSection,
-        leading: isSection
-            ? null
-            : IconButton(
-                icon: const Icon(Icons.arrow_back),
-                onPressed: () => context.pop(),
-              ),
-        actions: [
-          TextButton.icon(
+    return SectionFrame(
+      title: isSection ? 'Investments' : 'Personalized recommendations',
+      eyebrow: 'Grow with intention',
+      description: 'A plan grounded in your finances and risk profile.',
+      showBack: !isSection,
+      actions: [
+        OutlinedButton.icon(
             onPressed: () => context.pushNamed('analysis'),
-            icon: const Icon(Icons.manage_search),
+            icon: const Icon(Icons.manage_search, size: 18),
             label: const Text('Explore market'),
-          ),
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: 'Refresh recommendations',
+            style: OutlinedButton.styleFrom(
+                minimumSize: const Size(48, 48), shape: const StadiumBorder())),
+        IconButton(
             onPressed: () => ref.invalidate(recommendationsProvider),
-          ),
-        ],
-      ),
-      body: asyncRecs.when(
+            icon: const Icon(Icons.refresh_rounded),
+            tooltip: 'Refresh recommendations'),
+      ],
+      child: asyncRecs.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) => _ErrorView(
           error: error.toString(),
@@ -83,7 +80,7 @@ class _ErrorView extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(Icons.error_outline, size: 48, color: Colors.red.shade400),
-            const SizedBox(height: 16),
+            const SizedBox(height: 24),
             Text(
               'Failed to load recommendations',
               style: Theme.of(context).textTheme.titleMedium,
@@ -94,7 +91,7 @@ class _ErrorView extends StatelessWidget {
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodySmall,
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 24),
             ElevatedButton.icon(
               onPressed: onRetry,
               icon: const Icon(Icons.refresh),
@@ -116,10 +113,11 @@ class _RecommendationsBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final asOfDt = DateTime.tryParse(data.scanCompletedAt ?? data.generatedAt ?? '');
+    final asOfDt =
+        DateTime.tryParse(data.scanCompletedAt ?? data.generatedAt ?? '');
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(24, 0, 24, 100),
       children: [
         Align(
           alignment: Alignment.centerRight,
@@ -140,16 +138,16 @@ class _RecommendationsBody extends StatelessWidget {
 
         // Surplus banner
         _SurplusBanner(surplus: data.surplus),
-        const SizedBox(height: 16),
+        const SizedBox(height: 24),
 
         // Market regime
         _RegimeCard(regime: data.regime),
-        const SizedBox(height: 16),
+        const SizedBox(height: 24),
 
         // Allocation chart
         if (data.allocation.allocations.isNotEmpty) ...[
           _AllocationSection(allocation: data.allocation),
-          const SizedBox(height: 16),
+          const SizedBox(height: 24),
         ],
 
         // Recommendations list
@@ -173,7 +171,8 @@ class _RecommendationsBody extends StatelessWidget {
               padding: const EdgeInsets.all(24),
               child: Column(
                 children: [
-                  Icon(Icons.inbox_outlined, size: 48, color: Colors.grey.shade400),
+                  Icon(Icons.inbox_outlined,
+                      size: 48, color: AppColors.textMuted),
                   const SizedBox(height: 12),
                   const Text('No recommendations available at this time.'),
                 ],
@@ -184,7 +183,7 @@ class _RecommendationsBody extends StatelessWidget {
 
         // Non-equity guidance
         if (data.nonEquityGuidance.isNotEmpty) ...[
-          const SizedBox(height: 16),
+          const SizedBox(height: 24),
           Text(
             'Non-Equity Guidance',
             style: Theme.of(context).textTheme.titleLarge?.copyWith(
@@ -202,7 +201,7 @@ class _RecommendationsBody extends StatelessWidget {
 
         // Narrative
         if (data.narrative.isNotEmpty) ...[
-          const SizedBox(height: 16),
+          const SizedBox(height: 24),
           Card(
             color: Theme.of(context).colorScheme.surfaceContainerHighest,
             child: Padding(
@@ -212,7 +211,8 @@ class _RecommendationsBody extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      Icon(Icons.auto_awesome, size: 20,
+                      Icon(Icons.auto_awesome,
+                          size: 20,
                           color: Theme.of(context).colorScheme.primary),
                       const SizedBox(width: 8),
                       Text('Analysis Summary',
@@ -230,11 +230,11 @@ class _RecommendationsBody extends StatelessWidget {
 
         // Disclaimer
         if (data.disclaimer.isNotEmpty) ...[
-          const SizedBox(height: 16),
+          const SizedBox(height: 24),
           Text(
             data.disclaimer,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Colors.grey.shade600,
+                  color: AppColors.textSecondaryLight,
                   fontStyle: FontStyle.italic,
                 ),
           ),
@@ -266,7 +266,8 @@ class _WarningsBanner extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Icon(Icons.warning_amber, size: 18, color: Colors.orange.shade700),
+                  Icon(Icons.warning_amber,
+                      size: 18, color: Colors.orange.shade700),
                   const SizedBox(width: 8),
                   Text('Notes',
                       style: TextStyle(
@@ -341,7 +342,8 @@ class _SurplusBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final hasPositiveSurplus = surplus.sufficientData && surplus.monthlySurplus > 0;
+    final hasPositiveSurplus =
+        surplus.sufficientData && surplus.monthlySurplus > 0;
 
     Color statusColor;
     IconData statusIcon;
@@ -369,8 +371,8 @@ class _SurplusBanner extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text('Monthly Investable Surplus',
-                style: theme.textTheme.titleSmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant)),
+                style: theme.textTheme.titleSmall
+                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
             const SizedBox(height: 4),
             Text(
               hasPositiveSurplus
@@ -395,8 +397,7 @@ class _SurplusBanner extends StatelessWidget {
                 Flexible(
                   child: Text(statusText,
                       style: theme.textTheme.bodySmall?.copyWith(
-                          color: statusColor,
-                          fontWeight: FontWeight.w600)),
+                          color: statusColor, fontWeight: FontWeight.w600)),
                 ),
                 if (surplus.emergencyMonthsCovered != null) ...[
                   const SizedBox(width: 8),
@@ -501,7 +502,9 @@ class _RegimeCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
                     children: [
                       Text('Market Regime: ',
                           style: Theme.of(context).textTheme.titleSmall),
@@ -543,10 +546,10 @@ class _AllocationSection extends StatelessWidget {
   const _AllocationSection({required this.allocation});
 
   static const _bucketColors = <String, Color>{
-    'Large-Cap Equity': Color(0xFF4CAF50),
-    'Mid/Small-Cap Equity': Color(0xFFFF9800),
-    'Debt/Fixed Income': Color(0xFF2196F3),
-    'Gold/Commodity': Color(0xFFFFD700),
+    'Large-Cap Equity': Color(0xFF7454B5),
+    'Mid/Small-Cap Equity': Color(0xFFA995E8),
+    'Debt/Fixed Income': Color(0xFF6E638B),
+    'Gold/Commodity': Color(0xFFC6B8DF),
   };
 
   @override
@@ -565,11 +568,12 @@ class _AllocationSection extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text('Recommended Allocation',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.bold)),
+                    style: theme.textTheme.titleSmall
+                        ?.copyWith(fontWeight: FontWeight.bold)),
                 if (isIllustrative)
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(
                       color: theme.colorScheme.secondaryContainer,
                       borderRadius: BorderRadius.circular(10),
@@ -601,8 +605,8 @@ class _AllocationSection extends StatelessWidget {
                 height: 24,
                 child: Row(
                   children: allocation.allocations.map((a) {
-                    final color = _bucketColors[a.assetClass] ??
-                        Colors.grey.shade400;
+                    final color =
+                        _bucketColors[a.assetClass] ?? AppColors.textMuted;
                     return Expanded(
                       flex: (a.weightPct * 10).round().clamp(1, 1000),
                       child: Container(color: color),
@@ -615,8 +619,7 @@ class _AllocationSection extends StatelessWidget {
 
             // Legend (high-contrast amounts; illustrative per ₹10,000 when surplus is 0)
             ...allocation.allocations.map((a) {
-              final color =
-                  _bucketColors[a.assetClass] ?? Colors.grey.shade400;
+              final color = _bucketColors[a.assetClass] ?? AppColors.textMuted;
               final shownAmount = isIllustrative
                   ? (baseAmount * a.weightPct / 100.0)
                   : a.monthlyAmount;
@@ -712,145 +715,146 @@ class _RecommendationCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-            // Header row
-            Row(
-              children: [
-                // Rank badge
-                Container(
-                  width: 28,
-                  height: 28,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.primary,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Text(
-                    '${rec.rank}',
-                    style: TextStyle(
-                      color: theme.colorScheme.onPrimary,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 13,
+              // Header row
+              Row(
+                children: [
+                  // Rank badge
+                  Container(
+                    width: 28,
+                    height: 28,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primary,
+                      borderRadius: BorderRadius.circular(14),
                     ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(rec.name,
-                          style: theme.textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w600)),
-                      Text(rec.symbol,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant)),
-                    ],
-                  ),
-                ),
-                // Suitability badge
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: sColor.withOpacity(0.15),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: sColor.withOpacity(0.4)),
-                  ),
-                  child: Text(_suitabilityLabel(),
+                    child: Text(
+                      '${rec.rank}',
                       style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: sColor)),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-
-            // Score row
-            Row(
-              children: [
-                _ScorePill(
-                  label: 'Personalized',
-                  value: rec.personalizedScore.toStringAsFixed(0),
-                  color: theme.colorScheme.primary,
-                ),
-                const SizedBox(width: 8),
-                if (rec.opportunityScore != null)
-                  _ScorePill(
-                    label: 'Opportunity',
-                    value: rec.opportunityScore!.toStringAsFixed(0),
-                    color: theme.colorScheme.tertiary,
-                  ),
-                const Spacer(),
-                if (rec.latestPrice != null)
-                  Text('₹${rec.latestPrice!.toStringAsFixed(2)}',
-                      style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w600)),
-                if (rec.priceChangePct != null) ...[
-                  const SizedBox(width: 6),
-                  Text(
-                    '${rec.priceChangePct! >= 0 ? '+' : ''}${rec.priceChangePct!.toStringAsFixed(1)}%',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: rec.priceChangePct! >= 0
-                          ? Colors.green
-                          : Colors.red,
+                        color: theme.colorScheme.onPrimary,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                      ),
                     ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(rec.name,
+                            style: theme.textTheme.titleSmall
+                                ?.copyWith(fontWeight: FontWeight.w600)),
+                        Text(rec.symbol,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant)),
+                      ],
+                    ),
+                  ),
+                  // Suitability badge
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: sColor.withOpacity(0.15),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: sColor.withOpacity(0.4)),
+                    ),
+                    child: Text(_suitabilityLabel(),
+                        style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: sColor)),
                   ),
                 ],
-              ],
-            ),
-
-            // Key signals
-            if (rec.keySignals.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 4,
-                runSpacing: 4,
-                children: rec.keySignals
-                    .take(3)
-                    .map((s) => Chip(
-                          label: Text(s, style: const TextStyle(fontSize: 10)),
-                          visualDensity: VisualDensity.compact,
-                          materialTapTargetSize:
-                              MaterialTapTargetSize.shrinkWrap,
-                          padding: EdgeInsets.zero,
-                        ))
-                    .toList(),
               ),
-            ],
+              const SizedBox(height: 10),
 
-            // Asset class + sector
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Row(
+              // Score row
+              Row(
                 children: [
-                  Icon(Icons.category, size: 14,
-                      color: theme.colorScheme.onSurfaceVariant),
-                  const SizedBox(width: 4),
-                  Text(rec.assetClassBucket,
-                      style: theme.textTheme.bodySmall),
-                  if (rec.sector != null) ...[
-                    const SizedBox(width: 12),
-                    Icon(Icons.domain, size: 14,
-                        color: theme.colorScheme.onSurfaceVariant),
-                    const SizedBox(width: 4),
-                    Flexible(
-                      child: Text(rec.sector!,
-                          style: theme.textTheme.bodySmall,
-                          overflow: TextOverflow.ellipsis),
+                  _ScorePill(
+                    label: 'Personalized',
+                    value: rec.personalizedScore.toStringAsFixed(0),
+                    color: theme.colorScheme.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  if (rec.opportunityScore != null)
+                    _ScorePill(
+                      label: 'Opportunity',
+                      value: rec.opportunityScore!.toStringAsFixed(0),
+                      color: theme.colorScheme.tertiary,
+                    ),
+                  const Spacer(),
+                  if (rec.latestPrice != null)
+                    Text('₹${rec.latestPrice!.toStringAsFixed(2)}',
+                        style: theme.textTheme.titleSmall
+                            ?.copyWith(fontWeight: FontWeight.w600)),
+                  if (rec.priceChangePct != null) ...[
+                    const SizedBox(width: 6),
+                    Text(
+                      '${rec.priceChangePct! >= 0 ? '+' : ''}${rec.priceChangePct!.toStringAsFixed(1)}%',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: rec.priceChangePct! >= 0
+                            ? Colors.green
+                            : Colors.red,
+                      ),
                     ),
                   ],
                 ],
               ),
-            ),
-          ],
+
+              // Key signals
+              if (rec.keySignals.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: rec.keySignals
+                      .take(3)
+                      .map((s) => Chip(
+                            label:
+                                Text(s, style: const TextStyle(fontSize: 10)),
+                            visualDensity: VisualDensity.compact,
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                            padding: EdgeInsets.zero,
+                          ))
+                      .toList(),
+                ),
+              ],
+
+              // Asset class + sector
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Row(
+                  children: [
+                    Icon(Icons.category,
+                        size: 14, color: theme.colorScheme.onSurfaceVariant),
+                    const SizedBox(width: 4),
+                    Text(rec.assetClassBucket,
+                        style: theme.textTheme.bodySmall),
+                    if (rec.sector != null) ...[
+                      const SizedBox(width: 12),
+                      Icon(Icons.domain,
+                          size: 14, color: theme.colorScheme.onSurfaceVariant),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(rec.sector!,
+                            style: theme.textTheme.bodySmall,
+                            overflow: TextOverflow.ellipsis),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
-    ),
-  );
-}
+    );
+  }
 }
 
 // ── Score pill widget ───────────────────────────────────────────────────────
@@ -888,14 +892,10 @@ class _ScorePill extends StatelessWidget {
         children: [
           Text('$label: ',
               style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: fgColor)),
+                  fontSize: 11, fontWeight: FontWeight.w600, color: fgColor)),
           Text('$value/100',
               style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                  color: fgColor)),
+                  fontSize: 11, fontWeight: FontWeight.w800, color: fgColor)),
         ],
       ),
     );

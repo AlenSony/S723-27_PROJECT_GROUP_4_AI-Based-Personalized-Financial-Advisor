@@ -219,6 +219,10 @@ class MonthlyReportResponse(BaseModel):
     recurring_income_sources: dict[str, dict]
 
 
+class CumulativeReportResponse(MonthlyReportResponse):
+    transactions_needing_review: int
+
+
 class FinancialSummaryResponse(BaseModel):
     monthly: list[MonthlySummary]
     transfer_payee_labels: dict[str, str]
@@ -672,12 +676,12 @@ def _fail_job(job_id: str, message: str) -> None:
 
 
 @router.get(
-    "/summary", response_model=MonthlyReportResponse,
+    "/summary", response_model=CumulativeReportResponse,
     summary="Cumulative monthly report from the user's deduplicated transactions",
 )
 async def get_cumulative_summary(
     current_user: UserOut = Depends(get_current_user),
-) -> MonthlyReportResponse:
+) -> CumulativeReportResponse:
     """Count each stored transaction once, regardless of its statement links.
 
     Uses the same income/expenditure contract as per-statement reports, with
@@ -685,7 +689,10 @@ async def get_cumulative_summary(
     Upload history pagination does not restrict this report.
     """
     transactions = await get_user_transactions(current_user.id)
-    return MonthlyReportResponse(**build_monthly_report(transactions))
+    return CumulativeReportResponse(
+        **build_monthly_report(transactions),
+        transactions_needing_review=sum(bool(t.get("needs_review")) for t in transactions),
+    )
 
 
 @router.post(
