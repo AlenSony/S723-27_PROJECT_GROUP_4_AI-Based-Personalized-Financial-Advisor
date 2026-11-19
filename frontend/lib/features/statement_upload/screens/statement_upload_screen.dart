@@ -36,7 +36,8 @@ class StatementUploadScreen extends ConsumerWidget {
           backgroundColor: Colors.transparent,
           surfaceTintColor: Colors.transparent,
           leading: IconButton(
-            icon: Icon(Icons.arrow_back_ios_new_rounded, size: 20, color: Colors.grey.shade700),
+            icon: Icon(Icons.arrow_back_ios_new_rounded,
+                size: 20, color: Colors.grey.shade700),
             onPressed: () {
               if (context.canPop()) {
                 context.pop();
@@ -54,7 +55,10 @@ class StatementUploadScreen extends ConsumerWidget {
           ),
           child: switch (state) {
             Idle() || FileSelected() => const _IdleBody(key: ValueKey('idle')),
-            Uploading() || Processing() => const ProcessingIndicator(key: ValueKey('processing')),
+            Uploading() => const ProcessingIndicator(
+                key: ValueKey('processing'), uploading: true),
+            Processing() =>
+              const ProcessingIndicator(key: ValueKey('processing')),
             Success(:final result) => CategoryBreakdownView(
                 key: const ValueKey('success'),
                 result: result,

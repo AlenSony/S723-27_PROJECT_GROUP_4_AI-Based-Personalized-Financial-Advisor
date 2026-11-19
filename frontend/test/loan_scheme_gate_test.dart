@@ -85,4 +85,54 @@ void main() {
     expect(response.verdict, 'consider_with_caution');
     expect(response.synthesis, contains('affordability threshold'));
   });
+
+  testWidgets(
+      'affordable offers keep the fee-aware order and flag partial costs',
+      (tester) async {
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        loanCapacityProvider.overrideWith((ref) async => null),
+        schemeCatalogueProvider.overrideWith((ref, type) async =>
+            SchemeRecommendationResponse.fromJson({'verdict': 'catalogue'})),
+        allSchemesProvider.overrideWith(
+            (ref, query) async => SchemeRecommendationResponse.fromJson({
+                  'verdict': 'recommended',
+                  'schemes': [
+                    {
+                      'product_name': 'Known fee offer',
+                      'interest_rate': 10,
+                      'emi': 4400,
+                      'processing_fee_amount': 500,
+                      'total_cost': 53300,
+                    },
+                    {
+                      'product_name': 'Unknown fee offer',
+                      'interest_rate': 8,
+                      'emi': 4300,
+                      'repayment_before_fees': 51600,
+                      'processing_fee_missing': true,
+                    },
+                  ],
+                })),
+      ],
+      child: const MaterialApp(home: LoansScreen()),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButton<double>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(formatINR(50000)).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButton<int>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('12 months').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Check affordability'));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('Known fee offer')).dy,
+        lessThan(tester.getTopLeft(find.text('Unknown fee offer')).dy));
+    expect(find.text('Processing fee unknown. Full cost unavailable.'),
+        findsOneWidget);
+    expect(find.text('Repayment before fees'), findsOneWidget);
+    expect(find.text('Repayment incl. processing fee'), findsOneWidget);
+  });
 }

@@ -81,6 +81,9 @@ def user_with_data(client, auth_headers, mongo_db, recent_complete_months):
             "month": month,
             "is_partial_month": False,
             "total_income": 75_000.0,
+            "loan_reliable_income": 65_000.0,
+            "loan_fixed_obligations": 8_000.0,
+            "loan_essential_expense": 20_000.0,
             "salary_income": 65_000.0,
             "other_income": 10_000.0,
             "total_essential": 20_000.0,
@@ -250,6 +253,9 @@ def user_with_data_and_profile(client, auth_headers, mongo_db, recent_complete_m
             "month": month,
             "is_partial_month": False,
             "total_income": 75_000.0,
+            "loan_reliable_income": 65_000.0,
+            "loan_fixed_obligations": 8_000.0,
+            "loan_essential_expense": 20_000.0,
             "salary_income": 65_000.0,
             "other_income": 10_000.0,
             "total_essential": 20_000.0,
@@ -342,6 +348,7 @@ class TestSchemesEndpoint:
             "product_name": "DriveEasy Car Loan",
             "interest_rate_min": 7.5,
             "interest_rate_max": 8.5,
+            "processing_fee_type": "waived",
             "min_income_monthly": 10000,
             "special_features": ["Zero processing fee"]
         }))
@@ -360,5 +367,51 @@ class TestSchemesEndpoint:
         assert scheme["product_name"] == "DriveEasy Car Loan"
         assert scheme["emi"] > 0
         assert scheme["total_cost"] > 0
+        assert scheme["processing_fee_amount"] == 0
+        assert scheme["processing_fee_missing"] is False
+        assert scheme["total_cost"] == scheme["repayment_before_fees"]
         assert scheme["reason_for_recommendation"] is None
 
+
+
+@pytest.mark.anyio
+async def test_legacy_months_use_confirmed_income_and_count_emis_once(
+    client, auth_headers, registered_user, mongo_db, recent_complete_months,
+):
+    from bson import ObjectId
+
+    uid = ObjectId(registered_user[0]["id"])
+    months = recent_complete_months[-3:]
+    await mongo_db.monthly_summaries.insert_many([
+        {"user_id": uid, "month": month, "is_partial_month": False,
+         "total_income": 90_000, "total_essential": 28_000, "total_recurring_obligation": 0}
+        for month in months
+    ])
+    activity = [
+        ("salary", "Salary/Income", "rule", 50_000, False, None),
+        ("recurring", "Transfer", "rule", 10_000, False, "Recurring Income"),
+        ("guessed", "Salary/Income", "llm_fallback", 15_000, False, None),
+        ("deposit", "Cash Deposit", "rule", 5000, False, None),
+        ("reversal", "UPI Reversal", "rule", 1000, False, None),
+        ("interest", "Interest & Cashback", "rule", 100, False, None),
+        ("unclear", "Transfer", "rule", 10_000, False, None),
+        ("emi", "Loan/EMI", "rule", 8000, True, None),
+        ("groceries", "Groceries", "rule", 20_000, True, None),
+    ]
+    await mongo_db.transactions.insert_many([
+        {"_id": f"{month}-{key}", "user_id": uid, "date": f"{month}-05",
+         "category": category, "source": source, "amount": amount, "is_expense": debit,
+         "manual_category": manual}
+        for month in months for key, category, source, amount, debit, manual in activity
+    ])
+    response = client.post("/loan-recommendation/assess", headers=auth_headers, json={
+        "loan_amount": 60_000, "annual_interest_rate": 0, "tenure_months": 12,
+    })
+    assert response.status_code == 200, response.text
+    result = response.json()
+    evidence = result["evidence"]
+    assert evidence["monthly_reliable_income"] == 60_000
+    assert evidence["existing_fixed_obligations"] == 8000
+    assert evidence["essential_expense"] == 20_000
+    assert result["disposable_income_after_loan"] == 27_000
+    assert result["foir"] == pytest.approx(13_000 / 60_000, abs=0.0001)

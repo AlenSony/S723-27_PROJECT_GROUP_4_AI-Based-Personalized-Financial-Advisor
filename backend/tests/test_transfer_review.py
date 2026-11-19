@@ -115,3 +115,50 @@ async def test_upload_matches_existing_counterpart_and_preserves_corrections(mon
     assert len(rows) == 2
     assert rows[0]['category'] == 'Rent'
     assert not any(t['is_internal_transfer'] for t in rows)
+
+
+@pytest.mark.anyio
+async def test_grouped_review_pages_and_batch_correction(client, auth_headers, registered_user, mongo_db, monkeypatch):
+    uid = ObjectId(registered_user[0]['id'])
+    base = {
+        'category': 'Transfer', 'amount': 100, 'user_id': uid,
+        'description': 'UPI/DR/123456789012/Sample Person/BANK/sample@upi/Paid',
+        'is_expense': True,
+    }
+    await mongo_db.transactions.insert_many([
+        {**base, '_id': 'new-debit', 'date': '2026-10-05'},
+        {**base, '_id': 'credit', 'date': '2026-10-04', 'is_expense': False,
+         'description': base['description'].replace('/DR/', '/CR/')},
+        {**base, '_id': 'old-debit', 'date': '2026-09-01'},
+        {**base, '_id': 'foreign', 'date': '2026-10-06', 'user_id': ObjectId()},
+    ])
+    first = client.get('/transactions/review?group_upi=true&limit=1', headers=auth_headers).json()
+    assert first['unit_total'] == 2 and first['total'] == 3
+    assert [row['transaction_id'] for row in first['transactions']] == ['new-debit', 'old-debit']
+    assert first['transactions'][0]['review_payee_label'] == 'Sample Person'
+    second = client.get('/transactions/review?group_upi=true&limit=1&offset=1', headers=auth_headers).json()
+    assert [row['transaction_id'] for row in second['transactions']] == ['credit']
+
+    from app.services.transaction_review_service import refresh_review_dependents
+    refresh = AsyncMock(wraps=refresh_review_dependents)
+    monkeypatch.setattr('app.services.transaction_review_service.refresh_review_dependents', refresh)
+    monkeypatch.setattr('app.api.routes.risk_profile.recompute_profile_from_statements', AsyncMock())
+    def correct(ids, category='Rent'):
+        return client.post('/transactions/categorize/correct-batch', headers=auth_headers, json={
+            'changes': [{'transaction_id': id, 'corrected_category': category} for id in ids],
+        })
+    assert correct(['new-debit', 'foreign']).status_code == 404
+    assert 'manual_category' not in await mongo_db.transactions.find_one({'_id': 'new-debit'})
+    assert correct(['new-debit', 'old-debit']).json()['count'] == 2
+    assert refresh.await_count == 1
+    assert await mongo_db.transactions.count_documents({'user_id': uid, 'manual_category': 'Rent'}) == 2
+    assert client.get('/transactions/review?group_upi=true', headers=auth_headers).json()['total'] == 1
+    report = client.get('/statements/summary', headers=auth_headers).json()
+    assert report['monthly'][-1]['expenditure_by_category'] == {'Rent': 100}
+    assert report['monthly'][-1]['total_income'] == 0
+    assert correct(['credit'], 'Salary/Income').status_code == 200
+    report = client.get('/statements/summary', headers=auth_headers).json()
+    assert report['monthly'][-1]['total_income'] == 100
+    overview = client.get('/auth/me/financial-overview', headers=auth_headers).json()
+    assert overview['monthly'][-1]['total_income'] == 100
+    assert overview['monthly'][-1]['total_essential'] == 100

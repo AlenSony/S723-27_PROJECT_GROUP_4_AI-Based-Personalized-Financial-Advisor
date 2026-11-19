@@ -24,6 +24,10 @@ from .rules import get_financial_role
 
 logger = logging.getLogger(__name__)
 
+LOAN_SUMMARY_FIELDS = (
+    "loan_reliable_income", "loan_fixed_obligations", "loan_essential_expense",
+)
+
 # BUCKET_MAP removed in favor of single-source-of-truth get_financial_role() in rules.py
 
 
@@ -200,6 +204,9 @@ def compute_monthly_summary(
         total_social_transfer = 0.0
         total_unclassified_cash = 0.0
         total_unclassified = 0.0
+        loan_reliable_income = 0.0
+        existing_emi = 0.0
+        essential_excluding_emi = 0.0
 
         for txn in month_txns:
             bucket = bucket_for_transaction(txn, transfer_labels)
@@ -210,6 +217,11 @@ def compute_monthly_summary(
                 # Only count credit-side for income.
                 if not is_expense:
                     total_income += amount
+                    if txn.get("category") in {"Salary/Income", "Recurring Income"} and (
+                        txn.get("manual_category") == txn.get("category")
+                        or txn.get("source") in {"rule", "user_correction"}
+                    ):
+                        loan_reliable_income += amount
             elif bucket == "Recurring Income (Transfer)":
                 # Transfer-based income: credit-side only.
                 if not is_expense:
@@ -226,6 +238,11 @@ def compute_monthly_summary(
                     total_savings_credit += amount
             elif bucket == "Essential":
                 # Debits = spending; credits = refunds/reversals.
+                if txn.get("category") == "Loan/EMI":
+                    if is_expense:
+                        existing_emi += amount
+                else:
+                    essential_excluding_emi += amount if is_expense else -amount
                 if is_expense:
                     total_essential += amount
                 else:
@@ -292,6 +309,9 @@ def compute_monthly_summary(
             "month": month_key,
             "is_partial_month": month_key in partial_months,
             "total_income": round(total_income, 2),
+            "loan_reliable_income": round(loan_reliable_income, 2),
+            "loan_fixed_obligations": round(existing_emi + total_recurring_obligation, 2),
+            "loan_essential_expense": round(max(essential_excluding_emi, 0.0), 2),
             "total_savings": round(total_savings, 2),
             "total_essential": round(total_essential, 2),
             "total_discretionary": round(total_discretionary, 2),
@@ -329,9 +349,12 @@ def build_financial_summary(transactions: list[dict]) -> dict:
     """
     transfer_txns = [t for t in transactions if t.get("category") == "Transfer"]
     transfer_labels = classify_transfer_payees(transfer_txns)
-    monthly = compute_monthly_summary(transactions)
+    monthly = compute_monthly_summary(transactions, transfer_payee_labels=transfer_labels)
 
     return {
-        "monthly": monthly,
+        "monthly": [
+            {key: value for key, value in row.items() if key not in LOAN_SUMMARY_FIELDS}
+            for row in monthly
+        ],
         "transfer_payee_labels": transfer_labels,
     }

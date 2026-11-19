@@ -61,6 +61,7 @@ class LoanAssessResponse {
     required this.disclaimer,
     required this.isInsufficientData,
     this.framing,
+    this.message,
   });
 
   final double emi;
@@ -71,6 +72,7 @@ class LoanAssessResponse {
   final String disclaimer;
   final bool isInsufficientData;
   final FramingOut? framing;
+  final String? message;
 
   factory LoanAssessResponse.fromJson(Map<String, dynamic> json) {
     final verdict = json['verdict'] as String? ?? '';
@@ -84,6 +86,7 @@ class LoanAssessResponse {
       evidence: json['evidence'] != null ? EvidenceOut.fromJson(json['evidence'] as Map<String, dynamic>) : null,
       disclaimer: json['disclaimer'] as String? ?? '',
       isInsufficientData: isInsufficient,
+      message: json['message'] as String?,
       framing: json['framing'] != null ? FramingOut.fromJson(json['framing'] as Map<String, dynamic>) : null,
     );
   }
@@ -123,11 +126,13 @@ class LoanCapacityResponse {
     this.scenarios = const [],
     required this.disclaimer,
     required this.isInsufficientData,
+    this.message,
   });
 
   final List<CapacityScenario> scenarios;
   final String disclaimer;
   final bool isInsufficientData;
+  final String? message;
 
   factory LoanCapacityResponse.fromJson(Map<String, dynamic> json) {
     final verdict = json['verdict'] as String?;
@@ -140,6 +145,7 @@ class LoanCapacityResponse {
           const [],
       disclaimer: json['disclaimer'] as String? ?? '',
       isInsufficientData: isInsufficient,
+      message: json['message'] as String?,
     );
   }
 }

@@ -4,7 +4,7 @@ from typing import Optional, Dict, Any, List
 import inspect
 import re
 
-from app.db.monthly_summaries_repository import get_monthly_summaries
+from app.db.monthly_summaries_repository import get_loan_monthly_summaries, get_monthly_summaries
 from app.db.transactions_repository import get_user_transactions
 from app.db.risk_profile_repository import get_current_risk_profile
 from app.db.spending_analysis_repository import get_user_budget_caps
@@ -151,7 +151,7 @@ async def assess_loan_affordability_tool(
     tenure_months: int
 ) -> dict:
     """Assess whether a hypothetical loan is affordable given the user's income and obligations."""
-    summaries = await get_monthly_summaries(user_id)
+    summaries = await get_loan_monthly_summaries(user_id)
     financials = _extract_user_financials(summaries)
     
     if financials["complete_month_count"] < 3: # MIN_COMPLETE_MONTHS
@@ -208,7 +208,7 @@ ASSESS_LOAN_AFFORDABILITY_SCHEMA = {
 
 async def get_max_safe_loan(user_id: str, annual_interest_rate: float, tenure_months: int, target_foir: Optional[float] = None) -> dict:
     """Compute the maximum loan principal that keeps the user's FOIR at a safe level."""
-    summaries = await get_monthly_summaries(user_id)
+    summaries = await get_loan_monthly_summaries(user_id)
     financials = _extract_user_financials(summaries)
     
     if financials["complete_month_count"] < 3: # MIN_COMPLETE_MONTHS
@@ -217,6 +217,12 @@ async def get_max_safe_loan(user_id: str, annual_interest_rate: float, tenure_mo
             "reason": f"Need at least 3 usable complete months within the last six completed calendar months for borrowing capacity estimates. Found {financials['complete_month_count']}."
         }
         
+    if financials["monthly_reliable_income"] <= 0:
+        return {
+            "insufficient_data": True,
+            "reason": "No confirmed salary or recurring income was found in the recent complete months.",
+        }
+
     result = max_safe_loan_amount(
         monthly_reliable_income=financials["monthly_reliable_income"],
         existing_fixed_obligations=financials["existing_fixed_obligations"],
@@ -264,7 +270,7 @@ GET_LOAN_SCHEMES_SCHEMA = {
     "type": "function",
     "function": {
         "name": "get_loan_schemes_tool",
-        "description": "Get indicative loan schemes for the requested amount and tenure. The tool enforces income/history, FOIR and disposable-income checks itself; only recommended affordability verdicts return schemes. Explain an empty result using its verdict and reason.",
+        "description": "Get indicative loan schemes for the requested amount and tenure. The tool checks affordability itself and ranks by repayment including calculable processing fees. Keep its order and flag processing_fee_missing; repayment_before_fees is an incomplete cost. Explain an empty result using its verdict and reason.",
         "parameters": {
             "type": "object",
             "properties": {

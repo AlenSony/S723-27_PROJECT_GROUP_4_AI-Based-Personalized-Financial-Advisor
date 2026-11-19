@@ -22,7 +22,7 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
   double? _selectedAmount;
   int? _selectedTenure;
   bool _showRecommendations = false;
-  String _selectedSort = 'rate'; // 'rate' or 'emi'
+  String _selectedSort = 'cost';
 
   @override
   Widget build(BuildContext context) {
@@ -211,19 +211,26 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
                       .primary, // For the selected item shown on the screen
                 ),
                 selectedItemBuilder: (BuildContext context) {
-                  return ['rate', 'emi'].map((String value) {
+                  return ['cost', 'rate', 'emi'].map((String value) {
                     return Container(
                       alignment: Alignment.centerLeft,
                       child: Text(
-                        value == 'rate'
-                            ? 'Rate (Low to High)'
-                            : 'EMI (Low to High)',
+                        switch (value) {
+                          'rate' => 'Rate (Low to High)',
+                          'emi' => 'EMI (Low to High)',
+                          _ => 'Repayment cost',
+                        },
                         style: const TextStyle(color: AppColors.primary),
                       ),
                     );
                   }).toList();
                 },
                 items: const [
+                  DropdownMenuItem(
+                    value: 'cost',
+                    child: Text('Repayment cost',
+                        style: TextStyle(color: Colors.white)),
+                  ),
                   DropdownMenuItem(
                     value: 'rate',
                     child: Text('Rate (Low to High)',
@@ -335,15 +342,14 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
         }
 
         final sortedSchemes = List<RecommendedScheme>.from(response.schemes);
-        sortedSchemes.sort((a, b) {
-          if (_selectedSort == 'rate') {
-            return (a.interestRate ?? double.infinity)
-                .compareTo(b.interestRate ?? double.infinity);
-          } else {
-            return (a.emi ?? double.infinity)
-                .compareTo(b.emi ?? double.infinity);
-          }
-        });
+        // The server's default order compares known totals and places offers
+        // with missing fees afterward. Rate and EMI are optional user sorts.
+        if (_selectedSort != 'cost') {
+          double sortValue(RecommendedScheme scheme) =>
+              (_selectedSort == 'rate' ? scheme.interestRate : scheme.emi) ??
+              double.infinity;
+          sortedSchemes.sort((a, b) => sortValue(a).compareTo(sortValue(b)));
+        }
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -378,6 +384,7 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
 
   Widget _buildSchemeCard(RecommendedScheme scheme) {
     final theme = Theme.of(context);
+    final repayment = scheme.totalCost ?? scheme.repaymentBeforeFees;
     return Padding(
         padding: const EdgeInsets.only(bottom: 20),
         child: DashboardPanel(
@@ -396,7 +403,7 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
                           ? 'Rate not published'
                           : scheme.interestRate.toString() + '% p.a.',
                       style: theme.textTheme.titleMedium),
-                  if (scheme.emi != null && scheme.totalCost != null) ...[
+                  if (scheme.emi != null && repayment != null) ...[
                     const SizedBox(height: 24),
                     Wrap(spacing: 40, runSpacing: 16, children: [
                       Column(
@@ -411,13 +418,26 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
                       Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('Total Cost',
+                            Text(
+                                scheme.processingFeeMissing
+                                    ? 'Repayment before fees'
+                                    : 'Repayment incl. processing fee',
                                 style: theme.textTheme.bodySmall),
                             const SizedBox(height: 6),
-                            Text(formatINR(scheme.totalCost!),
+                            Text(formatINR(repayment),
                                 style: theme.textTheme.titleLarge)
                           ]),
                     ]),
+                    if (scheme.processingFeeMissing ||
+                        scheme.processingFeeAmount != null) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        scheme.processingFeeMissing
+                            ? 'Processing fee unknown. Full cost unavailable.'
+                            : 'Processing fee ${formatINR(scheme.processingFeeAmount!)}',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
                   ],
                   if (scheme.reasonForRecommendation.isNotEmpty) ...[
                     const SizedBox(height: 20),

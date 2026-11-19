@@ -14,11 +14,14 @@ avoid leaking account existence.
 """
 
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from bson import ObjectId
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from pydantic import BaseModel, Field, field_validator
+from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from app.core.security import (
@@ -150,8 +153,36 @@ async def me(current_user: UserOut = Depends(get_current_user)):
     return current_user
 
 class UserUpdate(BaseModel):
-    name: Optional[str] = None
+    name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    email: Optional[str] = Field(default=None, max_length=254)
+    current_password: Optional[str] = None
     current_balance_override: Optional[float] = None
+
+    @field_validator("name", "email", mode="before")
+    @classmethod
+    def trim_details(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
+            raise ValueError("A valid email address is required.")
+        return value.lower()
+
+
+class AccountRemoval(BaseModel):
+    current_password: str
+
+
+async def _require_password(user_id: str, password: str | None) -> dict:
+    doc = await get_database().users.find_one({"_id": ObjectId(user_id)})
+    if not doc or not password or not verify_password(password, doc["hashed_password"]):
+        raise HTTPException(403, "Enter your correct current password.")
+    return doc
+
 
 @router.patch(
     "/me",
@@ -165,23 +196,45 @@ async def update_me(
     """Update user profile fields."""
     db = get_database()
     update_data = {}
+    selector = {"_id": ObjectId(current_user.id)}
     
     if payload.name is not None:
         update_data["name"] = payload.name
+    if payload.email is not None and payload.email != current_user.email:
+        doc = await _require_password(current_user.id, payload.current_password)
+        selector["hashed_password"] = doc["hashed_password"]
+        update_data["email"] = payload.email
         
     # We allow explicit None to clear the override
     if "current_balance_override" in payload.model_fields_set:
         update_data["current_balance_override"] = payload.current_balance_override
         
-    if update_data:
-        from bson import ObjectId
-        await db.users.update_one(
-            {"_id": ObjectId(current_user.id)},
-            {"$set": update_data}
+    try:
+        updated_doc = (
+            await db.users.find_one_and_update(
+                selector, {"$set": update_data}, return_document=ReturnDocument.AFTER
+            )
+            if update_data else await db.users.find_one(selector)
         )
-        
-    updated_doc = await db.users.find_one({"_id": ObjectId(current_user.id)})
+    except DuplicateKeyError:
+        raise HTTPException(409, "An account with this email address already exists.")
+    if not updated_doc:
+        raise HTTPException(404, "Account not found.")
     return user_doc_to_out(updated_doc)
+
+
+@router.delete("/me", status_code=204, response_class=Response)
+async def delete_me(
+    payload: AccountRemoval, current_user: UserOut = Depends(get_current_user)
+):
+    """Remove the sign-in account and its profile details."""
+    doc = await _require_password(current_user.id, payload.current_password)
+    result = await get_database().users.delete_one(
+        {"_id": doc["_id"], "hashed_password": doc["hashed_password"]}
+    )
+    if not result.deleted_count:
+        raise HTTPException(409, "Account changed. Please try again.")
+    return Response(status_code=204)
 # ── GET /auth/me/financial-overview ──────────────────────────────────────────
 
 

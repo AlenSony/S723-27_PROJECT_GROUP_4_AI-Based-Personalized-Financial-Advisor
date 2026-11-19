@@ -331,6 +331,22 @@ class TestNonTransactionFiltering:
         assert len(transactions) == 1
         assert "UPI Payment" in transactions[0]["description"]
 
+    def test_dated_credits_survive_text_filters_but_balance_only_rows_do_not(self):
+        rows = [
+            ["Date", "Description", "Debit", "Credit", "Balance"],
+            ["01/06/2026", "INTEREST CREDIT", "-", "26.00", "1,026.00"],
+            ["01/06/2026", "Balance", "-", "-", "1,026.00"],
+            ["02/06/2026", "Cash deposit at branch", "-", "5,300.00", "6,326.00"],
+            ["02/06/2026", "Page 2", "0.00", "0.00", "6,326.00"],
+        ]
+        col_map = detect_header(rows)
+        transactions, _ = parse_rows(rows[1:], col_map)
+
+        assert [(t["description"], t["credit_amount"]) for t in transactions] == [
+            ("INTEREST CREDIT", 26.0),
+            ("Cash deposit at branch", 5300.0),
+        ]
+
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # Payee Extraction Tests

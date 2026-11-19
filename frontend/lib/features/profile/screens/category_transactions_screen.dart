@@ -2,11 +2,14 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/utils/currency_formatter.dart';
+import '../../monthly_report/widgets/statement_months.dart' show monthLabel;
 import '../providers/category_transactions_provider.dart';
 
 class CategoryTransactionsScreen extends ConsumerStatefulWidget {
-  const CategoryTransactionsScreen({super.key, required this.category});
+  const CategoryTransactionsScreen(
+      {super.key, required this.category, this.month});
   final String category;
+  final String? month;
 
   @override
   ConsumerState<CategoryTransactionsScreen> createState() =>
@@ -19,7 +22,8 @@ class _CategoryTransactionsScreenState
 
   @override
   Widget build(BuildContext context) {
-    final page = (category: widget.category, offset: _offset);
+    final month = widget.month;
+    final page = (category: widget.category, offset: _offset, month: month);
     final provider = categoryTransactionsProvider(page);
     final transactions = ref.watch(provider);
     return Scaffold(
@@ -46,7 +50,9 @@ class _CategoryTransactionsScreenState
           return Column(children: [
             Padding(
                 padding: const EdgeInsets.all(16),
-                child: Text('$total transactions across all your statements')),
+                child: Text(month == null
+                    ? '$total transactions across all your statements'
+                    : '$total transactions · ${monthLabel(month)}')),
             Expanded(
                 child: RefreshIndicator(
               onRefresh: () async {

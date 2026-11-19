@@ -30,6 +30,55 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.db.mongo import get_database
 
+
+def test_only_upi_debit_with_purpose_memo_reaches_fallback(monkeypatch, mock_categorizer):
+    import pandas as pd
+    from app.api.routes import statements
+
+    provider = MagicMock()
+    provider.categorize.return_value = {"category": "Food & Delivery", "confidence": 0.95}
+    monkeypatch.setattr(statements, "get_llm_fallback_provider", lambda: provider)
+    mock_categorizer.categorize.return_value = {
+        "category": "Transfer", "source": "rule", "confidence": 1.0,
+    }
+    entries = [
+        ("DR", "lunch contribution order 123456", 100, 0),
+        ("DR", "Paid", 100, 0),
+        ("CR", "lunch contribution", 0, 100),
+    ]
+    df = pd.DataFrame([
+        {"description": f"UPI/{direction}/123456789012/Person/BANK/private@upi/{memo}",
+         "transaction_date": "2026-06-01", "payee_id": "private@upi",
+         "debit_amount": debit, "credit_amount": credit}
+        for direction, memo, debit, credit in entries
+    ])
+    result = statements._categorize(df, "upi-memo")
+    assert result["category"].tolist() == ["Food & Delivery", "Transfer", "Transfer"]
+    provider.categorize.assert_called_once()
+    assert provider.categorize.call_args.kwargs["memo"] == "lunch contribution order"
+    assert provider.categorize.call_args.kwargs["upi_debit"] is True
+
+
+@pytest.mark.parametrize("category", ["Cash Deposit", "UPI Reversal"])
+def test_non_income_credits_stay_visible_without_inflating_income(category):
+    from app.api.routes.statements import _build_result
+
+    transactions = [
+        {"date": f"2026-0{month}-05", "description": category,
+         "category": category, "amount": 1000.0, "is_expense": False, "payee_id": "test-payee"}
+        for month in (4, 5, 6)
+    ]
+    transactions.append(
+        {"date": "2026-06-05", "description": "Interest credit",
+         "category": "Interest & Cashback", "amount": 25.0, "is_expense": False}
+    )
+    result = _build_result(transactions)
+    assert len(result["transactions"]) == 4
+    assert result["total_income"] == 25.0
+    monthly = result["monthly_report"]
+    assert sum(row["total_income"] for row in monthly["monthly"]) == 25.0
+    assert monthly["recurring_income_sources"] == {}
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

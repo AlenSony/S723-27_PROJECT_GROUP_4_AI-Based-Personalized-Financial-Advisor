@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,7 +12,9 @@ import 'package:frontend/core/providers/financial_data_provider.dart';
 import 'package:frontend/core/storage/secure_storage.dart';
 import 'package:frontend/features/auth/providers/auth_provider.dart';
 import 'package:frontend/features/dashboard/providers/dashboard_provider.dart';
+import 'package:frontend/features/financial_summary/providers/financial_summary_provider.dart';
 import 'package:frontend/features/profile/providers/profile_provider.dart';
+import 'package:frontend/features/profile/screens/transaction_review_screen.dart';
 import 'package:frontend/features/statement_upload/providers/statement_upload_provider.dart';
 import 'package:frontend/routes/app_router.dart';
 
@@ -19,10 +22,41 @@ class FakeApiClient implements ApiClient {
   final calls = <String>[];
   String email = '';
   Completer<Map<String, dynamic>>? pendingResult;
+  bool reviewScenario = false;
+  bool correctedCredit = false;
 
   @override
   Future<Map<String, dynamic>> get(String path) async {
     calls.add(path);
+    if (reviewScenario && path.startsWith('/transactions/review')) {
+      return {
+        'total': correctedCredit ? 0 : 1,
+        'categories': ['Transfer', 'Salary/Income'],
+        'transactions': [
+          if (!correctedCredit)
+            {
+              'transaction_id': 'credit',
+              'description': 'Pending credit',
+              'is_expense': false,
+              'category': 'Transfer',
+              'amount': 900,
+            },
+        ],
+      };
+    }
+    if (reviewScenario &&
+        (path == '/statements/summary' ||
+            path == '/auth/me/financial-overview')) {
+      return {
+        'monthly': [
+          {
+            'month': '2026-10',
+            'total_income': correctedCredit ? 900 : 0,
+            'net': 125
+          },
+        ],
+      };
+    }
     if (path.contains('/status/')) return {'status': 'done'};
     if (path.contains('/result/')) {
       return pendingResult?.future ?? Future.value(<String, dynamic>{});
@@ -34,6 +68,13 @@ class FakeApiClient implements ApiClient {
   Future<Map<String, dynamic>> post(String path,
       {Map<String, dynamic>? data}) async {
     calls.add(path);
+    if (reviewScenario && path == '/transactions/categorize/correct-batch') {
+      expect(data?['changes'], [
+        {'transaction_id': 'credit', 'corrected_category': 'Salary/Income'},
+      ]);
+      correctedCredit = true;
+      return {'status': 'recorded', 'count': 1};
+    }
     if (path == '/auth/login') {
       email = data!['email'] as String;
       return {
@@ -74,6 +115,51 @@ void main() {
 
   Future<void> login([String email = 'one@example.com']) =>
       container.read(authProvider.notifier).login(email, 'password123');
+
+  testWidgets(
+      'saving review refreshes overall and monthly totals before leaving',
+      (tester) async {
+    api.reviewScenario = true;
+    await login();
+    container.listen(cumulativeReportProvider, (_, __) {});
+    container.listen(monthlySummariesProvider, (_, __) {});
+    expect(
+        (await container.read(cumulativeReportProvider.future))
+            .monthly
+            .single
+            .totalIncome,
+        0);
+    expect(
+        (await container.read(monthlySummariesProvider.future))
+            .single
+            .totalIncome,
+        0);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: const MaterialApp(home: TransactionReviewScreen()),
+    ));
+    await tester.pumpAndSettle();
+    final picker = find.byKey(const ValueKey('category-credit'));
+    await tester.ensureVisible(picker);
+    await tester.pumpAndSettle();
+    await tester.tap(picker);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Salary/Income').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save changes (1)'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TransactionReviewScreen), findsOneWidget);
+    expect(
+        (await container.read(cumulativeReportProvider.future))
+            .monthly
+            .single
+            .totalIncome,
+        900);
+    final monthly =
+        (await container.read(monthlySummariesProvider.future)).single;
+    expect(monthly.totalIncome, 900);
+    expect(monthly.netExpense, 125);
+  });
 
   test('cumulative dashboard reloads on session and financial changes',
       () async {

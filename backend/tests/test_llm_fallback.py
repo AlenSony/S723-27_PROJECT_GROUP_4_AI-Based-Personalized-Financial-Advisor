@@ -69,6 +69,29 @@ def create_raw_mock_response(content_str: str):
     return mock_resp
 
 
+@pytest.mark.parametrize(("evidence", "confidence", "expected"), [
+    ("lunch contribution", 0.95, "Food & Delivery"),
+    ("recurs at lunchtime", 0.95, "Transfer"),
+    ("lunch contribution", 0.5, "Transfer"),
+])
+def test_upi_fallback_requires_memo_evidence(provider, known_categories, evidence, confidence, expected):
+    payload = json.dumps({"category": "Food & Delivery", "confidence": confidence, "evidence": evidence})
+    gateway_response = create_raw_mock_response(payload)
+    with patch("app.services.llm_gateway.call_llm_with_fallback",
+               return_value=(gateway_response, "test-model")) as gateway:
+        result = provider.categorize(
+            description="private-payee@bank",
+            memo="lunch contribution",
+            few_shot_examples=[],
+            known_categories=known_categories,
+            pattern_summary="private payee history",
+            upi_debit=True,
+        )
+    assert result["category"] == expected
+    assert json.loads(gateway.call_args.kwargs["messages"][-1]["content"]) == {"memo": "lunch contribution"}
+    assert "private" not in str(gateway.call_args.kwargs["messages"])
+
+
 # ---------------------------------------------------------------------------
 # Test: get_known_categories — single source of truth
 # ---------------------------------------------------------------------------

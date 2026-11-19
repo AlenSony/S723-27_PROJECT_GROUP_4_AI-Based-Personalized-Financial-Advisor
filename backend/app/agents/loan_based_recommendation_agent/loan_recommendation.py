@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 
 from app.core.security import get_current_user
 from app.models.user import UserOut
-from app.db.monthly_summaries_repository import get_monthly_summaries
+from app.db.monthly_summaries_repository import get_loan_monthly_summaries
 from app.agents.loan_based_recommendation_agent.loan_affordability import (
     compute_emi,
     assess_loan_affordability,
@@ -47,6 +47,7 @@ DISCLAIMER = (
     "not a loan offer or approval. Actual eligibility depends on your credit "
     "score and the specific lender's criteria."
 )
+NO_RELIABLE_INCOME_MESSAGE = "No confirmed salary or recurring income was found in the recent complete months."
 
 
 # ── Pydantic models ──────────────────────────────────────────────────────────
@@ -92,6 +93,7 @@ class LoanAssessResponse(BaseModel):
     evidence: EvidenceOut
     disclaimer: str
     framing: Optional[FramingOut] = None
+    message: Optional[str] = None
 
 
 class CapacityScenario(BaseModel):
@@ -130,11 +132,14 @@ class RecommendedScheme(BaseModel):
     interest_rate_max: Optional[float] = None
     rate_type: Optional[str] = "floating"
     processing_fee: Optional[str] = None
+    processing_fee_amount: Optional[float] = None
+    processing_fee_missing: bool = False
     min_credit_score: Optional[int] = None
     min_income_monthly: Optional[float] = None
     prepayment_charges: Optional[str] = None
     emi: float
-    total_cost: float
+    repayment_before_fees: Optional[float] = None
+    total_cost: Optional[float] = None
     special_features: List[str] = []
     source_url: Optional[str] = None
     last_verified_date: Optional[str] = None
@@ -192,33 +197,20 @@ def _extract_user_financials(summaries: list[dict]) -> dict:
             "statement_coverage": coverage,
         }
 
-    # Reliable income: total_income from complete months (this includes
-    # salary_income + recurring income from transfers, which is the
-    # reliable/recurring portion). The monthly_summaries store total_income
-    # computed by financial_planning.py which counts only credit-side
-    # Income + Recurring Income (Transfer) buckets.
+    # Use the loan-specific fields. Overall income can include interest and
+    # the overall Essential bucket also contains EMI debits.
     avg_income = sum(
-        float(s.get("total_income", 0.0)) for s in complete_months
+        float(s.get("loan_reliable_income") or 0.0) for s in complete_months
     ) / n
 
-    # Existing fixed obligations: Loan/EMI + Rent + Insurance are mapped
-    # to either Essential or Recurring Obligation buckets. The monthly
-    # summary stores total_recurring_obligation (Loan/EMI transfers) and
-    # total_essential (includes Rent, Insurance, etc.).
-    # For FOIR purposes, we need: existing EMIs + Rent + Insurance
-    # total_recurring_obligation captures existing Loan/EMI category spend
-    # Rent and Insurance are within total_essential but we don't have them
-    # broken out separately in the summary.
-    # Best available: use total_recurring_obligation as the fixed obligations
-    # since the Essential bucket also includes non-fixed items like groceries.
     avg_fixed = sum(
-        float(s.get("total_recurring_obligation", 0.0)) for s in complete_months
+        float(s.get("loan_fixed_obligations") or 0.0) for s in complete_months
     ) / n
 
     # Essential expenses (separate from fixed obligations for the
     # disposable income calculation)
     avg_essential = sum(
-        float(s.get("total_essential", 0.0)) for s in complete_months
+        float(s.get("loan_essential_expense") or 0.0) for s in complete_months
     ) / n
 
     return {
@@ -247,7 +239,7 @@ async def assess_loan(
     Returns the full evidence dict so nothing in the verdict is a black
     box, plus a plain-language disclaimer that is ALWAYS included.
     """
-    summaries = await get_monthly_summaries(current_user.id)
+    summaries = await get_loan_monthly_summaries(current_user.id)
     financials = _extract_user_financials(summaries)
 
     if financials["complete_month_count"] < MIN_COMPLETE_MONTHS:
@@ -292,6 +284,7 @@ async def assess_loan(
         evidence=EvidenceOut(**result["evidence"]),
         disclaimer=DISCLAIMER,
         framing=framing,
+        message=NO_RELIABLE_INCOME_MESSAGE if result["verdict"] == "insufficient_data" else None,
     )
 
 
@@ -308,7 +301,7 @@ async def get_loan_capacity(
 
     The rates used are clearly labeled as illustrative, not an offer.
     """
-    summaries = await get_monthly_summaries(current_user.id)
+    summaries = await get_loan_monthly_summaries(current_user.id)
     financials = _extract_user_financials(summaries)
 
     if financials["complete_month_count"] < MIN_COMPLETE_MONTHS:
@@ -318,6 +311,13 @@ async def get_loan_capacity(
                 f"financial data within the last six completed calendar months for borrowing capacity estimates. "
                 f"You currently have {financials['complete_month_count']}."
             ),
+            disclaimer=DISCLAIMER,
+            complete_months_found=financials["complete_month_count"],
+        )
+
+    if financials["monthly_reliable_income"] <= 0:
+        return InsufficientDataResponse(
+            message=NO_RELIABLE_INCOME_MESSAGE,
             disclaimer=DISCLAIMER,
             complete_months_found=financials["complete_month_count"],
         )
@@ -347,7 +347,7 @@ async def get_loan_capacity(
 
 async def _get_affordable_scheme_result(user_id: str, loan_type: str, loan_amount: float | None, tenure_months: int | None) -> tuple[dict, dict]:
     from app.db.mongo import get_database
-    summaries = await get_monthly_summaries(user_id)
+    summaries = await get_loan_monthly_summaries(user_id)
     financials = _extract_user_financials(summaries)
     # Evaluate missing parameters/history before loading the catalogue.
     preliminary = affordable_schemes([], financials, loan_amount, tenure_months)

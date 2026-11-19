@@ -2,6 +2,7 @@ from collections import defaultdict
 from statistics import mean, pstdev
 from datetime import datetime
 from typing import Dict, List, Any
+from .rules import NON_INCOME_CREDIT_TYPES
 
 def detect_recurring_income_sources(
     transactions: List[Dict[str, Any]],
@@ -28,7 +29,8 @@ def detect_recurring_income_sources(
     """
     by_payee = defaultdict(list)
     for t in transactions:
-        if t.get('needs_review') or t.get('is_internal_transfer'):
+        if (t.get('needs_review') or t.get('is_internal_transfer')
+                or t.get('category') in NON_INCOME_CREDIT_TYPES):
             continue
         payee_id = t.get("payee_id")
         if payee_id and not t.get("is_expense", True):
@@ -97,7 +99,9 @@ def classify_income(transactions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     `income_type` on every CREDIT transaction:
       - "salary_labeled": category is already "Salary/Income"
       - "recurring_income": payee_id matches a source identified by detect_recurring_income_sources()
-      - "one_off_income": any other credit
+      - "cash_deposit": cash put into the account, with no known income source
+      - "upi_reversal": returned funds from a reversed payment
+      - "one_off_income": other eligible credits
     Debit transactions are untouched.
     """
     credits = [t for t in transactions if not t.get("is_expense", True) and not t.get('needs_review') and not t.get('is_internal_transfer')]
@@ -107,7 +111,10 @@ def classify_income(transactions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         if t.get("is_expense", True):
             continue
 
-        if t.get('needs_review'):
+        non_income_type = NON_INCOME_CREDIT_TYPES.get(t.get('category'))
+        if non_income_type:
+            t['income_type'] = non_income_type
+        elif t.get('needs_review'):
             t['income_type'] = 'unverified_credit'
         elif t.get("category") == "Salary/Income":
             t["income_type"] = "salary_labeled"
@@ -161,7 +168,8 @@ def compute_monthly_income_expenditure(transactions: List[Dict[str, Any]]) -> Li
             cat = t.get("category", "Uncategorized")
             by_month[month_key]["expenditure_by_category"][cat] += amount
         else:
-            if t.get('needs_review') or t.get('income_type') == 'unverified_credit':
+            if (t.get('needs_review') or t.get('income_type') == 'unverified_credit'
+                    or t.get('category') in NON_INCOME_CREDIT_TYPES):
                 continue
             by_month[month_key]["total_income"] += amount
             income_type = t.get("income_type", "")

@@ -269,7 +269,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
         if (result.isInsufficientData) {
           return _buildInfoCard(
             title: 'Insufficient Data',
-            content: result.disclaimer,
+            content: result.message ?? result.disclaimer,
             icon: Icons.info_outline_rounded,
             color: Colors.blue.shade700,
           );

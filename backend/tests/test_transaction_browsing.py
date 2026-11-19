@@ -35,7 +35,19 @@ def test_categories_and_pages_are_owner_scoped_and_direction_aware(client, auth_
     assert client.get('/transactions?category=Missing', headers=auth_headers).json() == {'transactions': [], 'total': 0}
     assert client.get('/transactions?category=Uncategorized', headers=auth_headers).json()['transactions'][0]['transaction_id'] == 'unknown'
 
+    monthly = client.get('/transactions/categories?month=2026-10', headers=auth_headers)
+    assert monthly.status_code == 200
+    assert monthly.json()['total'] == 4
+    assert next(c for c in monthly.json()['categories'] if c['category'] == 'Food') == {
+        'category': 'Food', 'count': 2, 'debits': 350, 'credits': 100,
+    }
+    monthly_food = client.get('/transactions?month=2026-10&category=Food&limit=1', headers=auth_headers)
+    assert monthly_food.status_code == 200
+    assert monthly_food.json()['total'] == 2
+    assert [r['transaction_id'] for r in monthly_food.json()['transactions']] == ['refund']
+
 
 def test_transaction_page_bounds_are_validated(client, auth_headers):
     assert client.get('/transactions?offset=-1', headers=auth_headers).status_code == 422
     assert client.get('/transactions?limit=101', headers=auth_headers).status_code == 422
+    assert client.get('/transactions/categories?month=2026-13', headers=auth_headers).status_code == 422

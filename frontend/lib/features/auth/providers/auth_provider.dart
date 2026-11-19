@@ -114,29 +114,28 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
-  Future<void> updateProfile({String? name}) async {
-    try {
-      if (state is! AuthAuthenticated) return;
-
-      final currentToken = (state as AuthAuthenticated).token;
-
-      final updatedUser = await _apiClient.patch(
-        '/auth/me',
-        data: {
-          if (name != null) 'name': name,
-        },
-      );
-
-      state = AuthAuthenticated(user: updatedUser, token: currentToken);
-    } catch (e) {
-      if (e is ApiException) {
-        state = AuthError(e.message);
-      } else {
-        state = const AuthError('Failed to update profile.');
-      }
-      // Reload current user to recover from error state
-      _initialize();
+  Future<void> updateProfile({
+    required String name,
+    required String email,
+    required String currentPassword,
+  }) async {
+    final session = state;
+    if (session is! AuthAuthenticated) return;
+    final user = await _apiClient.patch('/auth/me', data: {
+      'name': name,
+      if (email != session.user['email']) 'email': email,
+      if (currentPassword.isNotEmpty) 'current_password': currentPassword,
+    });
+    if (mounted && identical(state, session)) {
+      state = AuthAuthenticated(user: user, token: session.token);
     }
+  }
+
+  Future<void> deleteAccount(String password) async {
+    final session = state;
+    if (session is! AuthAuthenticated) return;
+    await _apiClient.delete('/auth/me', data: {'current_password': password});
+    if (mounted && identical(state, session)) await logout();
   }
 
   Future<void> logout() async {

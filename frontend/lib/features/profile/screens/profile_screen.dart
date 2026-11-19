@@ -11,7 +11,8 @@ import '../widgets/upload_history_list.dart';
 import '../widgets/transaction_categories.dart';
 import '../../risk_profile/widgets/risk_profile_summary_card.dart';
 import 'transaction_review_screen.dart';
-import '../../../core/providers/financial_data_provider.dart';
+import 'account_details_screen.dart';
+import 'combined_monthly_history_screen.dart';
 
 import '../../statement_upload/providers/statement_upload_provider.dart';
 import '../../statement_upload/widgets/category_breakdown_view.dart';
@@ -45,8 +46,6 @@ class ProfileScreen extends ConsumerWidget {
 
     return SectionFrame(
       title: 'Profile',
-      eyebrow: 'Your financial foundation',
-      description: 'Your details, statements, and preferences in one place.',
       actions: [
         IconButton(
             icon: const Icon(Icons.logout_rounded),
@@ -65,145 +64,57 @@ class ProfileScreen extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              OutlinedButton.icon(
-                icon: const Icon(Icons.fact_check_outlined),
-                label: const Text('Review unclear transactions'),
-                onPressed: () async {
-                  await Navigator.of(context).push(MaterialPageRoute<void>(
-                      builder: (_) => const TransactionReviewScreen()));
-                  if (!context.mounted) return;
-                  ref.read(financialDataRevisionProvider.notifier).state++;
-                },
-              ),
-              const SizedBox(height: 28),
-              // ── 1. Personal Details ──────────────────────────────────────────
-              Text(
-                'Personal Details',
-                style: textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textPrimaryLight,
-                  letterSpacing: -0.5,
-                ),
-              ),
-              const SizedBox(height: 16),
               Container(
-                padding: const EdgeInsets.all(24),
+                padding: const EdgeInsets.all(28),
                 decoration: BoxDecoration(
-                  color: AppColors.surfaceLight,
-                  borderRadius: BorderRadius.circular(28),
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppColors.primary.withValues(alpha: 0.035),
-                      blurRadius: 36,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
-                  border:
-                      Border.all(color: AppColors.surfaceSubtle, width: 0.7),
+                  color: const Color(0xFF182923),
+                  borderRadius: BorderRadius.circular(24),
                 ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      width: 64,
-                      height: 64,
-                      decoration: BoxDecoration(
-                        color: AppColors.primary.withValues(alpha: 0.1),
-                        shape: BoxShape.circle,
+                    const CircleAvatar(
+                      backgroundColor: Color(0xFF344B40),
+                      foregroundColor: Color(0xFFE9F6ED),
+                      child: Icon(Icons.person_outline_rounded),
+                    ),
+                    const SizedBox(height: 20),
+                    Text(
+                      user['name'] as String? ?? 'Account holder',
+                      style: textTheme.headlineMedium?.copyWith(
+                        color: const Color(0xFFF3F8F3),
+                        fontWeight: FontWeight.w700,
                       ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        (user['name'] as String?)?.isNotEmpty == true
-                            ? (user['name'] as String)
-                                .substring(0, 1)
-                                .toUpperCase()
-                            : 'U',
-                        style: const TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.primary,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(user['email'] as String? ?? '',
+                        style: textTheme.bodyMedium
+                            ?.copyWith(color: const Color(0xFFC4D7CA))),
+                    const SizedBox(height: 20),
+                    FilledButton.tonalIcon(
+                      icon: const Icon(Icons.manage_accounts_outlined),
+                      label: const Text('Manage account'),
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => AccountDetailsScreen(user: user),
                         ),
                       ),
                     ),
-                    const SizedBox(width: 20),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  user['name'] as String? ?? 'Account Holder',
-                                  style: textTheme.titleMedium?.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 18,
-                                    color: AppColors.textPrimaryLight,
-                                    letterSpacing: -0.3,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 10, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color:
-                                      AppColors.success.withValues(alpha: 0.1),
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Container(
-                                      width: 6,
-                                      height: 6,
-                                      decoration: const BoxDecoration(
-                                        color: AppColors.success,
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    const Text(
-                                      'VERIFIED',
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w600,
-                                        color: AppColors.success,
-                                        letterSpacing: 0.5,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            user['email'] as String? ?? '',
-                            style: textTheme.bodySmall?.copyWith(
-                              color: AppColors.textMuted,
-                              fontSize: 14,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.edit_outlined,
-                          color: AppColors.primary),
-                      tooltip: 'Edit Profile',
-                      onPressed: () => _showEditProfileDialog(
-                          context, ref, user['name'] as String? ?? ''),
-                    ),
                   ],
                 ),
               ),
-
+              const SizedBox(height: 24),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.fact_check_outlined),
+                  label: const Text('Review unclear transactions'),
+                  onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                          builder: (_) => const TransactionReviewScreen())),
+                ),
+              ),
               const SizedBox(height: 32),
-
-              // ── 2. Statements (Upload Flow) ────────────────────────────────
               Text('Risk profile',
                   style: textTheme.titleLarge
                       ?.copyWith(fontWeight: FontWeight.w700)),
@@ -220,7 +131,7 @@ class ProfileScreen extends ConsumerWidget {
               const ProfileTransactionCategories(),
               const SizedBox(height: 32),
               Text(
-                'Statements',
+                'Statement categorizer',
                 style: textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.w600,
                   color: AppColors.textPrimaryLight,
@@ -237,7 +148,8 @@ class ProfileScreen extends ConsumerWidget {
                 ),
                 child: switch (uploadState) {
                   Idle() || FileSelected() => _buildIdleUpload(context),
-                  Uploading() ||
+                  Uploading() => const ProcessingIndicator(
+                      key: ValueKey('processing'), uploading: true),
                   Processing() =>
                     const ProcessingIndicator(key: ValueKey('processing')),
                   Success(:final result) => CategoryBreakdownView(
@@ -372,6 +284,20 @@ class ProfileScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 16),
 
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.tonalIcon(
+                  icon: const Icon(Icons.calendar_month_outlined),
+                  label: const Text('View all statements by month'),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const CombinedMonthlyHistoryScreen(),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+
               if (profileState.isLoading && profileState.history.isEmpty)
                 const Center(
                   child: Padding(
@@ -411,7 +337,7 @@ class ProfileScreen extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Import Statement',
+            'Import a statement',
             style: textTheme.titleMedium?.copyWith(
               fontWeight: FontWeight.w600,
               color: AppColors.textPrimaryLight,
@@ -419,7 +345,7 @@ class ProfileScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            'Upload your PDF or CSV bank statement to generate a comprehensive cash flow breakdown and financial advice.',
+            'Upload a PDF or CSV to categorize transactions and see where your money went.',
             style: textTheme.bodyMedium?.copyWith(
               color: AppColors.textSecondaryLight,
               height: 1.5,
@@ -552,53 +478,6 @@ class ProfileScreen extends ConsumerWidget {
           ),
         ],
       ),
-    );
-  }
-
-  void _showEditProfileDialog(
-      BuildContext context, WidgetRef ref, String currentName) {
-    final nameController = TextEditingController(text: currentName);
-
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: const Text('Edit Profile'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameController,
-                decoration: const InputDecoration(
-                  labelText: 'Name',
-                  border: OutlineInputBorder(),
-                ),
-                autofocus: true,
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                final newName = nameController.text.trim();
-                if (newName.isNotEmpty && newName != currentName) {
-                  ref.read(authProvider.notifier).updateProfile(name: newName);
-                }
-                Navigator.of(context).pop();
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: Colors.white,
-              ),
-              child: const Text('Save'),
-            ),
-          ],
-        );
-      },
     );
   }
 }

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/monthly_report_provider.dart';
 import '../widgets/income_expenditure_chart.dart';
 import '../widgets/category_breakdown_toggle.dart';
+import '../widgets/statement_months.dart';
 
 import '../../../core/utils/currency_format.dart';
 import '../models/monthly_report_model.dart';
@@ -13,7 +14,8 @@ class MonthlyReportScreen extends ConsumerStatefulWidget {
   const MonthlyReportScreen({super.key, this.jobId});
 
   @override
-  ConsumerState<MonthlyReportScreen> createState() => _MonthlyReportScreenState();
+  ConsumerState<MonthlyReportScreen> createState() =>
+      _MonthlyReportScreenState();
 }
 
 class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
@@ -22,9 +24,10 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
   @override
   Widget build(BuildContext context) {
     if (widget.jobId != null) {
-      final asyncReport = ref.watch(monthlyReportJobProvider(widget.jobId!));
+      final provider = monthlyReportJobProvider(widget.jobId!);
+      final asyncReport = ref.watch(provider);
       return asyncReport.when(
-        data: (report) => _buildReport(context, report),
+        data: (result) => StatementMonths(result: result),
         loading: () => Scaffold(
           backgroundColor: AppColors.backgroundLight,
           body: const Center(child: CircularProgressIndicator()),
@@ -36,7 +39,13 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
             elevation: 0,
             backgroundColor: Colors.transparent,
           ),
-          body: Center(child: Text('Failed to load report: $err')),
+          body: Center(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text('Could not load this statement.'),
+            TextButton(
+                onPressed: () => ref.invalidate(provider),
+                child: const Text('Retry')),
+          ])),
         ),
       );
     } else {

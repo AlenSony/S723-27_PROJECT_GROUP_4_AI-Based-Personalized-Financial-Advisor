@@ -41,28 +41,54 @@ import re
 
 logger = logging.getLogger(__name__)
 
+CASH_DEPOSIT_CATEGORY = "Cash Deposit"
+UPI_REVERSAL_CATEGORY = "UPI Reversal"
+NON_INCOME_CREDIT_TYPES = {
+    CASH_DEPOSIT_CATEGORY: "cash_deposit",
+    UPI_REVERSAL_CATEGORY: "upi_reversal",
+}
+
 # (regex pattern, category, financial_role, spend_type) - order matters, first match wins.
 RULES = [
     # --- Structural / non-merchant transaction types (checked first: these
     # are unambiguous statement codes, not merchant names, so there's no
     # risk of them being "stolen" by a later, more generic merchant rule) ---
     (r"\b(sms\s*chg|annual\s*fee|amc\s*chg|min\s*bal\s*chg|penal\s*charge|chq\s*bounce|gst\s*on\s*chg)\b", "Bank Charges & Fees", "Unclassified", "non_discretionary"), # May need refinement
-    (r"\b(int\.?\s*cr|interest\s*credit(ed)?|cashback|goog\s*payme)\b", "Interest & Cashback", "Income", "non_discretionary"),
+    (r"\batm\s+(?:card\s+)?(?:pending\s+)?(?:amc|annual\s+maintenance(?:\s+charges?)?)\b", "Bank Charges & Fees", "Unclassified", "non_discretionary"),
+    (r"\bupi\s+rev(?:ersal)?\b", UPI_REVERSAL_CATEGORY, "Payment Reversal", "non_discretionary"),
+    (r"\b(int\.?\s*cr|interest\s*credit(ed)?|cashback)\b", "Interest & Cashback", "Income", "non_discretionary"),
+    (r"^(?:c(?:a)?sh\s*dep(?:osit)?\b|cdm(?:\d+|\b)|atm\s+cash\s+dep(?:osit)?\b)", CASH_DEPOSIT_CATEGORY, "Cash Deposit", "non_discretionary"),
     (r"\b(atm[\s\-]?wdl|atm[\s\-]?cash|cash\s*withdrawal)\b", "ATM & Cash Withdrawal", "Unclassified Cash", "discretionary"),
 
     # --- Income (checked early so "salary" narration text doesn't get
     # swallowed by an unrelated merchant-name coincidence) ---
     (r"\b(salary|payroll|stipend)\b", "Salary/Income", "Income", "non_discretionary"),
 
+    # Incoming UPI merchant names and payment handles don't establish the
+    # source of a credit. Keep these in review unless an explicit rule above
+    # already identified the source or type of credit.
+    (r"\bupi\s+cr\b", "Transfer", "Ambiguous Transfer", "discretionary"),
+    (r"\bgoog\s*payme\b", "Interest & Cashback", "Income", "non_discretionary"),
+
     # --- Loans, EMIs, insurance, investments, education (fairly distinctive
     # vocab, low collision risk, but ahead of generic Shopping/Subscriptions) ---
     (r"\b(emi|bajaj\s*fin(ance)?|home\s*credit|muthoot|moneyview|\bnach\b|loan\s*repayment)\b", "Loan/EMI", "Essential", "non_discretionary"),
     (r"\b(\blic\b|hdfc\s*life|icici\s*prudential|policybazaar|max\s*life|star\s*health|bajaj\s*allianz|sbi\s*life|pmsby|pmjjby|new\s*india\s*assura)\b", "Insurance", "Essential", "non_discretionary"),
     (r"\b(zerodha|groww|upstox|coin\s*by\s*zerodha|kuvera|paytm\s*money|indmoney|smallcase|mutual\s*fund|\bsip\b|\bnps\b|\bppf\b|\bapy\b)\b", "Investments", "Savings", "non_discretionary"),
+    # Banks truncate institution names and UPI payee handles in statement narrations.
+    # Require both markers for abbreviated names, since "college" alone is ambiguous.
+    (r"\b(?:apj\s+abdu(?:l)?\s+hdfc\s+apjabdulka\w*|college\s+sbin\s+cechengann(?:ur)?|apj\s+abdul\s+kalam\s+technological\s+university|college\s+of\s+engineering\s+chengannur)\b", "Education", "Essential", "non_discretionary"),
     (r"\b(byju'?s?|unacademy|vedantu|udemy|coursera|upgrad|tuition\s*fee|college\s*fee|school\s*fee|schoolfee)\b", "Education", "Essential", "non_discretionary"),
 
     # --- Groceries BEFORE Food & Delivery (e.g. "swiggy instamart") ---
     (r"\b(bigbasket|blinkit|zepto|swiggy\s*instamart|dunzo|jiomart|\bdmart\b|reliance\s*fresh|reliance\s*smart|spencer'?s|nature'?s\s*basket|grofers|m\s*m\s*mart|\blulu\b)\b", "Groceries", "Essential", "non_discretionary"),
+    # Match truncated restaurant names in the UPI payee field, using the
+    # following bank code to distinguish them from personal names and memos.
+    (
+        r"\bupi\s+dr\s+(?:ifthar\s+ut\s*ib|funduq\s+a\s+yesb|"
+        r"cafe\s+clu\s+sibl|kizza\s+gr\s+yesb|delicia\s+sibl|deva\s+cafe\s+ioba)\b",
+        "Food & Delivery", "Discretionary", "discretionary",
+    ),
     (r"\b(swiggy|zomato|ubereats|dominos|mcdonald'?s?|kfc|pizza\s*hut|faasos|box8|freshmenu|eatsure|le\s*kitchen|juice\s*hub|jo\s*bakery|burger\s*k)\b", "Food & Delivery", "Discretionary", "discretionary"),
 
     # --- Travel BEFORE local Transport (e.g. "indigo" flight vs local fuel) ---
@@ -72,6 +98,14 @@ RULES = [
 
     # --- Entertainment / Subscriptions BEFORE Shopping (e.g. "amazon prime video") ---
     (r"\b(bookmyshow|\bpvr\b|\binox\b|cinepolis)\b", "Entertainment", "Discretionary", "discretionary"),
+    # A Google Play payment handle identifies the channel, not a recurring
+    # charge. Generic debits through this handle need review unless the memo
+    # contains subscription or mandate evidence.
+    (
+        r"\bupi\s+dr\s+google\s+a\s+utib\s+playstoreg\b"
+        r"(?!.*\b(?:mand(?:ate)?|auto\s*pay|subscription|recurring)\b)",
+        "Transfer", "Ambiguous Transfer", "discretionary",
+    ),
     (r"\b(netflix|spotify|hotstar|prime\s*video|youtube\s*premium|google\s*play|google\s*one|audible|sonyliv|zee5|jiocinema|gaana|wynk|apple\.com|scribd|jiosaavn)\b|\bplaystore", "Subscriptions", "Discretionary", "discretionary"),
     (r"\b(amazon|flipkart|myntra|ajio|nykaa|meesho|snapdeal|tata\s*cliq|\bcroma\b|reliance\s*digital|decathlon)\b", "Shopping", "Discretionary", "discretionary"),
 
@@ -99,6 +133,7 @@ _CATEGORY_TO_ROLE = {category: role for _, category, role, _ in RULES}
 _CATEGORY_TO_ROLE.update({
     "Own Account Transfer": "Internal Transfer",
     "Salary/Income": "Income",
+    "Recurring Income": "Income",
     "Transfer": "Ambiguous Transfer",
     "Uncategorized": "Unclassified",
 })
@@ -107,6 +142,7 @@ _CATEGORY_TO_SPEND_TYPE = {category: spend_type for _, category, _, spend_type i
 _CATEGORY_TO_SPEND_TYPE.update({
     "Own Account Transfer": "non_discretionary",
     "Salary/Income": "non_discretionary",
+    "Recurring Income": "non_discretionary",
     "Transfer": "discretionary",
     "Uncategorized": "discretionary",
 })
@@ -187,4 +223,4 @@ def get_trust_tier(source: str, confidence: float) -> str:
         return TRUST_TIER_TOTALS_ONLY
 
 # Identifies the version of rules logic for future schema recategorizations
-RULES_VERSION = "1.0.0"
+RULES_VERSION = "1.8.0"

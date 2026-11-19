@@ -1,7 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/core/providers/financial_data_provider.dart';
 import 'package:frontend/core/theme/app_theme.dart';
 import 'package:frontend/features/profile/screens/transaction_review_screen.dart';
+
+Widget reviewApp({required Widget home, ThemeData? theme}) =>
+    ProviderScope(child: MaterialApp(home: home, theme: theme));
 
 Map<String, dynamic> row(String id) => {
       'transaction_id': id,
@@ -18,20 +23,125 @@ Future<void> choose(WidgetTester tester, String id, String category) async {
   await tester.pumpAndSettle();
   await tester.tap(find.text(category).last);
   await tester.pumpAndSettle();
-  await tester.ensureVisible(find.text('Save category').first);
+}
+
+Future<void> saveChanges(WidgetTester tester) async {
+  await tester.ensureVisible(find.text('Save changes (1)'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Save category').first);
+  await tester.tap(find.text('Save changes (1)'));
   await tester.pumpAndSettle();
 }
 
 void main() {
+  testWidgets('selecting a UPI debit group stages the debits only',
+      (tester) async {
+    tester.view.physicalSize = const Size(1000, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final saved = <String, String>{};
+    final items = [
+      for (final id in ['d1', 'd2', 'c1'])
+        {
+          ...row(id),
+          'is_upi': true,
+          'is_expense': id.startsWith('d'),
+          'review_payee_key': 'same-payee',
+          'review_payee_label': 'Example payee',
+        },
+    ];
+    await tester.pumpWidget(reviewApp(
+      home: TransactionReviewScreen(
+        load: (_) async => {
+          'total': items.length - saved.length,
+          'unit_total': saved.isEmpty ? 2 : 1,
+          'categories': ['Rent', 'Transfer'],
+          'transactions': items
+              .where((r) => !saved.containsKey(r['transaction_id']))
+              .toList(),
+        },
+        save: (id, category) async => saved[id] = category,
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final scope = ProviderScope.containerOf(
+      tester.element(find.byType(TransactionReviewScreen)),
+    );
+    expect(find.text('UPI debits'), findsOneWidget);
+    expect(find.text('UPI credits'), findsOneWidget);
+    final debit = find.widgetWithText(ExpansionTile, '2 transactions');
+    await tester
+        .tap(find.descendant(of: debit, matching: find.text('Example payee')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Select all 2 shown'));
+    await tester.tap(find.text('Select all 2 shown'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Set category (2)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(SimpleDialogOption, 'Rent'));
+    await tester.pumpAndSettle();
+    expect(saved, isEmpty);
+    expect(scope.read(financialDataRevisionProvider), 0);
+    await tester.tap(find.text('Save changes (2)'));
+    await tester.pumpAndSettle();
+    expect(saved, {'d1': 'Rent', 'd2': 'Rent'});
+    expect(scope.read(financialDataRevisionProvider), 1);
+    expect(find.text('UPI credits'), findsOneWidget);
+  });
+
+  testWidgets('shared save submits only edits and retries only failures',
+      (tester) async {
+    final calls = <String>[];
+    final saved = <String>{};
+    var failB = true;
+    await tester.pumpWidget(reviewApp(
+      home: TransactionReviewScreen(
+        load: (_) async => {
+          'total': 3 - saved.length,
+          'categories': ['Rent', 'Transfer'],
+          'transactions': [
+            for (final id in ['a', 'b', 'c'])
+              if (!saved.contains(id)) row(id),
+          ],
+        },
+        save: (id, category) async {
+          calls.add(id);
+          expect(category, 'Rent');
+          if (id == 'b' && failB) throw Exception('offline');
+          saved.add(id);
+        },
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+        isNull);
+    await choose(tester, 'a', 'Rent');
+    await choose(tester, 'b', 'Rent');
+    await choose(tester, 'c', 'Rent');
+    await choose(tester, 'c', 'Transfer');
+    expect(calls, isEmpty);
+    expect(find.byType(FilledButton), findsOneWidget);
+    await tester.tap(find.text('Save changes (2)'));
+    await tester.pumpAndSettle();
+    expect(calls, ['a', 'b']);
+    expect(find.text('Save changes (1)'), findsOneWidget);
+    failB = false;
+    await saveChanges(tester);
+    expect(calls, ['a', 'b', 'b']);
+    expect(find.text('Transfer c'), findsOneWidget);
+    expect(saved, {'a', 'b'});
+    expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+        isNull);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final category in ['Rent', 'Own Account Transfer']) {
     testWidgets(
         'saved $category leaves the queue and remains absent after refresh',
         (tester) async {
       var saved = false;
       var savedId = '';
-      await tester.pumpWidget(MaterialApp(
+      await tester.pumpWidget(reviewApp(
           theme: AppTheme.light,
           home: TransactionReviewScreen(
             load: (_) async => {
@@ -47,6 +157,7 @@ void main() {
           )));
       await tester.pumpAndSettle();
       await choose(tester, 'a', category);
+      await saveChanges(tester);
       expect(savedId, 'a');
       expect(find.text('Transfer a'), findsNothing);
       expect(find.text('No transactions to review'), findsOneWidget);
@@ -58,7 +169,7 @@ void main() {
   testWidgets('failed save keeps the selection and succeeds on retry',
       (tester) async {
     var attempts = 0;
-    await tester.pumpWidget(MaterialApp(
+    await tester.pumpWidget(reviewApp(
         home: TransactionReviewScreen(
       load: (_) async => {
         'total': attempts > 1 ? 0 : 1,
@@ -71,9 +182,10 @@ void main() {
     )));
     await tester.pumpAndSettle();
     await choose(tester, 'a', 'Rent');
+    await saveChanges(tester);
     expect(find.textContaining('Could not save this category'), findsOneWidget);
     expect(find.text('Transfer a'), findsOneWidget);
-    await tester.tap(find.text('Save category'));
+    await tester.tap(find.text('Save changes (1)'));
     await tester.pumpAndSettle();
     expect(attempts, 2);
     expect(find.text('Transfer a'), findsNothing);
@@ -81,7 +193,7 @@ void main() {
 
   testWidgets('successful save stays removed if refresh fails', (tester) async {
     var saved = false;
-    await tester.pumpWidget(MaterialApp(
+    await tester.pumpWidget(reviewApp(
         home: TransactionReviewScreen(
       load: (_) async {
         if (saved) throw Exception('offline');
@@ -95,6 +207,7 @@ void main() {
     )));
     await tester.pumpAndSettle();
     await choose(tester, 'a', 'Rent');
+    await saveChanges(tester);
     expect(find.text('Transfer a'), findsNothing);
     expect(find.textContaining('Your saved changes are kept'), findsOneWidget);
   });
@@ -103,7 +216,7 @@ void main() {
       (tester) async {
     var saved = false;
     final offsets = <int>[];
-    await tester.pumpWidget(MaterialApp(
+    await tester.pumpWidget(reviewApp(
         home: TransactionReviewScreen(
       load: (offset) async {
         offsets.add(offset);
@@ -121,6 +234,7 @@ void main() {
     await tester.tap(find.text('Next'));
     await tester.pumpAndSettle();
     await choose(tester, 'last', 'Rent');
+    await saveChanges(tester);
     expect(offsets, [0, 50, 50, 0]);
     expect(find.text('Transfer last'), findsNothing);
     expect(find.text('1–50 of 50'), findsOneWidget);

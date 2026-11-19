@@ -4,7 +4,6 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/utils/currency_formatter.dart';
-import '../../../core/providers/financial_data_provider.dart';
 import '../../monthly_report/models/monthly_report_model.dart';
 import '../../profile/screens/transaction_review_screen.dart';
 import '../providers/dashboard_provider.dart';
@@ -343,12 +342,12 @@ class _CumulativeOverviewState extends State<_CumulativeOverview> {
   }
 }
 
-class _ReviewCount extends ConsumerWidget {
+class _ReviewCount extends StatelessWidget {
   const _ReviewCount({required this.count});
   final int count;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) =>
+  Widget build(BuildContext context) =>
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('Transactions needing review',
             style: Theme.of(context).textTheme.titleMedium),
@@ -363,12 +362,9 @@ class _ReviewCount extends ConsumerWidget {
           TextButton.icon(
               icon: const Icon(Icons.fact_check_outlined, size: 18),
               label: const Text('Review transactions'),
-              onPressed: () async {
-                await Navigator.of(context).push(MaterialPageRoute<void>(
-                    builder: (_) => const TransactionReviewScreen()));
-                if (!context.mounted) return;
-                ref.read(financialDataRevisionProvider.notifier).state++;
-              }),
+              onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                      builder: (_) => const TransactionReviewScreen()))),
         ],
       ]);
 }

@@ -1,8 +1,47 @@
 """Shared deterministic affordability gate for API and chat scheme lists."""
 
 from math import isfinite
+import re
 
 from .loan_affordability import MIN_COMPLETE_MONTHS, compute_emi, assess_loan_affordability
+
+
+def _nonnegative_number(value) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return result if isfinite(result) and result >= 0 else None
+
+
+def _processing_fee_amount(scheme: dict, principal: float) -> float | None:
+    """Calculate the published fee in rupees, or leave it unknown."""
+    kind = str(scheme.get("processing_fee_type") or "").strip().lower()
+    if kind == "waived":
+        return 0.0
+    if kind in {"", "not specified"}:
+        # Older catalogue entries may give a fixed fee as plain display text.
+        # Only accept an explicit rupee amount or waiver, not ranges or terms.
+        text = str(scheme.get("processing_fee") or "").strip().lower()
+        if text in {"waived", "nil", "no processing fee"}:
+            return 0.0
+        fixed = re.fullmatch(r"(?:₹|inr|rs\.?)\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)", text)
+        return _nonnegative_number(fixed[1].replace(",", "")) if fixed else None
+    value = _nonnegative_number(scheme.get("processing_fee_value"))
+    if value is None or kind not in {"flat", "percentage"}:
+        return None
+    minimum = _nonnegative_number(scheme.get("processing_fee_min_amount"))
+    maximum = _nonnegative_number(scheme.get("processing_fee_max_amount"))
+    if minimum is not None and maximum is not None and minimum > maximum:
+        return None
+    fee = principal * (value / 100) if kind == "percentage" else value
+    if minimum is not None:
+        fee = max(fee, minimum)
+    if maximum is not None:
+        fee = min(fee, maximum)
+    return round(fee, 2) if isfinite(fee) else None
 
 
 def loan_type_query(loan_type: str) -> dict:
@@ -22,12 +61,7 @@ def affordable_schemes(schemes: list[dict], financials: dict, loan_amount: float
     Check the upper published rate when a range exists. Never invent a rate,
     principal or tenure. Caution is a valid assessment, not a recommendation.
     """
-    def number(value):
-        try:
-            result = float(value)
-            return result if isfinite(result) and result >= 0 else None
-        except (TypeError, ValueError):
-            return None
+    number = _nonnegative_number
 
     def empty(verdict, message):
         return {"schemes": [], "verdict": verdict, "message": message}
@@ -41,8 +75,10 @@ def affordable_schemes(schemes: list[dict], financials: dict, loan_amount: float
     income = number(financials.get("monthly_reliable_income"))
     fixed = number(financials.get("existing_fixed_obligations"))
     essential = number(financials.get("essential_expense"))
-    if financials.get("complete_month_count", 0) < MIN_COMPLETE_MONTHS or income is None or income <= 0 or fixed is None or essential is None:
+    if financials.get("complete_month_count", 0) < MIN_COMPLETE_MONTHS or fixed is None or essential is None:
         return empty("insufficient_data", f"At least {MIN_COMPLETE_MONTHS} complete months with reliable income and expense data are required within the last six completed calendar months.")
+    if income is None or income <= 0:
+        return empty("insufficient_data", "No confirmed salary or recurring income was found in the recent complete months.")
 
     matches = []
     caution = False
@@ -70,29 +106,44 @@ def affordable_schemes(schemes: list[dict], financials: dict, loan_amount: float
         if assessment["verdict"] != "recommended":
             caution |= assessment["verdict"] == "consider_with_caution"
             continue
-        total_cost = emi * tenure_months
-        if not isfinite(total_cost):
+        repayment = emi * tenure_months
+        if not isfinite(repayment):
+            continue
+        fee = _processing_fee_amount(scheme, loan_amount)
+        total_cost = repayment + fee if fee is not None else None
+        if total_cost is not None and not isfinite(total_cost):
             continue
         matches.append({
             "institution": scheme.get("institution", "Unknown"), "product_name": scheme.get("product_name", "Unknown"),
             "interest_rate": rate, "interest_rate_min": number(scheme.get("interest_rate_min")),
             "interest_rate_max": number(scheme.get("interest_rate_max")),
             "rate_type": scheme.get("rate_type", "floating"), "emi": emi,
-            "processing_fee": scheme.get("processing_fee"),
+            "processing_fee": str(scheme["processing_fee"]) if scheme.get("processing_fee") is not None else None,
+            "processing_fee_amount": fee,
+            "processing_fee_missing": fee is None,
             "min_credit_score": scheme.get("min_credit_score"),
             "min_income_monthly": number(scheme.get("min_income_monthly")),
             "prepayment_charges": scheme.get("prepayment_charges"),
-            "total_cost": round(total_cost, 2), "affordability": assessment,
+            "repayment_before_fees": round(repayment, 2),
+            "total_cost": round(total_cost, 2) if total_cost is not None else None,
+            "affordability": assessment,
             "special_features": scheme.get("special_features", []), "source_url": scheme.get("source_url"),
             "last_verified_date": scheme.get("last_verified_date"),
         })
-    matches.sort(key=lambda s: (s["total_cost"], s["institution"], s["product_name"]))
+    matches.sort(key=lambda s: (
+        s["processing_fee_missing"],
+        s["repayment_before_fees"] if s["total_cost"] is None else s["total_cost"],
+        s["institution"], s["product_name"],
+    ))
     if not matches:
         if not assessed_count:
             return empty("no_matching_schemes", "No schemes with usable published rates match the requested amount, tenure, and known eligibility constraints.")
         return empty("consider_with_caution" if caution else "not_recommended",
                      "No schemes passed the recommended affordability threshold for this amount and tenure. Reduce the amount or review your borrowing capacity.")
-    return {"schemes": matches, "verdict": "recommended", "message": "These schemes passed the affordability check at their highest available published rate; lender approval is still required."}
+    message = "These schemes passed the affordability check at their highest available published rate."
+    if any(s["processing_fee_missing"] for s in matches):
+        message += " Offers with an unknown processing fee are shown after offers with a calculable cost."
+    return {"schemes": matches, "verdict": "recommended", "message": message}
 
 
 def scheme_disclaimer(schemes: list[dict]) -> str:

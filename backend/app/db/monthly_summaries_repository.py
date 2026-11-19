@@ -3,7 +3,7 @@ from pymongo import UpdateOne
 from bson import ObjectId
 
 from app.db.mongo import get_database
-from app.ml.financial_planning import classify_transfer_payees, compute_monthly_summary
+from app.ml.financial_planning import LOAN_SUMMARY_FIELDS, classify_transfer_payees, compute_monthly_summary
 
 
 async def recompute_monthly_summaries(user_id: ObjectId | str, affected_months: set[str]) -> None:
@@ -93,6 +93,7 @@ async def recompute_monthly_summaries(user_id: ObjectId | str, affected_months: 
                 {"$set": {
                     "is_partial_month": is_partial,
                     "total_income": summary_doc["total_income"],
+                    **{field: summary_doc[field] for field in LOAN_SUMMARY_FIELDS},
                     "salary_income": summary_doc.get("salary_income", 0.0), # compute_monthly_summary does not split this currently, we use total_income
                     "other_income": summary_doc.get("other_income", 0.0),
                     "total_essential": summary_doc["total_essential"],
@@ -121,3 +122,19 @@ async def get_monthly_summaries(user_id: ObjectId | str) -> list[dict]:
     db = get_database()
     cursor = db.monthly_summaries.find({"user_id": user_id}).sort("month", 1)
     return await cursor.to_list(length=None)
+
+
+async def get_loan_monthly_summaries(user_id: ObjectId | str) -> list[dict]:
+    """Read affordability inputs, deriving missing legacy fields from the ledger."""
+    summaries = await get_monthly_summaries(user_id)
+    missing = [
+        row for row in summaries if any(row.get(field) is None for field in LOAN_SUMMARY_FIELDS)
+    ]
+    if missing:
+        from app.db.transactions_repository import get_user_transactions
+        ledger = await get_user_transactions(user_id)
+        rebuilt = {row["month"]: row for row in compute_monthly_summary(ledger)}
+        for row in missing:
+            if month := rebuilt.get(row["month"]):
+                row.update({field: month[field] for field in LOAN_SUMMARY_FIELDS})
+    return summaries

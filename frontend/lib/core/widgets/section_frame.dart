@@ -5,8 +5,8 @@ class SectionFrame extends StatelessWidget {
   const SectionFrame(
       {super.key,
       required this.title,
-      required this.eyebrow,
-      required this.description,
+      this.eyebrow = '',
+      this.description = '',
       required this.child,
       this.actions = const [],
       this.showBack = false});
@@ -44,15 +44,18 @@ class SectionFrame extends StatelessWidget {
                                             CrossAxisAlignment.start,
                                         children: [
                                           if (showBack) const BackButton(),
-                                          Text(eyebrow.toUpperCase(),
-                                              style: theme.textTheme.labelSmall
-                                                  ?.copyWith(
-                                                      letterSpacing: 1.8,
-                                                      color: theme
-                                                          .colorScheme.primary,
-                                                      fontWeight:
-                                                          FontWeight.w600)),
-                                          const SizedBox(height: 10),
+                                          if (eyebrow.isNotEmpty) ...[
+                                            Text(eyebrow.toUpperCase(),
+                                                style: theme
+                                                    .textTheme.labelSmall
+                                                    ?.copyWith(
+                                                        letterSpacing: 1.8,
+                                                        color: theme.colorScheme
+                                                            .primary,
+                                                        fontWeight:
+                                                            FontWeight.w600)),
+                                            const SizedBox(height: 10),
+                                          ],
                                           Text(title,
                                               style: theme
                                                   .textTheme.headlineLarge
@@ -61,10 +64,12 @@ class SectionFrame extends StatelessWidget {
                                                       fontWeight:
                                                           FontWeight.w600,
                                                       letterSpacing: -1)),
-                                          const SizedBox(height: 8),
-                                          Text(description,
-                                              style:
-                                                  theme.textTheme.bodyMedium),
+                                          if (description.isNotEmpty) ...[
+                                            const SizedBox(height: 8),
+                                            Text(description,
+                                                style:
+                                                    theme.textTheme.bodyMedium),
+                                          ],
                                         ]),
                                     if (actions.isNotEmpty)
                                       Wrap(
