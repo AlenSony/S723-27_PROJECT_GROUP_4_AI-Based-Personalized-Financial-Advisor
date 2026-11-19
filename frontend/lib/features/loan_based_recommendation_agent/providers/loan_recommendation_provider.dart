@@ -3,12 +3,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
 import '../../../core/constants/api_endpoints.dart';
+import '../../../core/providers/financial_data_provider.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../models/loan_assessment.dart';
 
 /// Provider for assessing a specific hypothetical loan.
 final loanAssessmentProvider = FutureProvider.autoDispose
     .family<LoanAssessResponse?, Map<String, dynamic>>((ref, params) async {
+  ref.watch(financialDataVersionProvider);
   final authState = ref.watch(authProvider);
   final token = authState is AuthAuthenticated ? authState.token : null;
   if (token == null) return null;
@@ -35,6 +37,7 @@ final loanAssessmentProvider = FutureProvider.autoDispose
 /// Provider for fetching general borrowing capacity scenarios.
 final loanCapacityProvider =
     FutureProvider.autoDispose<LoanCapacityResponse?>((ref) async {
+  ref.watch(financialDataVersionProvider);
   final authState = ref.watch(authProvider);
   final token = authState is AuthAuthenticated ? authState.token : null;
   if (token == null) return null;
@@ -121,6 +124,7 @@ class SchemeRecommendationResponse {
 final schemeRecommendationProvider = FutureProvider.autoDispose
     .family<SchemeRecommendationResponse?, Map<String, dynamic>>(
         (ref, params) async {
+  ref.watch(financialDataVersionProvider);
   final authState = ref.watch(authProvider);
   final token = authState is AuthAuthenticated ? authState.token : null;
   if (token == null) return null;
@@ -146,6 +150,7 @@ final schemeRecommendationProvider = FutureProvider.autoDispose
 
 final allSchemesProvider = FutureProvider.autoDispose
     .family<SchemeRecommendationResponse?, String>((ref, query) async {
+  ref.watch(financialDataVersionProvider);
   final authState = ref.watch(authProvider);
   final token = authState is AuthAuthenticated ? authState.token : null;
   if (token == null) return null;

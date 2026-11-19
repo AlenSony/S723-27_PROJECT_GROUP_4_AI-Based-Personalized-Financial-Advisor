@@ -12,6 +12,10 @@ import '../features/dashboard/screens/dashboard_screen.dart';
 import '../features/dashboard/screens/cashflow_detail_screen.dart';
 import '../features/financial_summary/screens/financial_summary_screen.dart';
 import '../features/loan_based_recommendation_agent/screens/loans_screen.dart';
+import '../features/investments/screens/analysis_screen.dart';
+import '../features/investments/screens/investment_recommendations_screen.dart';
+import '../features/investments/screens/ticker_comparison_screen.dart';
+import '../features/investments/screens/ticker_detail_screen.dart';
 import '../features/monthly_report/screens/monthly_report_screen.dart';
 import '../features/profile/screens/profile_screen.dart';
 import '../features/risk_profile/screens/risk_profile_screen.dart';
@@ -20,14 +24,21 @@ import '../features/statement_upload/screens/statement_upload_screen.dart';
 
 import '../core/navigation/app_navigation_shell.dart';
 
+class _RouterRefreshNotifier extends ChangeNotifier {
+  void refresh() => notifyListeners();
+}
+
 // Provider to expose the router, allowing it to react to auth state changes
 final routerProvider = Provider<GoRouter>((ref) {
-  final authState = ref.watch(authProvider);
+  final refreshNotifier = _RouterRefreshNotifier();
+  ref.listen(authProvider, (_, __) => refreshNotifier.refresh());
 
-  return GoRouter(
+  final router = GoRouter(
+    refreshListenable: refreshNotifier,
     initialLocation: '/dashboard',
     debugLogDiagnostics: false,
     redirect: (context, state) {
+      final authState = ref.read(authProvider);
       // If we are still initializing/authenticating from secure storage, wait
       if (authState is AuthAuthenticating) return null;
 
@@ -145,6 +156,30 @@ final routerProvider = Provider<GoRouter>((ref) {
         name: 'riskQuestionnaire',
         builder: (context, state) => const RiskQuestionnaireScreen(),
       ),
+      // ── Investment Analysis & Stock Discovery ─────────────────────────────
+      GoRoute(
+        path: '/analysis',
+        name: 'analysis',
+        builder: (context, state) => const AnalysisScreen(),
+      ),
+      GoRoute(
+        path: '/analysis/compare',
+        name: 'tickerComparison',
+        builder: (context, state) => const TickerComparisonScreen(),
+      ),
+      GoRoute(
+        path: '/analysis/:symbol',
+        name: 'tickerDetail',
+        builder: (context, state) {
+          final symbol = state.pathParameters['symbol'] ?? '';
+          return TickerDetailScreen(symbol: symbol);
+        },
+      ),
+      GoRoute(
+        path: '/recommendations',
+        name: 'recommendations',
+        builder: (context, state) => const InvestmentRecommendationsScreen(),
+      ),
     ],
     errorBuilder: (context, state) => Scaffold(
       body: Center(
@@ -153,5 +188,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
     ),
   );
+  ref.onDispose(() {
+    router.dispose();
+    refreshNotifier.dispose();
+  });
+  return router;
 });
 

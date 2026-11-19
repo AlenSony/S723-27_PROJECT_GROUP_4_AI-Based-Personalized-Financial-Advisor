@@ -28,6 +28,7 @@ from app.ml.intent_router import (
     format_month_label,
 )
 from app.services.llm_gateway import call_llm_with_fallback, LLMGatewayError
+from app.services.investment_chat import build_investment_chat_response
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +79,10 @@ CRITICAL RULES:
 - Only answer directly (no tool call) for general financial literacy questions with no personal-data dependency (e.g. "what is an emergency fund").
 - For specific loan recommendations, DO NOT invent lenders or rates. ONLY recommend schemes returned by the get_loan_schemes_tool. Include the tool's disclaimer exactly as provided when surfacing these schemes.
 - For planning and goal questions, use get_risk_profile. Follow its guidance status and message. If financial details need verification, ask for an update and avoid suggesting contribution amounts or treating a risk score as current financial capacity. Goal funding needs are simple target-over-time estimates, not projected returns or recommended allocations.
-- For investments or stocks, NEVER recommend a specific product or fund. Stay at the level of affordability/behavior.
+- For personalised investment, stock, sector or asset-allocation requests, call get_investment_recommendations using only filters the user requested. The tool uses the same risk-aware engine as the investment page.
+- Fetch investment recommendations again for each new investment request; earlier picks may predate profile or market changes. For a pure explanation of the previous result, use its context.
+- Only discuss specific investment candidates returned by this turn's tool. Never invent tickers, prices, scores, returns, or suitability, or relax risk limits to satisfy a request. Preserve warnings, demo/stale labels, snapshot date, and disclaimer.
+- If recommendation_status is blocked, unavailable, invalid_request or no_matches, explain its reason and do not substitute old conversation picks or suggested purchases.
 - If a tool returns {"insufficient_data": true}, say so plainly rather than filling the gap with a plausible-sounding guess.
 
 TOOL CALLING RULES:
@@ -190,7 +194,12 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
         conv_messages = [{"role": "system", "content": SYSTEM_PROMPT}]
 
     if not is_new:
-        conv_messages = conv["messages"]
+        conv_messages = [dict(item) for item in conv["messages"]]
+        # Existing conversations must use current tool and risk policies too.
+        if conv_messages and conv_messages[0].get("role") == "system":
+            conv_messages[0]["content"] = SYSTEM_PROMPT
+        else:
+            conv_messages.insert(0, {"role": "system", "content": SYSTEM_PROMPT})
         conversation_id = conv["_id"]
         
         # Cap conversation history to prevent context explosion (system prompt + last 6 messages)
@@ -253,6 +262,7 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
     final_reply = ""
     matched_schemes_for_ui = None
     scheme_result_for_ui = None
+    investment_result_for_ui = None
     
     # Strip database-only keys (structured_response, timestamp, etc) from ephemeral_messages
     # so the LLM API doesn't throw a 400 Bad Request error.
@@ -286,10 +296,34 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
             rounds += 1
             
             try:
+                investment_routing = rounds == 1 and intent_res.intent == Intent.INVESTMENT_RECOMMENDATIONS
+                # Investment filtering needs the request, not past financial tool
+                # outputs. A separate extraction prompt prevents reuse of old
+                # allocations and avoids the final-answer JSON instruction.
+                request_messages = clean_ephemeral
+                request_tools = TOOL_SCHEMAS
+                if investment_routing:
+                    request_messages = [
+                        {"role": "system", "content": (
+                            "Extract the investment filters from the user's current request and call "
+                            "get_investment_recommendations exactly once. Do not answer the request. "
+                            "Only supply explicitly requested symbols/company search, sector, asset class, "
+                            "instrument risk level and result limit. Omit filters that were not requested. "
+                            "For a general allocation or surplus question, call with no filters. "
+                            "Never infer a risk category or override suitability."
+                        )},
+                        {"role": "user", "content": message},
+                    ]
+                    request_tools = [schema for schema in TOOL_SCHEMAS
+                                     if schema["function"]["name"] == "get_investment_recommendations"]
                 response, used_model = await run_in_threadpool(call_llm_with_fallback,
-                    messages=clean_ephemeral,
-                    tools=TOOL_SCHEMAS,
-                    tool_choice="auto",
+                    messages=request_messages,
+                    tools=request_tools,
+                    tool_choice=(
+                        {"type": "function", "function": {"name": "get_investment_recommendations"}}
+                        if investment_routing
+                        else "auto"
+                    ),
                     temperature=0.2,
                     max_tokens=600,
                     preferred_model=preferred_model,
@@ -339,6 +373,8 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
                             try:
                                 # Handle both async and sync tools (though chat_tools are async)
                                 result = await tool_func(**function_args)
+                                if function_name == "get_investment_recommendations":
+                                    investment_result_for_ui = result if isinstance(result, dict) else {}
                                 if function_name == "get_loan_schemes_tool" and isinstance(result, dict) and "recommended_schemes" in result:
                                     scheme_result_for_ui = result
                                     matched_schemes_for_ui = [
@@ -348,6 +384,8 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
                             except Exception as e:
                                 logger.error(f"Error executing tool {function_name}: {e}")
                                 result = {"error": str(e)}
+                                if function_name == "get_investment_recommendations":
+                                    investment_result_for_ui = {}
                         else:
                             result = {"error": f"Tool '{function_name}' not found."}
                             
@@ -362,6 +400,8 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
                         conv_messages.append(tool_result_msg)
                         
                     # Continue loop after providing tool results
+                    if investment_result_for_ui is not None:
+                        break
                     continue
                     
                 else:
@@ -383,7 +423,9 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
 
     # --- Final Structured Answer Generation ---
     final_reply_content = None
-    if rounds > 0 and 'response_message' in locals() and response_message.content:
+    if investment_result_for_ui is not None or intent_res.intent == Intent.INVESTMENT_RECOMMENDATIONS:
+        final_reply_content = json.dumps(build_investment_chat_response(investment_result_for_ui or {}))
+    if final_reply_content is None and rounds > 0 and 'response_message' in locals() and response_message.content:
         try:
             candidate = json.loads(response_message.content)
             if isinstance(candidate, dict) and "summary" in candidate:

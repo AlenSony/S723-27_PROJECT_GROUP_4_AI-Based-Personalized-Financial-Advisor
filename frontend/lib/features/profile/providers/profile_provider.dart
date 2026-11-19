@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/providers/financial_data_provider.dart';
 import '../../monthly_report/models/monthly_report_model.dart';
 
 // ── Models ───────────────────────────────────────────────────────────────────
@@ -74,7 +75,14 @@ class ProfileState {
 
 final profileProvider =
     StateNotifierProvider<ProfileNotifier, ProfileState>((ref) {
-  return ProfileNotifier(ApiClient.instance.get);
+  final version = ref.watch(financialDataVersionProvider);
+  final notifier = ProfileNotifier(ref.watch(apiClientProvider).get);
+  if (version.token != null) {
+    Future.microtask(() {
+      if (notifier.mounted) notifier.refresh();
+    });
+  }
+  return notifier;
 });
 
 class ProfileNotifier extends StateNotifier<ProfileState> {
@@ -92,6 +100,7 @@ class ProfileNotifier extends StateNotifier<ProfileState> {
       );
 
       final historyResponse = await _get('/statements/history?limit=50');
+      if (!mounted) return;
       final items = (historyResponse['items'] as List<dynamic>? ?? [])
           .map((e) => HistoryItem.fromJson(e as Map<String, dynamic>))
           .toList();
@@ -105,12 +114,14 @@ class ProfileNotifier extends StateNotifier<ProfileState> {
       // Totals come from the shared transaction store, independently of this
       // paginated upload list. Never add per-statement totals together.
       final response = await _get('/statements/summary');
+      if (!mounted) return;
       final report = MonthlyReport.fromJson(response);
       state = state.copyWith(
         isAggregating: false,
         cumulativeMonthly: report.monthly,
       );
     } catch (e) {
+      if (!mounted) return;
       state = state.copyWith(
         isLoading: false,
         isAggregating: false,

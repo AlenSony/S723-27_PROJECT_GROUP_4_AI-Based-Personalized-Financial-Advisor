@@ -39,13 +39,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final authState = ref.watch(authProvider);
     final isLoading = authState is AuthAuthenticating;
 
-    // Listen for successful login and route to profile.
-    ref.listen<AuthState>(authProvider, (previous, next) {
-      if (next is AuthAuthenticated) {
-        context.go('/profile');
-      }
-    });
-
     final textTheme = Theme.of(context).textTheme;
 
     // Shared input decoration for a modern, clean look
@@ -73,8 +66,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       labelStyle: TextStyle(color: Colors.grey.shade600, fontSize: 14),
       // Color when the text field is ACTIVE
       floatingLabelStyle: const TextStyle(
-        color: AppColors.primary, 
-        fontSize: 14, 
+        color: AppColors.primary,
+        fontSize: 14,
         fontWeight: FontWeight.w600,
       ),
       hintStyle: TextStyle(color: Colors.grey.shade400, fontSize: 14),
@@ -187,11 +180,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w500,
-                        color: WidgetStateColor.resolveWith((Set<WidgetState> states) {
+                        color: WidgetStateColor.resolveWith(
+                            (Set<WidgetState> states) {
                           if (states.contains(WidgetState.focused)) {
-                            return AppColors.primary; // Text color when typing/active
+                            return AppColors
+                                .primary; // Text color when typing/active
                           }
-                          return AppColors.textPrimaryLight; // Text color when inactive
+                          return AppColors
+                              .textPrimaryLight; // Text color when inactive
                         }),
                       ),
                       decoration: inputDecoration.copyWith(
@@ -226,11 +222,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w500,
-                        color: WidgetStateColor.resolveWith((Set<WidgetState> states) {
+                        color: WidgetStateColor.resolveWith(
+                            (Set<WidgetState> states) {
                           if (states.contains(WidgetState.focused)) {
-                            return AppColors.primary; // Text color when typing/active
+                            return AppColors
+                                .primary; // Text color when typing/active
                           }
-                          return AppColors.textPrimaryLight; // Text color when inactive
+                          return AppColors
+                              .textPrimaryLight; // Text color when inactive
                         }),
                       ),
                       decoration: inputDecoration.copyWith(
@@ -266,12 +265,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         return null;
                       },
                     ),
-                    
+
                     const SizedBox(height: 32),
 
                     // Primary Submit Button
                     SizedBox(
-                      height: 56, 
+                      height: 56,
                       child: FilledButton(
                         onPressed: isLoading ? null : _submit,
                         style: FilledButton.styleFrom(

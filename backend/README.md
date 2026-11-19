@@ -51,9 +51,13 @@ The `user_id` parameter is structurally stripped from all LLM-facing schemas usi
 - **Tool Loop Cap**: To prevent infinite tool-calling loops, the agent is restricted to a maximum of 4 tool rounds (`MAX_TOOL_CALL_ROUNDS`) per message.
 - **Rate Limiting**: Protected by an in-memory `RateLimiter` (`CHAT_DAILY_MESSAGE_LIMIT` and `CHAT_RPM_LIMIT`) to prevent abuse and safely fallback if Groq's quotas are exhausted.
 
-## Setup & Execution
+## Financial evidence and transfer review
 
 Transfer review: authenticated `GET /transactions/review?offset=0&limit=50` lists unclear transfers, detected internal movements, and previous corrections. `POST /transactions/categorize/correct` accepts a stored `transaction_id` and supported `corrected_category`; the description-only stub is replaced. Corrections are owner-scoped and survive reuploads. `transfer_review.py` matches only unique opposite-direction pairs sharing a reference, amount, owner, and distinct account labels within three days. Default accounts are excluded. `transaction_review_service.py` reconciles pairs and refreshes summaries/caches/risk after corrections. Uploads reconcile stored history and rebuild historical summaries. Run `python -m pytest tests/test_transfer_review.py -q`.
+
+Risk assessment and personalized loan recommendations use the latest three usable complete months from the last six completed calendar months. The risk profile and chat provide guidance based on cash surplus, liquid reserves, debt, goal funding needs, and data confidence.
+
+## Backend execution and caching
 
 Async chat, risk-profile assessment/recomputation, and loan-scheme narration offload synchronous LLM work through `starlette.concurrency.run_in_threadpool`, preserving fallback/error behavior while leaving the event loop responsive. Groq client initialization and model-health updates are synchronized for worker concurrency.
 
@@ -61,10 +65,31 @@ Dashboard summaries and chat turns use `app/db/transaction_read_scope.py` to sha
 
 Regression tests: `python -m pytest tests/test_async_execution.py tests/test_transaction_read_optimization.py tests/test_chat_service.py tests/test_llm_gateway.py -q`.
 
-1. Create a `.env` file from the `.env.example`.
-2. Ensure MongoDB is running locally or provide a valid URI.
-3. Install requirements and run:
+## Market analysis and investment recommendations
+
+The authenticated `/market-analysis` routes provide a market overview, candidate scans, ticker details and history, comparisons, and personalized recommendations. The recommendation engine uses financial inputs and the available risk profile to produce an allocation plan.
+
+Advisor chat uses the same recommendation service and risk-profile-aware cache as the investment page. Users can ask “Show technology stocks suited to my profile”, “What about Tata Motors?”, or “How should I allocate my investable surplus?”. The investment tool supports company/ticker search, sector, asset-class and instrument-risk filters, and up to ten results. Filters only narrow eligible candidates; they cannot override suitability, financial verification or goal limits. Replies preserve engine scores, allocation amounts, warnings, snapshot dates and demo/stale labels. When verification is required or no eligible instrument matches, chat explains the reason without substituting past picks.
+
+## Setup & Execution
+
+From the repository root, the easiest local setup is `docker compose up --build`.
+It starts MongoDB as `mongo` on port 27017 and the API on port 8000. To run the
+API directly, create `backend/.env` with `MONGODB_URI=mongodb://localhost:27017`,
+`MONGODB_DB_NAME=financial_advisor`, and a local `JWT_SECRET`, then install and run:
+
 ```bash
+cd backend
+python -m venv .venv
+. .venv/bin/activate
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 ```
+
+Compose's default JWT secret is only for local development. Production deployments
+must set `APP_ENV=production`, `JWT_SECRET` to a unique random value of at least
+32 characters, and `CORS_ORIGINS` to a comma-separated list of exact trusted web
+origins. Production startup rejects a missing/short JWT secret and does not fall
+back to an in-memory database when MongoDB is unavailable. Set
+`MARKET_DATA_DEMO_MODE=true` only when illustrative market data is intended;
+otherwise market analysis requires network access to Yahoo Finance.

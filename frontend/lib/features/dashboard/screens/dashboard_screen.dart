@@ -10,6 +10,13 @@ import '../../../core/widgets/dashboard/metric_card.dart';
 import '../../../core/widgets/dashboard/month_picker_chip.dart';
 import '../../../core/widgets/dashboard/section_header.dart';
 import '../../../core/widgets/dashboard/widget_shell.dart';
+import '../../../data/models/market_analysis.dart';
+import '../../../data/models/recommendations.dart';
+import '../../investments/providers/market_analysis_provider.dart';
+import '../../loan_based_recommendation_agent/models/loan_assessment.dart';
+import '../../loan_based_recommendation_agent/providers/loan_recommendation_provider.dart';
+import '../../risk_profile/models/risk_profile.dart';
+import '../../risk_profile/providers/risk_profile_provider.dart';
 import '../models/dashboard_models.dart';
 import '../providers/dashboard_provider.dart';
 
@@ -21,6 +28,10 @@ class DashboardScreen extends ConsumerWidget {
     final tokens = DashboardThemeTokens.of(context);
     final selectedMonth = ref.watch(dashboardMonthProvider);
     final summaryAsync = ref.watch(dashboardSummaryProvider);
+    final marketOverviewAsync = ref.watch(marketOverviewProvider);
+    final recommendationsAsync = ref.watch(recommendationsProvider);
+    final riskProfileAsync = ref.watch(riskProfileProvider);
+    final loanCapacityAsync = ref.watch(loanCapacityProvider);
 
     return Scaffold(
       backgroundColor: tokens.background,
@@ -30,6 +41,10 @@ class DashboardScreen extends ConsumerWidget {
           backgroundColor: tokens.surfaceElevated,
           onRefresh: () async {
             ref.invalidate(dashboardSummaryProvider);
+            ref.invalidate(marketOverviewProvider);
+            ref.invalidate(recommendationsProvider);
+            ref.read(riskProfileProvider.notifier).loadProfile();
+            ref.invalidate(loanCapacityProvider);
           },
           child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
@@ -118,7 +133,15 @@ class DashboardScreen extends ConsumerWidget {
               SliverPadding(
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                 sliver: summaryAsync.when(
-                  data: (data) => _buildDashboardWidgets(context, tokens, data),
+                  data: (data) => _buildDashboardWidgets(
+                    context,
+                    tokens,
+                    data,
+                    marketOverviewAsync,
+                    recommendationsAsync,
+                    riskProfileAsync,
+                    loanCapacityAsync,
+                  ),
                   loading: () => SliverToBoxAdapter(
                     child: Column(
                       children: List.generate(
@@ -155,6 +178,10 @@ class DashboardScreen extends ConsumerWidget {
     BuildContext context,
     DashboardThemeTokens tokens,
     DashboardSummaryData data,
+    AsyncValue<MarketOverview> marketOverviewAsync,
+    AsyncValue<PersonalizedRecommendationResponse> recommendationsAsync,
+    AsyncValue<RiskProfileMeResponse?> riskProfileAsync,
+    AsyncValue<LoanCapacityResponse?> loanCapacityAsync,
   ) {
     return SliverList(
       delegate: SliverChildListDelegate([
@@ -224,6 +251,36 @@ class DashboardScreen extends ConsumerWidget {
           subtitle: 'Expected subscription and bill renewals in the next 14 days',
         ),
         _buildUpcomingPayments(context, tokens, data.upcomingPayments),
+        const SizedBox(height: 24),
+
+        // ── 11. Market Strategy & Investment Discovery ─────────────────────
+        SectionHeader(
+          title: 'Market Strategy & Discovery',
+          subtitle: 'Regime insights, investable surplus, and equity screening',
+          action: InkWell(
+            onTap: () => context.push('/analysis'),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Discovery',
+                  style: tokens.labelPill.copyWith(color: tokens.ink),
+                ),
+                const SizedBox(width: 2),
+                Icon(Icons.arrow_forward_ios_rounded, size: 12, color: tokens.ink),
+              ],
+            ),
+          ),
+        ),
+        _buildMarketStrategy(context, tokens, marketOverviewAsync, recommendationsAsync),
+        const SizedBox(height: 24),
+
+        // ── 12. Personalized Profile & Borrowing Limits ────────────────────
+        const SectionHeader(
+          title: 'Personalized Profile & Loan Limits',
+          subtitle: 'Questionnaire-based risk tolerance and safe borrowing ceiling',
+        ),
+        _buildAssessmentsRow(context, tokens, riskProfileAsync, loanCapacityAsync),
       ]),
     );
   }
@@ -800,7 +857,7 @@ class DashboardScreen extends ConsumerWidget {
   ) {
     if (risk.status == 'insufficient_data') {
       return WidgetShell(
-        title: 'Risk Profile',
+        title: 'Risk Capacity (Objective)',
         status: WidgetStatus.insufficientData,
         insufficientDataMessage: risk.basis,
         child: const SizedBox.shrink(),
@@ -812,7 +869,7 @@ class DashboardScreen extends ConsumerWidget {
         : (risk.capacityCategory ?? 'Moderate');
 
     return MetricCard(
-      label: 'Risk Capacity Score',
+      label: 'Objective Risk Capacity',
       value: scoreText,
       icon: Icons.speed_rounded,
       backgroundColor: tokens.surfaceElevated,
@@ -893,6 +950,512 @@ class DashboardScreen extends ConsumerWidget {
             ),
           );
         }).toList(),
+      ),
+    );
+  }
+
+  // ── 11. Market Strategy & Investment Discovery ────────────────────────────
+  Widget _buildMarketStrategy(
+    BuildContext context,
+    DashboardThemeTokens tokens,
+    AsyncValue<MarketOverview> marketOverviewAsync,
+    AsyncValue<PersonalizedRecommendationResponse> recommendationsAsync,
+  ) {
+    return Container(
+      padding: EdgeInsets.all(tokens.spacing20),
+      decoration: BoxDecoration(
+        color: tokens.surfaceElevated,
+        borderRadius: BorderRadius.circular(tokens.cardRadius),
+        border: Border.all(color: tokens.border, width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Subheader with Benchmark & Market Regime
+          marketOverviewAsync.when(
+            data: (overview) {
+              final bench = overview.benchmark;
+              final regime = overview.marketRegime ?? 'Uncertain';
+              final isPositive = (bench?.changePct ?? 0) >= 0;
+
+              return Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: tokens.surface,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: tokens.border),
+                        ),
+                        child: Icon(Icons.show_chart_rounded, color: tokens.ink, size: 18),
+                      ),
+                      const SizedBox(width: 10),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            bench?.name ?? 'NIFTY 50',
+                            style: tokens.titleSmall.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          if (bench?.latestValue != null)
+                            Text(
+                              '${CurrencyFormatter.formatRupees(bench!.latestValue!, showDecimals: true)} (${isPositive ? '+' : ''}${bench.changePct?.toStringAsFixed(2)}%)',
+                              style: tokens.bodySmall.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: isPositive ? tokens.positive : tokens.negative,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: tokens.surface,
+                          borderRadius: BorderRadius.circular(tokens.pillRadius),
+                          border: Border.all(color: tokens.border),
+                        ),
+                        child: Text(
+                          'Regime: $regime',
+                          style: tokens.labelPill.copyWith(color: tokens.ink),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        overview.isDemoMode
+                            ? 'Demo (illustrative)'
+                            : overview.dataFreshness == 'stale'
+                                ? 'Stale snapshot'
+                                : 'Live market data',
+                        style: tokens.bodySmall.copyWith(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: overview.isDemoMode || overview.dataFreshness == 'stale'
+                              ? tokens.warning
+                              : tokens.positive,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              );
+            },
+            loading: () => const LinearProgressIndicator(minHeight: 2),
+            error: (_, __) => Text(
+              'Market data unavailable',
+              style: tokens.bodySmall,
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Divider(height: 1, color: tokens.border),
+          ),
+
+          // Strategy Recommendations Preview
+          recommendationsAsync.when(
+            data: (recs) {
+              final surplus = recs.surplus.monthlySurplus;
+              final hasPositiveSurplus = recs.surplus.sufficientData && surplus > 0;
+              final topStocks = recs.recommendations.take(3).toList();
+              final allocations = recs.allocation.allocations;
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Personalized Portfolio Allocation',
+                          style: tokens.titleSmall,
+                        ),
+                      ),
+                      Text(
+                        hasPositiveSurplus
+                            ? 'Monthly Surplus: ${CurrencyFormatter.formatRupees(surplus)}'
+                            : 'Illustrative (per ₹10,000)',
+                        style: tokens.titleSmall.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: hasPositiveSurplus ? tokens.positive : tokens.inkSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (!hasPositiveSurplus) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      !recs.surplus.sufficientData
+                          ? 'Upload bank statements to compute your exact monthly surplus. Showing target split per ₹10,000:'
+                          : recs.surplus.emergencyFundStatus == 'inadequate'
+                              ? 'Prioritise building your 3-month emergency reserve first. Target split once ready (per ₹10,000):'
+                              : 'No monthly surplus detected this month. Showing target split per ₹10,000:',
+                      style: tokens.bodySmall.copyWith(color: tokens.inkSecondary),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+
+                  // Allocation Percentage Chips (never show broken ₹0 chips)
+                  if (allocations.isNotEmpty) ...[
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: allocations.map((a) {
+                        final displayAmt = hasPositiveSurplus
+                            ? CurrencyFormatter.formatRupees(a.monthlyAmount)
+                            : '${CurrencyFormatter.formatRupees(10000.0 * a.weightPct / 100.0)} / ₹10K';
+                        return Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: tokens.surface,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: tokens.border),
+                          ),
+                          child: Text(
+                            '${a.assetClass}: ${a.weightPct.toStringAsFixed(0)}% ($displayAmt)',
+                            style: tokens.bodySmall.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: tokens.ink,
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+
+                  // Top Screened Equities
+                  if (topStocks.isNotEmpty) ...[
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Top Screened Equities for Your Profile:',
+                          style: tokens.bodySmall.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                        InkWell(
+                          onTap: () => context.push('/recommendations'),
+                          child: Text(
+                            'View All →',
+                            style: tokens.labelPill.copyWith(color: tokens.ink),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: topStocks.map((stock) {
+                        return Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: tokens.surface,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: tokens.border),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                stock.symbol.replaceAll('.NS', ''),
+                                style: tokens.titleSmall.copyWith(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: tokens.positiveSubtle,
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  '${stock.personalizedScore.toStringAsFixed(0)} pts',
+                                  style: tokens.labelPill.copyWith(
+                                    fontSize: 10,
+                                    color: tokens.positive,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+                ],
+              );
+            },
+            loading: () => const Center(
+              child: Padding(
+                padding: EdgeInsets.all(16),
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+            error: (_, __) => Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                'Upload statements to compute your investable surplus and asset allocation.',
+                style: tokens.bodySmall,
+              ),
+            ),
+          ),
+
+          // Action Buttons
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: () => context.push('/recommendations'),
+                  icon: const Icon(Icons.auto_awesome_rounded, size: 16),
+                  label: const Text('View Full Strategy'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: tokens.ink,
+                    foregroundColor: tokens.background,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(tokens.cardRadius / 2),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => context.push('/analysis'),
+                  icon: const Icon(Icons.search_rounded, size: 16),
+                  label: const Text('Stock Discovery'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: tokens.ink,
+                    side: BorderSide(color: tokens.border),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(tokens.cardRadius / 2),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── 12. Personalized Profile & Borrowing Capacity ─────────────────────────
+  Widget _buildAssessmentsRow(
+    BuildContext context,
+    DashboardThemeTokens tokens,
+    AsyncValue<RiskProfileMeResponse?> riskProfileAsync,
+    AsyncValue<LoanCapacityResponse?> loanCapacityAsync,
+  ) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 600) {
+          return Column(
+            children: [
+              _buildRiskProfileCard(context, tokens, riskProfileAsync),
+              const SizedBox(height: 12),
+              _buildLoanCapacityCard(context, tokens, loanCapacityAsync),
+            ],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: _buildRiskProfileCard(context, tokens, riskProfileAsync)),
+            const SizedBox(width: 12),
+            Expanded(child: _buildLoanCapacityCard(context, tokens, loanCapacityAsync)),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildRiskProfileCard(
+    BuildContext context,
+    DashboardThemeTokens tokens,
+    AsyncValue<RiskProfileMeResponse?> riskProfileAsync,
+  ) {
+    return Container(
+      padding: EdgeInsets.all(tokens.spacing16),
+      decoration: BoxDecoration(
+        color: tokens.surfaceElevated,
+        borderRadius: BorderRadius.circular(tokens.cardRadius),
+        border: Border.all(color: tokens.border, width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('Risk Profile', style: tokens.titleSmall),
+              Icon(Icons.shield_outlined, size: 18, color: tokens.inkSecondary),
+            ],
+          ),
+          const SizedBox(height: 10),
+          riskProfileAsync.when(
+            data: (res) {
+              if (res?.hasProfile == true && res?.profile != null) {
+                final p = res!.profile!;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      p.finalCategory,
+                      style: tokens.numberMedium,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Score: ${p.finalRiskScore?.toStringAsFixed(0) ?? '--'} / 100',
+                      style: tokens.bodySmall,
+                    ),
+                    const SizedBox(height: 12),
+                    InkWell(
+                      onTap: () => context.push('/risk-questionnaire'),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'Re-assess questionnaire',
+                            style: tokens.labelPill.copyWith(color: tokens.ink),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(Icons.arrow_forward_rounded, size: 12, color: tokens.ink),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Unassessed',
+                    style: tokens.titleSmall.copyWith(color: tokens.inkMuted),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Take 2-min quiz to personalize portfolio',
+                    style: tokens.bodySmall,
+                  ),
+                  const SizedBox(height: 10),
+                  FilledButton.tonal(
+                    onPressed: () => context.push('/risk-questionnaire'),
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      minimumSize: Size.zero,
+                    ),
+                    child: const Text('Start Quiz', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                  ),
+                ],
+              );
+            },
+            loading: () => const LinearProgressIndicator(minHeight: 2),
+            error: (_, __) => Text('Error loading profile', style: tokens.bodySmall),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLoanCapacityCard(
+    BuildContext context,
+    DashboardThemeTokens tokens,
+    AsyncValue<LoanCapacityResponse?> loanCapacityAsync,
+  ) {
+    return Container(
+      padding: EdgeInsets.all(tokens.spacing16),
+      decoration: BoxDecoration(
+        color: tokens.surfaceElevated,
+        borderRadius: BorderRadius.circular(tokens.cardRadius),
+        border: Border.all(color: tokens.border, width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('Loan Capacity', style: tokens.titleSmall),
+              Icon(Icons.real_estate_agent_outlined, size: 18, color: tokens.inkSecondary),
+            ],
+          ),
+          const SizedBox(height: 10),
+          loanCapacityAsync.when(
+            data: (capacity) {
+              if (capacity != null && capacity.scenarios.isNotEmpty) {
+                final topScenario = capacity.scenarios.first;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      CurrencyFormatter.formatRupees(topScenario.maxSafePrincipal),
+                      style: tokens.numberMedium,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Max safe EMI: ${CurrencyFormatter.formatRupees(topScenario.maxSafeEmi)}/mo',
+                      style: tokens.bodySmall,
+                    ),
+                    const SizedBox(height: 12),
+                    InkWell(
+                      onTap: () => context.push('/loan-assessment'),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'Test loan scenario',
+                            style: tokens.labelPill.copyWith(color: tokens.ink),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(Icons.arrow_forward_rounded, size: 12, color: tokens.ink),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Pending Data',
+                    style: tokens.titleSmall.copyWith(color: tokens.inkMuted),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Upload statement to check borrowing limits',
+                    style: tokens.bodySmall,
+                  ),
+                  const SizedBox(height: 10),
+                  FilledButton.tonal(
+                    onPressed: () => context.push('/loan-assessment'),
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      minimumSize: Size.zero,
+                    ),
+                    child: const Text('Assess Loan', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                  ),
+                ],
+              );
+            },
+            loading: () => const LinearProgressIndicator(minHeight: 2),
+            error: (_, __) => Text('Data unavailable', style: tokens.bodySmall),
+          ),
+        ],
       ),
     );
   }

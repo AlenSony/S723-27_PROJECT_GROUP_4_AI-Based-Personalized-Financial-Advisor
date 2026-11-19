@@ -3,9 +3,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
 import '../../../core/constants/api_endpoints.dart';
+import '../../../core/providers/financial_data_provider.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../investments/providers/market_analysis_provider.dart';
 import '../models/risk_profile.dart';
 import '../models/tolerance_question.dart';
+
+final riskProfileHttpClientProvider = Provider<http.Client>((ref) {
+  final client = http.Client();
+  ref.onDispose(client.close);
+  return client;
+});
 
 /// Fetches the versioned 3-part questionnaire structure and display copy (public endpoint).
 final riskQuestionnaireProvider =
@@ -25,12 +33,14 @@ final riskQuestionnaireProvider =
 class RiskProfileNotifier
     extends StateNotifier<AsyncValue<RiskProfileMeResponse?>> {
   final Ref ref;
+  int _loadRequest = 0;
 
   RiskProfileNotifier(this.ref) : super(const AsyncValue.loading()) {
     loadProfile();
   }
 
   Future<void> loadProfile() async {
+    final request = ++_loadRequest;
     final authState = ref.read(authProvider);
     final token = authState is AuthAuthenticated ? authState.token : null;
     if (token == null) {
@@ -41,10 +51,16 @@ class RiskProfileNotifier
     state = const AsyncValue.loading();
     try {
       final url = Uri.parse('${ApiEndpoints.baseUrl}${ApiEndpoints.riskMe}');
-      final response = await http.get(
+      final response = await ref.read(riskProfileHttpClientProvider).get(
         url,
         headers: {'Authorization': 'Bearer $token'},
       );
+
+      if (!mounted ||
+          request != _loadRequest ||
+          ref.read(authSessionTokenProvider) != token) {
+        return;
+      }
 
       if (response.statusCode == 200) {
         final data = RiskProfileMeResponse.fromJson(json.decode(response.body));
@@ -56,6 +72,7 @@ class RiskProfileNotifier
         );
       }
     } catch (e, st) {
+      if (!mounted || request != _loadRequest) return;
       state = AsyncValue.error(e, st);
     }
   }
@@ -79,20 +96,26 @@ class RiskProfileNotifier
       if (goals != null) 'goals': goals,
     };
 
-    final response = await http.post(
-      url,
-      headers: {
-        'Authorization': 'Bearer $token',
-        'Content-Type': 'application/json',
-      },
-      body: json.encode(payload),
-    );
+    final response = await ref.read(riskProfileHttpClientProvider).post(
+          url,
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Content-Type': 'application/json',
+          },
+          body: json.encode(payload),
+        );
 
     if (response.statusCode == 200) {
       final profile = RiskProfile.fromJson(json.decode(response.body));
+      if (!mounted || ref.read(authSessionTokenProvider) != token) {
+        return profile;
+      }
+      _loadRequest++;
       state = AsyncValue.data(
         RiskProfileMeResponse(hasProfile: true, profile: profile),
       );
+      ref.invalidate(recommendationsProvider);
+      ref.invalidate(tickerDetailProvider);
       return profile;
     } else if (response.statusCode == 400 || response.statusCode == 422) {
       final errorData = json.decode(response.body);
@@ -106,5 +129,8 @@ class RiskProfileNotifier
 
 final riskProfileProvider = StateNotifierProvider<RiskProfileNotifier,
     AsyncValue<RiskProfileMeResponse?>>(
-  (ref) => RiskProfileNotifier(ref),
+  (ref) {
+    ref.watch(financialDataVersionProvider);
+    return RiskProfileNotifier(ref);
+  },
 );

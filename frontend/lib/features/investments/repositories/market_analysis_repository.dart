@@ -1,0 +1,97 @@
+/// Repository for all market analysis API calls.
+///
+/// Uses the shared [ApiClient] singleton so JWT auth, logging, and error
+/// mapping are applied automatically.
+///
+/// Returns typed model objects.  Throws [ApiException] subclasses on failure —
+/// callers (providers) convert these to user-facing error states.
+
+import '../../../../core/constants/api_endpoints.dart';
+import '../../../../core/network/api_client.dart';
+import '../../../data/models/market_analysis.dart';
+import '../../../data/models/recommendations.dart';
+
+class MarketAnalysisRepository {
+  MarketAnalysisRepository() : _client = ApiClient.instance;
+
+  final ApiClient _client;
+
+  // ── Overview ───────────────────────────────────────────────────────────────
+
+  Future<MarketOverview> fetchOverview() async {
+    final json = await _client.get(ApiEndpoints.marketOverview);
+    return MarketOverview.fromJson(json);
+  }
+
+  // ── Candidates ─────────────────────────────────────────────────────────────
+
+  Future<CandidateListResponse> fetchCandidates({
+    String? search,
+    String? sector,
+    String? riskLevel,
+    String sortBy = 'opportunity_score',
+    int limit = 20,
+    int offset = 0,
+  }) async {
+    final params = <String, String>{
+      'sort_by': sortBy,
+      'limit': limit.toString(),
+      'offset': offset.toString(),
+    };
+    if (search != null && search.isNotEmpty) params['search'] = search;
+    if (sector != null && sector.isNotEmpty) params['sector'] = sector;
+    if (riskLevel != null && riskLevel.isNotEmpty) {
+      params['risk_level'] = riskLevel;
+    }
+
+    final queryString = params.entries
+        .map((e) => '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}')
+        .join('&');
+
+    final path = '${ApiEndpoints.marketCandidates}?$queryString';
+    final json = await _client.get(path);
+    return CandidateListResponse.fromJson(json);
+  }
+
+  // ── Ticker Detail ──────────────────────────────────────────────────────────
+
+  Future<TickerAnalysis> fetchTickerDetail(String symbol) async {
+    final json = await _client.get(ApiEndpoints.marketTickerDetail(symbol));
+    return TickerAnalysis.fromJson(json);
+  }
+
+  // ── Price History ──────────────────────────────────────────────────────────
+
+  Future<PriceHistoryResponse> fetchPriceHistory(
+    String symbol, {
+    String period = '1y',
+  }) async {
+    final path =
+        '${ApiEndpoints.marketTickerHistory(symbol)}?period=$period';
+    final json = await _client.get(path);
+    return PriceHistoryResponse.fromJson(json);
+  }
+
+  // ── Comparison ─────────────────────────────────────────────────────────────
+
+  Future<CompareResponse> fetchComparison(List<String> symbols) async {
+    final json = await _client.post(
+      ApiEndpoints.marketCompare,
+      data: {'symbols': symbols},
+    );
+    return CompareResponse.fromJson(json);
+  }
+
+  // ── Scan ───────────────────────────────────────────────────────────────────
+
+  Future<Map<String, dynamic>> triggerScan() async {
+    return _client.post(ApiEndpoints.marketScan);
+  }
+
+  // ── Recommendations ───────────────────────────────────────────────────────
+
+  Future<PersonalizedRecommendationResponse> fetchRecommendations() async {
+    final json = await _client.get(ApiEndpoints.marketRecommendations);
+    return PersonalizedRecommendationResponse.fromJson(json);
+  }
+}

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../auth/providers/auth_provider.dart';
@@ -7,9 +8,7 @@ import '../providers/profile_provider.dart';
 import '../widgets/cumulative_analysis_view.dart';
 import '../widgets/upload_history_list.dart';
 import 'transaction_review_screen.dart';
-import '../../dashboard/providers/dashboard_provider.dart';
-import '../../risk_profile/providers/risk_profile_provider.dart';
-import '../../loan_based_recommendation_agent/providers/loan_recommendation_provider.dart';
+import '../../../core/providers/financial_data_provider.dart';
 
 import '../../statement_upload/providers/statement_upload_provider.dart';
 import '../../statement_upload/widgets/category_breakdown_view.dart';
@@ -38,10 +37,6 @@ class ProfileScreen extends ConsumerWidget {
       );
     }
 
-    if (!profileState.hasFetched && !profileState.isLoading) {
-      Future.microtask(() => profileNotifier.refresh());
-    }
-
     final user = authState.user;
     final textTheme = Theme.of(context).textTheme;
 
@@ -59,6 +54,49 @@ class ProfileScreen extends ConsumerWidget {
         elevation: 0,
         backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
+        actions: [
+          Container(
+            margin: const EdgeInsets.only(right: 8),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.04),
+                  blurRadius: 8,
+                ),
+              ],
+            ),
+            child: IconButton(
+              icon: Icon(Icons.dashboard_rounded, size: 20, color: Colors.grey.shade800),
+              tooltip: 'Go to Dashboard',
+              onPressed: () => context.go('/dashboard'),
+            ),
+          ),
+          Container(
+            margin: const EdgeInsets.only(right: 16),
+            decoration: BoxDecoration(
+              color: Colors.grey.shade100,
+              shape: BoxShape.circle,
+            ),
+            child: IconButton(
+              icon: Icon(Icons.logout_rounded, size: 20, color: Colors.grey.shade700),
+              tooltip: 'Log out',
+              onPressed: () {
+                ref.read(authProvider.notifier).logout();
+              },
+            ),
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () => context.pushNamed('chat'),
+        tooltip: 'Chat with advisor',
+        backgroundColor: AppColors.primary,
+        foregroundColor: Colors.white,
+        elevation: 4, // Subtle shadow for FAB
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)), // Softer M3 shape
+        child: const Icon(Icons.chat_bubble_outline_rounded, size: 24),
       ),
       body: RefreshIndicator(
         color: AppColors.primary,
@@ -79,13 +117,7 @@ class ProfileScreen extends ConsumerWidget {
                   await Navigator.of(context).push(MaterialPageRoute<void>(
                       builder: (_) => const TransactionReviewScreen()));
                   if (!context.mounted) return;
-                  ref.invalidate(dashboardSummaryProvider);
-                  ref.invalidate(dashboardCashflowProvider);
-                  ref.invalidate(riskProfileProvider);
-                  ref.invalidate(loanCapacityProvider);
-                  ref.invalidate(allSchemesProvider);
-                  ref.invalidate(schemeRecommendationProvider);
-                  await profileNotifier.refresh();
+                  ref.read(financialDataRevisionProvider.notifier).state++;
                 },
               ),
               // ── 1. Personal Details ──────────────────────────────────────────
@@ -241,7 +273,6 @@ class ProfileScreen extends ConsumerWidget {
                       result: result,
                       onUploadAnother: () {
                         uploadNotifier.reset();
-                        profileNotifier.refresh();
                       },
                     ),
                   Failure(:final message) =>
