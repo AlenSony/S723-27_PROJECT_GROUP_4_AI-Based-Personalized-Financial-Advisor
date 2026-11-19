@@ -115,12 +115,20 @@ class DashboardScreen extends ConsumerWidget {
   }
 }
 
-class _CumulativeOverview extends StatelessWidget {
+class _CumulativeOverview extends StatefulWidget {
   const _CumulativeOverview({required this.report});
   final MonthlyReport report;
 
   @override
+  State<_CumulativeOverview> createState() => _CumulativeOverviewState();
+}
+
+class _CumulativeOverviewState extends State<_CumulativeOverview> {
+  String? _selectedMonth;
+
+  @override
   Widget build(BuildContext context) {
+    final report = widget.report;
     final theme = Theme.of(context);
     final months = [...report.monthly]
       ..sort((a, b) => a.month.compareTo(b.month));
@@ -159,6 +167,22 @@ class _CumulativeOverview extends StatelessWidget {
       return date == null ? month : DateFormat('MMM yyyy').format(date);
     }
 
+    // Determine data for the Expenses pie chart and header based on selection
+    MonthlyIncomeExpense? selectedMonthData;
+    if (_selectedMonth != null) {
+      final matches = months.where((m) => m.month == _selectedMonth);
+      if (matches.isNotEmpty) {
+        selectedMonthData = matches.first;
+      }
+    }
+
+    final activeSpending = selectedMonthData != null
+        ? selectedMonthData.totalExpenditure
+        : spending;
+    final activeCategories = selectedMonthData != null
+        ? selectedMonthData.expenditureByCategory
+        : categories;
+
     final period = months.length == 1
         ? label(months.first.month)
         : '${label(months.first.month)} to ${label(months.last.month)}';
@@ -171,7 +195,15 @@ class _CumulativeOverview extends StatelessWidget {
       Text('See how income and spending move together.',
           style: theme.textTheme.bodyMedium),
       const SizedBox(height: 24),
-      DashboardCashflowChart(months: months),
+      DashboardCashflowChart(
+        months: months,
+        selectedMonth: _selectedMonth,
+        onMonthSelected: (month) {
+          setState(() {
+            _selectedMonth = month;
+          });
+        },
+      ),
     ]));
     final breakdown = DashboardPanel(
         child:
@@ -181,10 +213,25 @@ class _CumulativeOverview extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.baseline,
         textBaseline: TextBaseline.alphabetic,
         children: [
-          Text('Expenses',
-              style: theme.textTheme.titleLarge
-                  ?.copyWith(fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: -0.4)),
-          Text(CurrencyFormatter.formatRupees(spending),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Expenses',
+                  style: theme.textTheme.titleLarge
+                      ?.copyWith(fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: -0.4)),
+              if (_selectedMonth != null) ...[
+                const SizedBox(height: 2),
+                Text(
+                  label(_selectedMonth!),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          Text(CurrencyFormatter.formatRupees(activeSpending),
               style: theme.textTheme.titleLarge?.copyWith(
                   fontSize: 22,
                   fontWeight: FontWeight.w700,
@@ -192,8 +239,18 @@ class _CumulativeOverview extends StatelessWidget {
                   fontFeatures: const [FontFeature.tabularFigures()])),
         ],
       ),
+      const SizedBox(height: 14),
+      _MonthSelectorRow(
+        months: months,
+        selectedMonth: _selectedMonth,
+        onMonthSelected: (month) {
+          setState(() {
+            _selectedMonth = month;
+          });
+        },
+      ),
       const SizedBox(height: 20),
-      ExpensesPieChart(categories: categories, total: spending),
+      ExpensesPieChart(categories: activeCategories, total: activeSpending),
       const SizedBox(height: 16),
       Align(
           alignment: Alignment.centerLeft,
@@ -354,5 +411,103 @@ class _TotalCard extends StatelessWidget {
           const SizedBox(height: 10),
           Text(note, style: theme.textTheme.bodySmall),
         ]));
+  }
+}
+
+class _MonthSelectorRow extends StatelessWidget {
+  const _MonthSelectorRow({
+    required this.months,
+    required this.selectedMonth,
+    required this.onMonthSelected,
+  });
+
+  final List<MonthlyIncomeExpense> months;
+  final String? selectedMonth;
+  final ValueChanged<String?> onMonthSelected;
+
+  static String _shortMonth(String monthStr, bool multiYear) {
+    final date = DateTime.tryParse('$monthStr-01');
+    if (date == null) return monthStr;
+    return multiYear
+        ? DateFormat('MMM yy').format(date)
+        : DateFormat('MMM').format(date);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final years = months.map((m) => m.month.split('-').first).toSet();
+    final multiYear = years.length > 1;
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      physics: const BouncingScrollPhysics(),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _MonthPill(
+            label: 'All',
+            isSelected: selectedMonth == null,
+            onTap: () => onMonthSelected(null),
+          ),
+          for (final m in months) ...[
+            const SizedBox(width: 8),
+            _MonthPill(
+              label: _shortMonth(m.month, multiYear),
+              isSelected: selectedMonth == m.month,
+              onTap: () {
+                onMonthSelected(selectedMonth == m.month ? null : m.month);
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _MonthPill extends StatelessWidget {
+  const _MonthPill({
+    required this.label,
+    required this.isSelected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        decoration: BoxDecoration(
+          color: isSelected
+              ? colors.primary.withValues(alpha: 0.1)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: isSelected
+                ? colors.primary
+                : colors.outline.withValues(alpha: 0.28),
+            width: isSelected ? 1.5 : 1.0,
+          ),
+        ),
+        child: Text(
+          label,
+          style: theme.textTheme.labelMedium?.copyWith(
+            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+            color: isSelected ? colors.primary : colors.onSurfaceVariant,
+            fontSize: 13,
+          ),
+        ),
+      ),
+    );
   }
 }

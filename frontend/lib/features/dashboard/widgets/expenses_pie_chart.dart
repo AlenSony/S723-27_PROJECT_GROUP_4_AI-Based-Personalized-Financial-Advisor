@@ -27,6 +27,14 @@ class _ExpensesPieChartState extends State<ExpensesPieChart> {
   int _touchedIndex = -1;
 
   @override
+  void didUpdateWidget(ExpensesPieChart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.categories != widget.categories) {
+      _touchedIndex = -1;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final entries = widget.categories.entries
@@ -38,7 +46,17 @@ class _ExpensesPieChartState extends State<ExpensesPieChart> {
       });
 
     if (entries.isEmpty) {
-      return const Text('No spending categories to show yet.');
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 36),
+        child: Center(
+          child: Text(
+            'No expenses recorded for this month.',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      );
     }
 
     // Compute the denominator for percentage calculation.
