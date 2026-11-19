@@ -75,6 +75,29 @@ void main() {
   Future<void> login([String email = 'one@example.com']) =>
       container.read(authProvider.notifier).login(email, 'password123');
 
+  test('cumulative dashboard reloads on session and financial changes',
+      () async {
+    final subscription = container.listen(cumulativeReportProvider, (_, __) {});
+    addTearDown(subscription.close);
+    await container.read(cumulativeReportProvider.future);
+    expect(api.calls, isEmpty);
+    await login();
+    await container.read(cumulativeReportProvider.future);
+    expect(
+        api.calls.where((path) => path == '/statements/summary'), hasLength(1));
+    container.read(financialDataRevisionProvider.notifier).state++;
+    await container.read(cumulativeReportProvider.future);
+    expect(
+        api.calls.where((path) => path == '/statements/summary'), hasLength(2));
+    await container.read(authProvider.notifier).logout();
+    expect((await container.read(cumulativeReportProvider.future)).monthly,
+        isEmpty);
+    await login('two@example.com');
+    await container.read(cumulativeReportProvider.future);
+    expect(
+        api.calls.where((path) => path == '/statements/summary'), hasLength(3));
+  });
+
   test('signup persists an authenticated session without another login',
       () async {
     await container

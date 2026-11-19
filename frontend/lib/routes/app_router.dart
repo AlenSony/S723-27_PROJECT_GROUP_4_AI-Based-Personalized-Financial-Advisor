@@ -18,6 +18,7 @@ import '../features/investments/screens/ticker_comparison_screen.dart';
 import '../features/investments/screens/ticker_detail_screen.dart';
 import '../features/monthly_report/screens/monthly_report_screen.dart';
 import '../features/profile/screens/profile_screen.dart';
+import '../features/profile/screens/category_transactions_screen.dart';
 import '../features/risk_profile/screens/risk_profile_screen.dart';
 import '../features/risk_profile/screens/risk_questionnaire_screen.dart';
 import '../features/statement_upload/screens/statement_upload_screen.dart';
@@ -43,12 +44,13 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (authState is AuthAuthenticating) return null;
 
       final isAuth = authState is AuthAuthenticated;
-      final isGoingToAuth = state.matchedLocation == '/login' || state.matchedLocation == '/signup';
+      final isGoingToAuth = state.matchedLocation == '/login' ||
+          state.matchedLocation == '/signup';
 
       if (!isAuth && !isGoingToAuth) {
         return '/login'; // Redirect to login if unauthenticated and trying to access a protected route
       }
-      
+
       if (isAuth && isGoingToAuth) {
         return '/dashboard'; // Redirect to dashboard if authenticated and trying to access login/signup
       }
@@ -80,35 +82,67 @@ final routerProvider = Provider<GoRouter>((ref) {
               ),
             ],
           ),
-          StatefulShellBranch(
-            routes: [
-              GoRoute(
-                path: '/profile',
-                name: 'profile',
-                builder: (context, state) => const ProfileScreen(),
-              ),
-            ],
-          ),
-          StatefulShellBranch(
-            routes: [
-              GoRoute(
-                path: '/risk-profile',
-                name: 'riskProfile',
-                builder: (context, state) => const RiskProfileScreen(),
-              ),
-            ],
-          ),
-          StatefulShellBranch(
-            routes: [
-              GoRoute(
+          StatefulShellBranch(routes: [
+            GoRoute(
+              path: '/investments',
+              name: 'investments',
+              builder: (context, state) =>
+                  const InvestmentRecommendationsScreen(isSection: true),
+            ),
+            // ── Investment Analysis & Stock Discovery ─────────────────────────────
+            GoRoute(
+              path: '/analysis',
+              name: 'analysis',
+              builder: (context, state) => const AnalysisScreen(),
+            ),
+            GoRoute(
+              path: '/analysis/compare',
+              name: 'tickerComparison',
+              builder: (context, state) => const TickerComparisonScreen(),
+            ),
+            GoRoute(
+              path: '/analysis/:symbol',
+              name: 'tickerDetail',
+              builder: (context, state) {
+                final symbol = state.pathParameters['symbol'] ?? '';
+                return TickerDetailScreen(symbol: symbol);
+              },
+            ),
+            GoRoute(
+              path: '/recommendations',
+              name: 'recommendations',
+              builder: (context, state) =>
+                  const InvestmentRecommendationsScreen(),
+            ),
+          ]),
+          StatefulShellBranch(routes: [
+            GoRoute(
                 path: '/loans',
                 name: 'loans',
-                builder: (context, state) => const LoansScreen(),
-              ),
-            ],
-          ),
+                builder: (context, state) => const LoansScreen()),
+          ]),
+          StatefulShellBranch(routes: [
+            GoRoute(
+              path: '/profile',
+              name: 'profile',
+              builder: (context, state) => const ProfileScreen(),
+              routes: [
+                GoRoute(
+                    path: 'risk-profile',
+                    name: 'riskProfile',
+                    builder: (context, state) => const RiskProfileScreen()),
+                GoRoute(
+                    path: 'categories/:category',
+                    name: 'categoryTransactions',
+                    builder: (context, state) => CategoryTransactionsScreen(
+                        category: state.pathParameters['category']!)),
+              ],
+            ),
+          ]),
         ],
       ),
+      GoRoute(
+          path: '/risk-profile', redirect: (_, __) => '/profile/risk-profile'),
       GoRoute(
         path: '/statement-upload',
         name: 'statementUpload',
@@ -156,30 +190,6 @@ final routerProvider = Provider<GoRouter>((ref) {
         name: 'riskQuestionnaire',
         builder: (context, state) => const RiskQuestionnaireScreen(),
       ),
-      // ── Investment Analysis & Stock Discovery ─────────────────────────────
-      GoRoute(
-        path: '/analysis',
-        name: 'analysis',
-        builder: (context, state) => const AnalysisScreen(),
-      ),
-      GoRoute(
-        path: '/analysis/compare',
-        name: 'tickerComparison',
-        builder: (context, state) => const TickerComparisonScreen(),
-      ),
-      GoRoute(
-        path: '/analysis/:symbol',
-        name: 'tickerDetail',
-        builder: (context, state) {
-          final symbol = state.pathParameters['symbol'] ?? '';
-          return TickerDetailScreen(symbol: symbol);
-        },
-      ),
-      GoRoute(
-        path: '/recommendations',
-        name: 'recommendations',
-        builder: (context, state) => const InvestmentRecommendationsScreen(),
-      ),
     ],
     errorBuilder: (context, state) => Scaffold(
       body: Center(
@@ -194,4 +204,3 @@ final routerProvider = Provider<GoRouter>((ref) {
   });
   return router;
 });
-

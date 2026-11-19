@@ -18,7 +18,8 @@ import '../providers/market_analysis_provider.dart';
 import '../widgets/analysis_widgets.dart';
 
 class InvestmentRecommendationsScreen extends ConsumerWidget {
-  const InvestmentRecommendationsScreen({super.key});
+  const InvestmentRecommendationsScreen({super.key, this.isSection = false});
+  final bool isSection;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -26,12 +27,20 @@ class InvestmentRecommendationsScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Personalized Recommendations'),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () => context.pop(),
-        ),
+        title: Text(isSection ? 'Investments' : 'Personalized Recommendations'),
+        automaticallyImplyLeading: !isSection,
+        leading: isSection
+            ? null
+            : IconButton(
+                icon: const Icon(Icons.arrow_back),
+                onPressed: () => context.pop(),
+              ),
         actions: [
+          TextButton.icon(
+            onPressed: () => context.pushNamed('analysis'),
+            icon: const Icon(Icons.manage_search),
+            label: const Text('Explore market'),
+          ),
           IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: 'Refresh recommendations',

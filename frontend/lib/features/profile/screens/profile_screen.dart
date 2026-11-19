@@ -7,6 +7,8 @@ import '../../auth/providers/auth_provider.dart';
 import '../providers/profile_provider.dart';
 import '../widgets/cumulative_analysis_view.dart';
 import '../widgets/upload_history_list.dart';
+import '../widgets/transaction_categories.dart';
+import '../../risk_profile/widgets/risk_profile_summary_card.dart';
 import 'transaction_review_screen.dart';
 import '../../../core/providers/financial_data_provider.dart';
 
@@ -68,7 +70,8 @@ class ProfileScreen extends ConsumerWidget {
               ],
             ),
             child: IconButton(
-              icon: Icon(Icons.dashboard_rounded, size: 20, color: Colors.grey.shade800),
+              icon: Icon(Icons.dashboard_rounded,
+                  size: 20, color: Colors.grey.shade800),
               tooltip: 'Go to Dashboard',
               onPressed: () => context.go('/dashboard'),
             ),
@@ -80,7 +83,8 @@ class ProfileScreen extends ConsumerWidget {
               shape: BoxShape.circle,
             ),
             child: IconButton(
-              icon: Icon(Icons.logout_rounded, size: 20, color: Colors.grey.shade700),
+              icon: Icon(Icons.logout_rounded,
+                  size: 20, color: Colors.grey.shade700),
               tooltip: 'Log out',
               onPressed: () {
                 ref.read(authProvider.notifier).logout();
@@ -88,15 +92,6 @@ class ProfileScreen extends ConsumerWidget {
             ),
           ),
         ],
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => context.pushNamed('chat'),
-        tooltip: 'Chat with advisor',
-        backgroundColor: AppColors.primary,
-        foregroundColor: Colors.white,
-        elevation: 4, // Subtle shadow for FAB
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)), // Softer M3 shape
-        child: const Icon(Icons.chat_bubble_outline_rounded, size: 24),
       ),
       body: RefreshIndicator(
         color: AppColors.primary,
@@ -247,6 +242,21 @@ class ProfileScreen extends ConsumerWidget {
               const SizedBox(height: 32),
 
               // ── 2. Statements (Upload Flow) ────────────────────────────────
+              Text('Risk profile',
+                  style: textTheme.titleLarge
+                      ?.copyWith(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 16),
+              const RiskProfileSummaryCard(),
+              Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () => context.pushNamed('riskProfile'),
+                    icon: const Icon(Icons.assessment_outlined),
+                    label: const Text('View risk assessment'),
+                  )),
+              const SizedBox(height: 24),
+              const ProfileTransactionCategories(),
+              const SizedBox(height: 32),
               Text(
                 'Statements',
                 style: textTheme.titleLarge?.copyWith(

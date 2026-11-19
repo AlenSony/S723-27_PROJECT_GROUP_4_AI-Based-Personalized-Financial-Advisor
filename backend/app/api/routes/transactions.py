@@ -39,6 +39,42 @@ class CorrectionRequest(BaseModel):
     corrected_category: str
 
 
+def _transaction_category(row: dict) -> str:
+    return str(row.get('category') or 'Uncategorized')
+
+
+@router.get('/categories')
+async def transaction_categories(current_user: UserOut = Depends(get_current_user)):
+    """All-history category totals from the authenticated owner's stored ledger."""
+    rows = await get_user_transactions(current_user.id)
+    categories = {}
+    for row in rows:
+        category = _transaction_category(row)
+        item = categories.setdefault(category, {'category': category, 'count': 0, 'debits': 0.0, 'credits': 0.0})
+        item['count'] += 1
+        direction = 'debits' if row.get('is_expense', True) else 'credits'
+        item[direction] += abs(float(row.get('amount') or 0))
+    for item in categories.values():
+        item['debits'] = round(item['debits'], 2)
+        item['credits'] = round(item['credits'], 2)
+    return {'categories': sorted(categories.values(), key=lambda c: (-c['debits'], c['category'])),
+            'total': len(rows)}
+
+
+@router.get('')
+async def list_transactions(current_user: UserOut = Depends(get_current_user),
+                            category: str | None = Query(None, max_length=200),
+                            offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100)):
+    """Paginated category drill-down, scoped to the same ledger as category totals."""
+    rows = await get_user_transactions(current_user.id)
+    if category is not None:
+        rows = [row for row in rows if _transaction_category(row) == category]
+    rows.sort(key=lambda r: (str(r.get('date') or ''), str(r.get('transaction_id') or '')), reverse=True)
+    fields = ('transaction_id', 'date', 'description', 'amount', 'is_expense', 'account_id', 'needs_review')
+    return {'transactions': [{**{k: row.get(k) for k in fields}, 'category': _transaction_category(row)}
+                             for row in rows[offset:offset + limit]], 'total': len(rows)}
+
+
 @router.post("/categorize", response_model=CategorizeResponse)
 def categorize_transaction(payload: CategorizeRequest):
     """

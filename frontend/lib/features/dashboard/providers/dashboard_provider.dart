@@ -4,6 +4,16 @@ import '../../../core/network/api_client.dart';
 import '../../../core/providers/financial_data_provider.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../models/dashboard_models.dart';
+import '../../monthly_report/models/monthly_report_model.dart';
+
+/// One all-history report, independent of the selected month on detail screens.
+final cumulativeReportProvider =
+    FutureProvider.autoDispose<MonthlyReport>((ref) async {
+  final version = ref.watch(financialDataVersionProvider);
+  if (version.token == null) return MonthlyReport.fromJson({});
+  final data = await ref.watch(apiClientProvider).get('/statements/summary');
+  return MonthlyReport.fromJson(data);
+});
 
 /// Currently active statement month in YYYY-MM format.
 final dashboardMonthProvider = StateProvider<String>((ref) {
