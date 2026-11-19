@@ -34,7 +34,10 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
-import fitz  # PyMuPDF
+try:
+    import fitz  # PyMuPDF
+except ImportError:
+    fitz = None  # PyMuPDF optional at startup
 
 logger = logging.getLogger(__name__)
 

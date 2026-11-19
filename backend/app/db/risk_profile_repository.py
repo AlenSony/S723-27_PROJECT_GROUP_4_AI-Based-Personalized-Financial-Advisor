@@ -183,4 +183,8 @@ async def upsert_risk_profile(
         upsert=True,
     )
 
+    # Assessment and statement-driven capacity recomputation both change advice.
+    from app.db.recommendations_repository import invalidate_cache
+    await invalidate_cache(uid)
+
     return normalize_legacy_profile_doc(save_doc) or save_doc

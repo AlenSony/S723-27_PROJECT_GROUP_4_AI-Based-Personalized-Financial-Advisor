@@ -413,7 +413,16 @@ def calculate_trend(
         inc = to_decimal(s.get("total_income", 0))
         exp = to_decimal(s.get("net", s.get("net_expense", 0)))
         savings = inc - exp
-        rate = float(s.get("savings_rate", 0))
+        
+        savings_rate_raw = s.get("savings_rate")
+        if savings_rate_raw is not None:
+            try:
+                rate = float(savings_rate_raw)
+            except (ValueError, TypeError):
+                rate = 0.0
+        else:
+            rate = float((savings / inc) * 100) if inc > Decimal("0.00") else 0.0
+
         history.append(
             TrendPoint(
                 month=m,
@@ -571,9 +580,14 @@ def calculate_risk_summary(
             basis_parts.append(f"{k.replace('_', ' ').capitalize()}: {v}/100")
     basis = "Capacity factors: " + ", ".join(basis_parts) if basis_parts else "Evaluated from financial stability metrics."
 
+    try:
+        score_val = round(float(score), 1) if score is not None else None
+    except (ValueError, TypeError):
+        score_val = None
+
     return RiskSummaryWidget(
         status="ok",
-        capacity_score=round(float(score), 1) if score is not None else None,
+        capacity_score=score_val,
         capacity_category=category,
         confidence=confidence,
         basis=basis,

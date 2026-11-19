@@ -30,6 +30,10 @@ class MetricCard extends StatelessWidget {
     final tokens = DashboardThemeTokens.of(context);
     final bg = backgroundColor ?? (isHero ? tokens.accentYellow : tokens.surfaceElevated);
     final radius = isHero ? tokens.heroSheetRadius : tokens.cardRadius;
+    // Ensure WCAG AA contrast (>7:1) when background is bright accentYellow in both light and dark themes
+    final isLightBg = bg.computeLuminance() > 0.45;
+    final fgPrimary = isLightBg ? const Color(0xFF111111) : tokens.ink;
+    final fgSecondary = isLightBg ? const Color(0xFF2B2B28) : tokens.inkSecondary;
 
     final content = Container(
       padding: EdgeInsets.all(isHero ? tokens.spacing24 : tokens.spacing20),
@@ -52,15 +56,15 @@ class MetricCard extends StatelessWidget {
                 child: Row(
                   children: [
                     if (icon != null) ...[
-                      Icon(icon, size: 18, color: tokens.ink),
+                      Icon(icon, size: 18, color: fgPrimary),
                       const SizedBox(width: 8),
                     ],
                     Flexible(
                       child: Text(
                         label,
                         style: tokens.titleSmall.copyWith(
-                          color: tokens.inkSecondary,
-                          fontWeight: FontWeight.w600,
+                          color: fgSecondary,
+                          fontWeight: FontWeight.w700,
                         ),
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -79,7 +83,9 @@ class MetricCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   value,
-                  style: isHero ? tokens.headlineHero : tokens.numberLarge,
+                  style: (isHero ? tokens.headlineHero : tokens.numberLarge).copyWith(
+                    color: fgPrimary,
+                  ),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -94,7 +100,8 @@ class MetricCard extends StatelessWidget {
             Text(
               caption!,
               style: tokens.bodySmall.copyWith(
-                color: tokens.inkSecondary,
+                color: fgSecondary,
+                fontWeight: isHero ? FontWeight.w500 : FontWeight.w400,
               ),
             ),
           ],

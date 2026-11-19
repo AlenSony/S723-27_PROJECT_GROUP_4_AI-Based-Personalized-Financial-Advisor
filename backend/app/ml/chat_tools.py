@@ -944,6 +944,65 @@ GET_TOP_CATEGORY_TRANSACTIONS_SCHEMA = {
 
 
 # ---------------------------------------------------------------------------
+# Tool: get_investment_recommendations
+# ---------------------------------------------------------------------------
+
+async def get_investment_recommendations(
+    user_id: str, symbols: Optional[List[str]] = None, query: Optional[str] = None,
+    sector: Optional[str] = None, asset_class: Optional[str] = None,
+    risk_level: Optional[str] = None, limit: int = 5,
+) -> dict:
+    """Narrow the shared risk-aware recommendation result to the user's request."""
+    from pydantic import ValidationError
+    from app.services.investment_chat import InvestmentFilters, build_investment_tool_result
+    try:
+        filters = InvestmentFilters(symbols=symbols, query=query, sector=sector,
+                                    asset_class=asset_class, risk_level=risk_level, limit=limit)
+    except ValidationError:
+        return {"recommendation_status": "invalid_request", "reason": "Use up to 10 ticker symbols, a supported asset class, and a result limit from 1 to 10."}
+    try:
+        from app.agents.investment_agent import run_investment_agent
+        result = await run_investment_agent(user_id)
+        return build_investment_tool_result(result, filters)
+    except Exception:
+        logger.exception("Investment recommendations unavailable")
+        return {"recommendation_status": "unavailable", "insufficient_data": True,
+                "reason": "I couldn't verify your risk profile and current market data. Please try again shortly."}
+
+GET_INVESTMENT_RECOMMENDATIONS_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "get_investment_recommendations",
+        "description": (
+            "Fetch personalized investment strategy, target asset allocation, "
+            "and ranked stock recommendations based on the user's risk profile, "
+            "financial surplus, and current market conditions. "
+            "Use when the user asks about investments, portfolio allocation, "
+            "stocks to invest in, or how to invest their surplus."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "user_id": {"type": "string"},
+                "symbols": {"type": "array", "items": {"type": "string"}, "maxItems": 10,
+                            "description": "Only tickers explicitly requested by the user, e.g. TCS.NS. Never invent symbols."},
+                "query": {"type": "string", "maxLength": 100,
+                          "description": "Company name or ticker text to search, e.g. Tata Motors. Omit for general picks."},
+                "sector": {"type": "string", "maxLength": 80,
+                           "description": "Requested sector, e.g. Information Technology or Financial Services."},
+                "asset_class": {"type": "string", "enum": ["Large-Cap Equity", "Mid/Small-Cap Equity", "Debt/Fixed Income", "Gold/Commodity"]},
+                "risk_level": {"type": "string", "enum": ["low", "moderate", "high", "very_high"],
+                               "description": "Requested instrument risk level; never overrides profile suitability."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 10,
+                          "description": "Number of requested results; defaults to 5."},
+            },
+            "required": ["user_id"],
+        },
+    },
+}
+
+
+# ---------------------------------------------------------------------------
 # Registry
 # ---------------------------------------------------------------------------
 
@@ -960,6 +1019,7 @@ TOOL_FUNCTIONS = {
     "compare_months_spending": compare_months_spending,
     "average_monthly_spending": average_monthly_spending,
     "get_top_category_transactions": get_top_category_transactions,
+    "get_investment_recommendations": get_investment_recommendations,
 }
 
 # The LLM-facing schemas (with user_id stripped out)
@@ -975,4 +1035,5 @@ TOOL_SCHEMAS = [
     strip_user_id_from_schema(COMPARE_MONTHS_SPENDING_SCHEMA),
     strip_user_id_from_schema(AVERAGE_MONTHLY_SPENDING_SCHEMA),
     strip_user_id_from_schema(GET_TOP_CATEGORY_TRANSACTIONS_SCHEMA),
+    strip_user_id_from_schema(GET_INVESTMENT_RECOMMENDATIONS_SCHEMA),
 ]

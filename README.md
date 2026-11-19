@@ -203,10 +203,31 @@ Regression checks: from `backend`, run `python -m pytest tests/test_dashboard_se
 
 - **Categorization pipeline**: mature, validated against real data, actively hardened against new bugs as we test more statements.
 - **Loan affordability**: built and tested.
-- **Risk assessment**: hybrid tolerance/capacity scoring is implemented, including declared liquidity, statement metrics, goal caps, and risk-aware loan framing. The broader allocation waterfall remains unimplemented.
-- **Chatbot**: designed and prompted; tool registry covers categorization, financial summaries, and loan affordability so far.
-- **Frontend**: auth, upload, dashboard, and chat UI are built or in progress against these backend contracts.
-- **Still to build**: the recommendation waterfall itself, the Anomaly Detector, the Market Monitor (lowest priority of the original agent list).
+- **Risk assessment** uses tolerance and capacity scoring, declared liquidity, recent statement evidence, goal limits, and guidance based on data confidence. Market ticker suitability uses the profile when available.
+- **Transfer review** detects own-account movements and saves user corrections to stored transactions. Corrections refresh financial summaries, spending caches, and existing risk profiles.
+- **Investment analysis and recommendations** include market overview, candidate scans, ticker details and history, comparisons, and personalized recommendations. Market data comes from Yahoo Finance through `yfinance`. An explicitly configured demo mode serves illustrative data.
+- **Chatbot** uses tools for financial summaries, spending trends, risk guidance, and loan affordability, and persists conversations.
+- **Frontend** includes authentication, statement upload, dashboard, chat, loan assessment, risk questionnaire, transfer review, and investment screens. Set `API_BASE_URL` to point the app at the appropriate backend.
+- **Remaining work** includes chat recommendation evidence lookup, anomaly detection, and broader market regime coverage.
+
+## Local setup
+
+Start MongoDB and the API from the repository root:
+
+```bash
+docker compose up --build
+```
+
+Compose uses a development JWT secret. For production, set `APP_ENV=production`, supply a unique random `JWT_SECRET` of at least 32 characters, and configure `CORS_ORIGINS` with the exact trusted web origins. See the [backend setup guide](backend/README.md#setup--execution) for direct API setup and market data configuration.
+
+From `frontend/`, install dependencies and start the Flutter app:
+
+```bash
+flutter pub get
+flutter run --dart-define=API_BASE_URL=http://localhost:8000
+```
+
+Use `http://10.0.2.2:8000` for the Android emulator, the development machine's LAN address for a physical device, and the deployed HTTPS API origin for production web builds. Keep backend secrets in the backend environment.
 
 ### 7. Risk-aware framing
 
@@ -223,6 +244,6 @@ The risk assessment module produces a `final_category` (Conservative / Moderate 
 
 **Default when unassessed**: if a user has never completed the risk questionnaire, framing defaults to `Moderate` (`DEFAULT_RISK_CATEGORY_WHEN_UNASSESSED`). Rationale: Conservative would add unnecessary alarm to borderline verdicts for users who might well turn out to be Moderate or Aggressive once assessed; Aggressive would downplay caution for users who might be Conservative. Moderate produces the most balanced, least presumptuous framing until real data is available. The response also includes `risk_profile_available: false` so the frontend can prompt (but never block) the user to complete the questionnaire.
 
-**Surplus allocation framing stub**: `get_surplus_allocation_framing()` in `risk_framing.py` is a fully tested, ready-to-use function for the not-yet-built recommendation engine (`app/ml/recommendation_engine.py`). It follows the same return shape as the loan verdict framing, and its intended call site is the surplus-allocation waterfall step, which will use it to adjust the *tone* of allocation suggestions (e.g. emphasize emergency fund for Conservative, growth language for Aggressive) without ever naming specific products. Nothing invokes this function yet — it exists so the recommendation engine has a defined, tested contract to call when it's built.
+The investment recommendation engine (`backend/app/services/recommendation_engine.py`) calls `get_surplus_allocation_framing()` to tailor the explanation of its allocation plan to the risk category. The engine computes the allocation from the user's financial inputs.
 
 If you're picking up work on this project, the single most useful habit to carry forward: **whenever you add a new capability, ask "should the LLM decide this, or should there be a deterministic function it calls?"** Every time this project has gotten that right, the result has been something we can test, trust, and defend. Every bug we've found has come from a place where a pattern-match or a piece of text didn't behave the way we assumed — never from the deterministic logic being wrong once it was written correctly.

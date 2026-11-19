@@ -62,13 +62,15 @@ _ALGORITHM = "HS256"
 
 
 def _get_secret() -> str:
-    secret = os.getenv("JWT_SECRET", "")
-    if not secret:
-        raise RuntimeError(
-            "JWT_SECRET environment variable is not set. "
-            "Generate one with: openssl rand -hex 32"
-        )
-    return secret
+    secret = os.getenv("JWT_SECRET") or os.getenv("SECRET_KEY")
+    environment = os.getenv("APP_ENV", "development").strip().lower()
+    if secret:
+        if environment in {"production", "prod"} and len(secret) < 32:
+            raise RuntimeError("JWT_SECRET must contain at least 32 characters in production.")
+        return secret
+    if environment in {"production", "prod"}:
+        raise RuntimeError("JWT_SECRET must be set in production (generate with: openssl rand -hex 32).")
+    return "local-development-only-change-before-deployment-1234567890"
 
 
 def _get_expire_minutes() -> int:

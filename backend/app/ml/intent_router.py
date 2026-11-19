@@ -31,6 +31,7 @@ class Intent(str, Enum):
     CATEGORY_TRANSACTIONS = "category_transactions"
     AVERAGE_SPEND = "average_spend"
     LOAN_AFFORDABILITY = "loan_affordability"
+    INVESTMENT_RECOMMENDATIONS = "investment_recommendations"
     UNKNOWN = "unknown"
 
 
@@ -146,6 +147,14 @@ _LOAN_PATTERNS = [
         r"\bmortgage\b",
     ]
 ]
+
+_INVESTMENT_PATTERNS = [re.compile(p, re.IGNORECASE) for p in [
+    r"\b(?:recommend|suggest|show|find|which|what|compare)\b.*\b(?:stocks?|shares?|equities|etfs?|investments?|portfolio)\b",
+    r"\b(?:stocks?|shares?|etfs?|investments?|portfolio)\b.*\b(?:recommendations?|picks?|suited|suitable|invest|allocate|allocation)\b",
+    r"\b(?:how|where|should|can)\b.*\binvest\b",
+    r"\b(?:invest|allocate)\b.*\b(?:surplus|savings|money|portfolio)\b",
+    r"\b(?:is|should|recommend|analyse|analyze)\b.*\b[A-Z][A-Z0-9&-]*\.(?:NS|BO)\b",
+]]
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
@@ -356,6 +365,13 @@ def classify_intent(text: str, slots: ExtractedSlots) -> IntentResult:
     """
     lower = text.lower()
 
+    if re.fullmatch(r"\s*what (?:is|are) (?:an? |the )?(?:stocks?|shares?|etfs?|equities|a portfolio|portfolio)\s*\??\s*", lower):
+        return IntentResult(intent=Intent.UNKNOWN, confidence=0.0, slots=slots)
+
+    # Stock comparisons must not be mistaken for comparisons of spending months.
+    if any(pattern.search(text) for pattern in _INVESTMENT_PATTERNS):
+        return IntentResult(intent=Intent.INVESTMENT_RECOMMENDATIONS, confidence=0.92, slots=slots)
+
     # ── 1. Compare months ──
     has_compare_kw = any(p.search(lower) for p in _COMPARE_PATTERNS)
     if has_compare_kw:
@@ -455,6 +471,11 @@ def generate_suggestion_chips(
         chips.append("Which banks offer personal loans?")
         chips.append("What's my maximum safe loan amount?")
         chips.append("Am I overspending in any category right now?")
+
+    elif intent == Intent.INVESTMENT_RECOMMENDATIONS:
+        chips.append("Show technology stocks suited to my risk profile")
+        chips.append("How should I allocate my investable surplus?")
+        chips.append("Show large-cap investment recommendations")
 
     else:
         chips.append("Am I overspending in any category right now?")
