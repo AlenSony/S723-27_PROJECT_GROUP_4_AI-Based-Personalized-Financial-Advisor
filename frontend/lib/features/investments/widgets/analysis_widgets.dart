@@ -13,9 +13,45 @@
 ///   - [SignalsList]           — bulleted list of analysis signals
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../../../core/constants/app_colors.dart';
+import '../providers/market_analysis_provider.dart';
+
+Future<void> refreshMarketView(
+  BuildContext context,
+  WidgetRef ref,
+  Future<void> Function() reload,
+) async {
+  String? message;
+  try {
+    message = await ref.read(marketRefreshProvider.notifier).refresh();
+    if (!context.mounted) return;
+    await reload();
+  } catch (_) {
+    message ??= 'Could not refresh market data. Please try again.';
+  }
+  if (context.mounted && message != null) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+}
+
+class MarketRefreshIcon extends StatelessWidget {
+  const MarketRefreshIcon({super.key, required this.isRefreshing});
+
+  final bool isRefreshing;
+
+  @override
+  Widget build(BuildContext context) {
+    return isRefreshing
+        ? const SizedBox.square(
+            dimension: 18,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : const Icon(Icons.refresh_rounded, size: 20);
+  }
+}
 
 // ── Data unavailable chip ──────────────────────────────────────────────────
 

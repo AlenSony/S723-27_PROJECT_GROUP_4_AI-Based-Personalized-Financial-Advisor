@@ -26,10 +26,20 @@ async def get_personalized_recommendations(user_id: str) -> dict:
     except Exception as exc:
         raise RecommendationUnavailableError("Unable to verify your risk profile. Please try again.") from exc
 
+    try:
+        scan = await get_latest_scan_snapshot(force=False)
+    except Exception as exc:
+        raise RecommendationUnavailableError("Market analysis is unavailable. Please try again.") from exc
+
+    market_context = {
+        "scan_completed_at": scan.get("completed_at"),
+        "is_demo_mode": bool(scan.get("is_demo_mode", False)),
+        "is_stale": bool(scan.get("is_stale", False)),
+    }
     profile_key = risk_profile_cache_key(risk_profile)
     try:
         cached = await get_cached_recommendations(user_id, profile_key=profile_key)
-        if cached:
+        if cached and all(cached.get(key) == value for key, value in market_context.items()):
             cached["user_id"] = user_id
             return PersonalizedRecommendationResponse(**cached).model_dump()
     except Exception as exc:
@@ -40,11 +50,6 @@ async def get_personalized_recommendations(user_id: str) -> dict:
     except Exception as exc:
         logger.warning("Failed to fetch monthly summaries: %s", exc)
         summaries = []
-    try:
-        scan = await get_latest_scan_snapshot(force=False)
-    except Exception as exc:
-        raise RecommendationUnavailableError("Market analysis is unavailable. Please try again.") from exc
-
     benchmark_closes = []
     try:
         provider = get_market_data_provider()
@@ -59,9 +64,7 @@ async def get_personalized_recommendations(user_id: str) -> dict:
         user_id=user_id, summaries=summaries, risk_profile=risk_profile,
         candidates=scan.get("candidates", []), benchmark_closes=benchmark_closes,
     )
-    result["is_demo_mode"] = bool(scan.get("is_demo_mode", False))
-    result["is_stale"] = bool(scan.get("is_stale", False))
-    result["scan_completed_at"] = scan.get("completed_at")
+    result.update(market_context)
     if result["is_stale"]:
         result["warnings"].insert(0, "Showing cached market snapshot; live refresh was unavailable.")
     result = PersonalizedRecommendationResponse(**result).model_dump()

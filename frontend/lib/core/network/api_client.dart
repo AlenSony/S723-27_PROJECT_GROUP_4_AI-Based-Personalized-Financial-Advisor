@@ -40,12 +40,15 @@ class ApiClient {
 
   /// POST request with JSON body. Returns the decoded response body.
   Future<Map<String, dynamic>> post(String path,
-      {Map<String, dynamic>? data}) async {
+      {Map<String, dynamic>? data, Duration? receiveTimeout}) async {
     try {
       final response = await _dio.post<Map<String, dynamic>>(
         path,
         data: data,
-        options: Options(headers: {'Content-Type': 'application/json'}),
+        options: Options(
+          headers: {'Content-Type': 'application/json'},
+          receiveTimeout: receiveTimeout,
+        ),
       );
       return response.data ?? {};
     } on DioException catch (e) {

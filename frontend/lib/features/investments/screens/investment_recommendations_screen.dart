@@ -27,6 +27,10 @@ class InvestmentRecommendationsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final asyncRecs = ref.watch(recommendationsProvider);
+    final isRefreshing = ref.watch(marketRefreshProvider);
+    Future<void> refresh() => refreshMarketView(context, ref, () async {
+          await ref.read(recommendationsProvider.future);
+        });
 
     return SectionFrame(
       title: isSection ? 'Investments' : 'Personalized recommendations',
@@ -41,9 +45,11 @@ class InvestmentRecommendationsScreen extends ConsumerWidget {
             style: OutlinedButton.styleFrom(
                 minimumSize: const Size(48, 48), shape: const StadiumBorder())),
         IconButton(
-            onPressed: () => ref.invalidate(recommendationsProvider),
-            icon: const Icon(Icons.refresh_rounded),
-            tooltip: 'Refresh recommendations'),
+            onPressed: isRefreshing ? null : refresh,
+            icon: MarketRefreshIcon(isRefreshing: isRefreshing),
+            tooltip: isRefreshing
+                ? 'Refreshing market data'
+                : 'Refresh recommendations'),
       ],
       child: asyncRecs.when(
         loading: () => const Center(child: CircularProgressIndicator()),
@@ -52,10 +58,7 @@ class InvestmentRecommendationsScreen extends ConsumerWidget {
           onRetry: () => ref.invalidate(recommendationsProvider),
         ),
         data: (data) => RefreshIndicator(
-          onRefresh: () async {
-            ref.invalidate(recommendationsProvider);
-            await ref.read(recommendationsProvider.future);
-          },
+          onRefresh: refresh,
           child: _RecommendationsBody(data: data),
         ),
       ),

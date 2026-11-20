@@ -954,9 +954,9 @@
     "semantic_hash": ""
   },
   "frontend/lib/core/network/api_client.dart": {
-    "mtime": 1795111263.883004,
-    "seen": 1795111550.3099647,
-    "ast_hash": "f2495c751c0989e53f3da40f09f155c3",
+    "mtime": 1795152032.3934386,
+    "seen": 1795152245.8881257,
+    "ast_hash": "948026ea8cdb463cb692a823544e2a5f",
     "semantic_hash": ""
   },
   "frontend/lib/core/network/api_exceptions.dart": {
@@ -1224,9 +1224,9 @@
     "semantic_hash": "d156009ef89f7ee678cf376d69a8db56"
   },
   "frontend/lib/features/investments/screens/investment_recommendations_screen.dart": {
-    "mtime": 1795093724.0671012,
-    "seen": 1795095636.1689641,
-    "ast_hash": "468953b4f5a876c1709294981257f387",
+    "mtime": 1795152034.6286354,
+    "seen": 1795152245.8881257,
+    "ast_hash": "bf48506ce43e8694b7b5fb904c586449",
     "semantic_hash": ""
   },
   "frontend/lib/features/investments/widgets/investment_option_card.dart": {
@@ -2196,9 +2196,9 @@
     "semantic_hash": ""
   },
   "backend/app/services/personalized_recommendations_service.py": {
-    "mtime": 1795078183.603382,
-    "seen": 1795095636.1689641,
-    "ast_hash": "c5c2ab7551829e6c5584da8226350d3d",
+    "mtime": 1795152035.069582,
+    "seen": 1795152245.8881257,
+    "ast_hash": "394ed41a519eddd07b84dac1bae14c18",
     "semantic_hash": ""
   },
   "backend/app/services/portfolio_engine.py": {
@@ -2256,9 +2256,9 @@
     "semantic_hash": ""
   },
   "backend/tests/test_investment_chat.py": {
-    "mtime": 1795078183.617417,
-    "seen": 1795095636.1689641,
-    "ast_hash": "0323a6d91666479cc6a167aa08fc9321",
+    "mtime": 1795152294.7809136,
+    "seen": 1795152328.8870912,
+    "ast_hash": "90064969052cf61a7bb06a85415dd877",
     "semantic_hash": ""
   },
   "backend/tests/test_investment_narration.py": {
@@ -2370,21 +2370,21 @@
     "semantic_hash": ""
   },
   "frontend/lib/features/investments/providers/market_analysis_provider.dart": {
-    "mtime": 1795078183.637672,
-    "seen": 1795095636.1689641,
-    "ast_hash": "1c4f6b040af39899c35ebb5c818de9e4",
+    "mtime": 1795152254.7049682,
+    "seen": 1795152328.8880918,
+    "ast_hash": "8702539ef2de17d4d08feb87c99a33da",
     "semantic_hash": ""
   },
   "frontend/lib/features/investments/repositories/market_analysis_repository.dart": {
-    "mtime": 1795078183.637672,
-    "seen": 1795095636.1689641,
-    "ast_hash": "3c88db739c5cdcc7cdfc97e98c79ef36",
+    "mtime": 1795152033.1834817,
+    "seen": 1795152245.8881257,
+    "ast_hash": "18f2f0ac7e73c6568f5c20e788477a7b",
     "semantic_hash": ""
   },
   "frontend/lib/features/investments/screens/analysis_screen.dart": {
-    "mtime": 1795092421.494743,
-    "seen": 1795095636.1689641,
-    "ast_hash": "317e5048657850119dd252b45419d58b",
+    "mtime": 1795152089.7445374,
+    "seen": 1795152245.8881257,
+    "ast_hash": "279def06092fa6fe6702a7afcdb61d08",
     "semantic_hash": ""
   },
   "frontend/lib/features/investments/screens/ticker_comparison_screen.dart": {
@@ -2400,9 +2400,9 @@
     "semantic_hash": ""
   },
   "frontend/lib/features/investments/widgets/analysis_widgets.dart": {
-    "mtime": 1795092421.4967444,
-    "seen": 1795095636.1689641,
-    "ast_hash": "e5e1d8152ed80d2cfac765aaaf5adee2",
+    "mtime": 1795152033.895394,
+    "seen": 1795152245.8881257,
+    "ast_hash": "b097c02466e6366b3b47059212983e0c",
     "semantic_hash": ""
   },
   "frontend/lib/features/profile/providers/category_transactions_provider.dart": {
@@ -2448,9 +2448,9 @@
     "semantic_hash": ""
   },
   "frontend/test/session_refresh_test.dart": {
-    "mtime": 1795115413.8968077,
-    "seen": 1795115449.5717144,
-    "ast_hash": "e26c5009f9fb23dd1e6173b51b787f6b",
+    "mtime": 1795152032.7962615,
+    "seen": 1795152245.8881257,
+    "ast_hash": "a3c50dfd184f4e988e2d1bdecdda9721",
     "semantic_hash": ""
   },
   "frontend/test/spending_breakdown_test.dart": {
@@ -2517,6 +2517,12 @@
     "mtime": 1795148019.116832,
     "seen": 1795148126.6300702,
     "ast_hash": "fd359f95f83f8ac8da6b8e6982bbe9a3",
+    "semantic_hash": ""
+  },
+  "frontend/test/investment_market_refresh_test.dart": {
+    "mtime": 1795152255.1972806,
+    "seen": 1795152328.8880918,
+    "ast_hash": "4d8f464e1a1d68c2e1fb033dfb9e461e",
     "semantic_hash": ""
   }
 }

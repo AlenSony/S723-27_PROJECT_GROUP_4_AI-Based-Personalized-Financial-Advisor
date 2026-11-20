@@ -67,6 +67,13 @@ class _AnalysisScreenState extends ConsumerState<AnalysisScreen> {
     final overviewAsync = ref.watch(marketOverviewProvider);
     final candidatesAsync = ref.watch(candidatesProvider);
     final comparison = ref.watch(comparisonProvider);
+    final isRefreshing = ref.watch(marketRefreshProvider);
+    Future<void> refresh() => refreshMarketView(context, ref, () async {
+          await Future.wait([
+            ref.read(marketOverviewProvider.future),
+            ref.read(candidatesProvider.future),
+          ]);
+        });
 
     return Scaffold(
       backgroundColor: Theme.of(context).colorScheme.surface,
@@ -115,25 +122,17 @@ class _AnalysisScreenState extends ConsumerState<AnalysisScreen> {
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: IconButton(
-              icon: const Icon(Icons.refresh_rounded, size: 20),
-              tooltip: 'Refresh analysis',
-              onPressed: () {
-                ref.invalidate(marketOverviewProvider);
-                ref.invalidate(candidatesProvider);
-              },
+              icon: MarketRefreshIcon(isRefreshing: isRefreshing),
+              tooltip: isRefreshing
+                  ? 'Refreshing market data'
+                  : 'Refresh analysis',
+              onPressed: isRefreshing ? null : refresh,
             ),
           ),
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: () async {
-          ref.invalidate(marketOverviewProvider);
-          ref.invalidate(candidatesProvider);
-          await Future.wait([
-            ref.read(marketOverviewProvider.future),
-            ref.read(candidatesProvider.future),
-          ]);
-        },
+        onRefresh: refresh,
         child: CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [

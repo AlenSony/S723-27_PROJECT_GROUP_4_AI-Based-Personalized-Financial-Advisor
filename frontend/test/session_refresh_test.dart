@@ -66,7 +66,7 @@ class FakeApiClient implements ApiClient {
 
   @override
   Future<Map<String, dynamic>> post(String path,
-      {Map<String, dynamic>? data}) async {
+      {Map<String, dynamic>? data, Duration? receiveTimeout}) async {
     calls.add(path);
     if (reviewScenario && path == '/transactions/categorize/correct-batch') {
       expect(data?['changes'], [

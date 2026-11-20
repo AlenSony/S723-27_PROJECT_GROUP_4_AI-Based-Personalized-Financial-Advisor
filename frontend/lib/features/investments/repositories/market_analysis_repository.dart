@@ -85,7 +85,10 @@ class MarketAnalysisRepository {
   // ── Scan ───────────────────────────────────────────────────────────────────
 
   Future<Map<String, dynamic>> triggerScan() async {
-    return _client.post(ApiEndpoints.marketScan);
+    return _client.post(
+      ApiEndpoints.marketScan,
+      receiveTimeout: const Duration(minutes: 2),
+    );
   }
 
   // ── Recommendations ───────────────────────────────────────────────────────
