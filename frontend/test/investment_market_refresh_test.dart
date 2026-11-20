@@ -12,6 +12,9 @@ import 'package:frontend/features/investments/screens/analysis_screen.dart';
 import 'package:frontend/features/investments/screens/investment_recommendations_screen.dart';
 
 import 'risk_recommendation_refresh_test.dart' show SignedInAuth;
+import 'support/investment_plan_fixtures.dart';
+import 'package:frontend/features/investments/providers/investment_plan_provider.dart';
+import 'package:frontend/features/risk_profile/providers/risk_profile_provider.dart';
 
 class _MarketRepository extends MarketAnalysisRepository {
   final calls = <String>[];
@@ -62,6 +65,9 @@ void main() {
       overrides: [
         authProvider.overrideWith((ref) => SignedInAuth()),
         marketAnalysisRepositoryProvider.overrideWithValue(repository),
+        investmentPlanRepositoryProvider
+            .overrideWithValue(MemoryPlanRepository()),
+        riskProfileProvider.overrideWith((ref) => PlanRisk(ref)),
       ],
       child: MaterialApp(home: screen),
     ));
