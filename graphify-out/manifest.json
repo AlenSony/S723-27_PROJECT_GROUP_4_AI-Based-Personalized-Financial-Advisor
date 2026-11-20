@@ -552,9 +552,9 @@
     "semantic_hash": ""
   },
   "backend/app/services/chat_service.py": {
-    "mtime": 1795078183.5988724,
-    "seen": 1795095636.1689641,
-    "ast_hash": "dfdc34536d21d5cc7a39932bbb8f3206",
+    "mtime": 1795148019.468377,
+    "seen": 1795148126.6300702,
+    "ast_hash": "61d9cc455f97d915f491f8f50a59b5c4",
     "semantic_hash": ""
   },
   "backend/app/services/llm_gateway.py": {
@@ -678,10 +678,10 @@
     "semantic_hash": "82875617bb010c00cf76906f62866984"
   },
   "backend/tests/test_chat_api.py": {
-    "mtime": 1790505627.9749048,
-    "seen": 1793772964.4685555,
-    "ast_hash": "4c00e2b7cf3e87f8839d7f347c4440d6",
-    "semantic_hash": "4c00e2b7cf3e87f8839d7f347c4440d6"
+    "mtime": 1795148019.8965616,
+    "seen": 1795148126.6300702,
+    "ast_hash": "1e9b7879067f0c9dce9b5eeaa849d006",
+    "semantic_hash": ""
   },
   "backend/tests/test_chat_service.py": {
     "mtime": 1794926655.8110638,
@@ -786,10 +786,10 @@
     "semantic_hash": ""
   },
   "backend/tests/test_rules.py": {
-    "mtime": 1788710269.3740127,
-    "seen": 1793772964.4685555,
-    "ast_hash": "f31f7f3a3ccd651f6ca2b4fc7ccabf49",
-    "semantic_hash": "f31f7f3a3ccd651f6ca2b4fc7ccabf49"
+    "mtime": 1795148527.8819134,
+    "seen": 1795148581.9159038,
+    "ast_hash": "d2953b9ce66777022004929374c56f7e",
+    "semantic_hash": ""
   },
   "backend/tests/test_sankey_api.py": {
     "mtime": 1790525789.5073695,
@@ -1110,27 +1110,27 @@
     "semantic_hash": "10e172ab530f2638e2aca29c7587c766"
   },
   "frontend/lib/features/advisor_chat/screens/chat_screen.dart": {
-    "mtime": 1795092337.1302216,
-    "seen": 1795095636.1689641,
-    "ast_hash": "f8526f4f2fd8cff6e7dbd384301e91e6",
+    "mtime": 1795146447.6905403,
+    "seen": 1795146520.4291778,
+    "ast_hash": "ee692a5b7eea7eb31eefcc78f8141079",
     "semantic_hash": ""
   },
   "frontend/lib/features/advisor_chat/widgets/chat_bubble.dart": {
-    "mtime": 1795092337.1302216,
-    "seen": 1795095636.1689641,
-    "ast_hash": "36d360d2819ff707e747f299919ea466",
+    "mtime": 1795146448.230136,
+    "seen": 1795146520.4291778,
+    "ast_hash": "1bb62bae39e491527f68dcbc25614abc",
     "semantic_hash": ""
   },
   "frontend/lib/features/advisor_chat/widgets/chat_input_bar.dart": {
-    "mtime": 1795092337.1312249,
-    "seen": 1795095636.1689641,
-    "ast_hash": "c27c7d9fb1ed9a8e7b131a237c58da01",
+    "mtime": 1795146145.2855723,
+    "seen": 1795146311.7358463,
+    "ast_hash": "3fad9900a4f6977f8164a06896787f37",
     "semantic_hash": ""
   },
   "frontend/lib/features/advisor_chat/widgets/loan_scheme_card.dart": {
-    "mtime": 1795116230.6532416,
-    "seen": 1795116393.1716263,
-    "ast_hash": "e5d42656597a2663232bdac75659db07",
+    "mtime": 1795146448.8095682,
+    "seen": 1795146520.4291778,
+    "ast_hash": "b386aa137073a4373c794421a44dcb36",
     "semantic_hash": ""
   },
   "frontend/lib/features/anomalies/screens/anomaly_alerts_screen.dart": {
@@ -1182,9 +1182,9 @@
     "semantic_hash": ""
   },
   "frontend/lib/features/dashboard/screens/dashboard_screen.dart": {
-    "mtime": 1795115379.63962,
-    "seen": 1795115449.5717144,
-    "ast_hash": "3b76051f9b7d7d7ecce4001085956965",
+    "mtime": 1795146873.0775576,
+    "seen": 1795146926.4061778,
+    "ast_hash": "88094c04b22e6677082079bc8db1fdf2",
     "semantic_hash": ""
   },
   "frontend/lib/features/financial_summary/providers/financial_summary_provider.dart": {
@@ -1506,10 +1506,10 @@
     "semantic_hash": ""
   },
   "frontend/test/test_chat_multiturn.dart": {
-    "mtime": 1790505628.014993,
-    "seen": 1793772964.4685555,
-    "ast_hash": "c12f30979952b9f7504a746cd421c850",
-    "semantic_hash": "c12f30979952b9f7504a746cd421c850"
+    "mtime": 1795146390.2823832,
+    "seen": 1795146438.8809574,
+    "ast_hash": "6c2eba6a1b256207402177b347928b59",
+    "semantic_hash": ""
   },
   "frontend/test/test_loan_framing_widget.dart": {
     "mtime": 1793622783.661219,
@@ -1596,9 +1596,9 @@
     "semantic_hash": "7569387d58711ab975940f4df3b4bcda"
   },
   "README.md": {
-    "mtime": 1795078183.5836074,
-    "seen": 1795095636.1759624,
-    "ast_hash": "84bf783714ebd46843de290e39a0dc63",
+    "mtime": 1795116522.8535142,
+    "seen": 1795146311.7358463,
+    "ast_hash": "61a437626d62bd19aca60ada701c4843",
     "semantic_hash": ""
   },
   "SCHEMA.md": {
@@ -2358,9 +2358,9 @@
     "semantic_hash": ""
   },
   "frontend/lib/features/dashboard/widgets/expenses_pie_chart.dart": {
-    "mtime": 1795096228.7457364,
-    "seen": 1795111550.3099647,
-    "ast_hash": "8f070ac8c200450b8b6563872422b231",
+    "mtime": 1795146613.63473,
+    "seen": 1795146701.6605983,
+    "ast_hash": "2a31845e8113db4f3c852d0ebd03b6a0",
     "semantic_hash": ""
   },
   "frontend/lib/features/dashboard/widgets/spending_breakdown.dart": {
@@ -2424,15 +2424,15 @@
     "semantic_hash": ""
   },
   "frontend/test/dashboard_premium_test.dart": {
-    "mtime": 1795093057.934368,
-    "seen": 1795095636.1689641,
-    "ast_hash": "45eafa154072a2ed80702aaeab1d9c68",
+    "mtime": 1795146606.0328746,
+    "seen": 1795146701.6605983,
+    "ast_hash": "ab44b1c2821a6f8ac3869371875166f1",
     "semantic_hash": ""
   },
   "frontend/test/dashboard_reorganization_test.dart": {
-    "mtime": 1795092337.152235,
-    "seen": 1795095636.1689641,
-    "ast_hash": "c6f43049f518e64b0d173893cb78ec68",
+    "mtime": 1795146644.3943021,
+    "seen": 1795146701.6605983,
+    "ast_hash": "b491717cf8b97df227ba3b80a5d2e319",
     "semantic_hash": ""
   },
   "frontend/test/risk_recommendation_refresh_test.dart": {
@@ -2511,6 +2511,12 @@
     "mtime": 1795114161.3248858,
     "seen": 1795114423.2526126,
     "ast_hash": "e4fc7eed5613af5f404d90cf87514946",
+    "semantic_hash": ""
+  },
+  "backend/app/services/spending_chat.py": {
+    "mtime": 1795148019.116832,
+    "seen": 1795148126.6300702,
+    "ast_hash": "fd359f95f83f8ac8da6b8e6982bbe9a3",
     "semantic_hash": ""
   }
 }

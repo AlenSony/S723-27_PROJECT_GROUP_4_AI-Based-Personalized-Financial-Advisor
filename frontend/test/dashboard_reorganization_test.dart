@@ -6,6 +6,8 @@ import 'package:frontend/core/network/api_client.dart';
 import 'package:frontend/features/auth/providers/auth_provider.dart';
 import 'package:frontend/features/dashboard/providers/dashboard_provider.dart';
 import 'package:frontend/features/dashboard/screens/dashboard_screen.dart';
+import 'package:frontend/features/dashboard/widgets/dashboard_panel.dart';
+import 'package:frontend/features/dashboard/widgets/expenses_pie_chart.dart';
 import 'package:frontend/features/monthly_report/models/monthly_report_model.dart';
 import 'package:frontend/features/profile/providers/category_transactions_provider.dart';
 import 'package:frontend/features/profile/screens/category_transactions_screen.dart';
@@ -73,20 +75,47 @@ void main() {
     ], child: const MaterialApp(home: DashboardScreen())));
     await tester.pumpAndSettle();
     expect(find.text('₹2,00,000'), findsOneWidget);
-    expect(find.text('₹50,000'), findsOneWidget);
+    final spendingCard = find.ancestor(
+        of: find.text('Total spending'), matching: find.byType(DashboardPanel));
+    expect(find.descendant(of: spendingCard, matching: find.text('₹50,000')),
+        findsOneWidget);
     expect(find.text('₹1,50,000'), findsOneWidget);
     expect(find.textContaining('Includes partial months'), findsOneWidget);
     expect(find.text('Statement coverage'), findsOneWidget);
     expect(
         find.textContaining('Sep 2026 to Oct 2026 · 2 months'), findsOneWidget);
-    expect(find.text('Food & Dining'), findsOneWidget);
-    expect(find.text('Rent'), findsOneWidget);
-    expect(find.text('Shopping'), findsOneWidget);
-    expect(find.text('Transport'), findsOneWidget);
-    expect(find.text('₹20,000'), findsNWidgets(2));
-    expect(find.text('40.0%'), findsNWidgets(2));
-    expect(find.text('₹8,000'), findsOneWidget);
-    expect(find.text('16.0%'), findsOneWidget);
+    final expensesCard = find.ancestor(
+        of: find.text('Expenses'), matching: find.byType(DashboardPanel));
+    final chart = find.byType(ExpensesPieChart);
+    Finder inExpenses(String label) =>
+        find.descendant(of: expensesCard, matching: find.text(label));
+    expect(inExpenses('₹50,000'), findsOneWidget);
+    expect(tester.widget<ExpensesPieChart>(chart).categories, {
+      'Food & Dining': 20000.0,
+      'Rent': 20000.0,
+      'Shopping': 8000.0,
+      'Transport': 2000.0,
+    });
+    for (final label in ['Food & Dining', 'Rent', 'Shopping', 'Transport']) {
+      expect(inExpenses(label), findsOneWidget);
+    }
+    expect(inExpenses('₹20,000'), findsNWidgets(2));
+    expect(inExpenses('₹8,000'), findsOneWidget);
+    expect(inExpenses('₹2,000'), findsOneWidget);
+
+    final october = inExpenses('Oct');
+    await tester.ensureVisible(find.text('Expenses'));
+    await tester.pumpAndSettle();
+    await tester.tap(october);
+    await tester.pumpAndSettle();
+    expect(inExpenses('Oct 2026'), findsOneWidget);
+    expect(tester.widget<ExpensesPieChart>(chart).total, 20000);
+    expect(tester.widget<ExpensesPieChart>(chart).categories['Food & Dining'],
+        10000);
+    await tester.tap(inExpenses('All'));
+    await tester.pumpAndSettle();
+    expect(inExpenses('₹50,000'), findsOneWidget);
+    expect(tester.widget<ExpensesPieChart>(chart).total, 50000);
     expect(find.text('2 transactions need review'), findsOneWidget);
     expect(find.text('Risk Profile'), findsNothing);
     expect(find.text('Priority Alerts'), findsNothing);
