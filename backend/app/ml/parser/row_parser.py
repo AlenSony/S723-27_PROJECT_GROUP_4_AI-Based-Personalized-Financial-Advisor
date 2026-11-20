@@ -184,8 +184,9 @@ def parse_rows(
                 )
             continue
 
-        # A date or a carried balance alone does not indicate money movement.
-        if not has_amount:
+        # Statement totals can contain amounts in both columns. A transaction
+        # needs its own valid date as well as an amount.
+        if not has_date or not has_amount:
             continue
 
         # ── Build transaction dict ───────────────────────────────────────
