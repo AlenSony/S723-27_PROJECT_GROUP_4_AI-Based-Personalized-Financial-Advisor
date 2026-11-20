@@ -637,14 +637,15 @@ class AsOfStatusChip extends StatelessWidget {
             color: color,
           ),
           const SizedBox(width: 5),
-          Text(
+          Flexible(
+              child: Text(
             'as of $timeStr ($modeLabel)',
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w600,
               color: color,
             ),
-          ),
+          )),
         ],
       ),
     );

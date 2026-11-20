@@ -19,24 +19,43 @@ import 'package:go_router/go_router.dart';
 import '../../../data/models/recommendations.dart';
 import '../providers/market_analysis_provider.dart';
 import '../widgets/analysis_widgets.dart';
+import '../widgets/my_plan_view.dart';
 
-class InvestmentRecommendationsScreen extends ConsumerWidget {
+class InvestmentRecommendationsScreen extends ConsumerStatefulWidget {
   const InvestmentRecommendationsScreen({super.key, this.isSection = false});
   final bool isSection;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<InvestmentRecommendationsScreen> createState() =>
+      _InvestmentRecommendationsScreenState();
+}
+
+class _InvestmentRecommendationsScreenState
+    extends ConsumerState<InvestmentRecommendationsScreen> {
+  late bool _myPlan = widget.isSection;
+
+  @override
+  Widget build(BuildContext context) {
     final asyncRecs = ref.watch(recommendationsProvider);
     final isRefreshing = ref.watch(marketRefreshProvider);
     Future<void> refresh() => refreshMarketView(context, ref, () async {
           await ref.read(recommendationsProvider.future);
         });
+    final recommendations = asyncRecs.when(
+      loading: () => const Center(child: CircularProgressIndicator()),
+      error: (error, _) => _ErrorView(
+        error: error.toString(),
+        onRetry: () => ref.invalidate(recommendationsProvider),
+      ),
+      data: (data) => RefreshIndicator(
+          onRefresh: refresh, child: _RecommendationsBody(data: data)),
+    );
 
     return SectionFrame(
-      title: isSection ? 'Investments' : 'Personalized recommendations',
+      title: widget.isSection ? 'Investments' : 'Personalized recommendations',
       eyebrow: 'Grow with intention',
       description: 'A plan grounded in your finances and risk profile.',
-      showBack: !isSection,
+      showBack: !widget.isSection,
       actions: [
         OutlinedButton.icon(
             onPressed: () => context.pushNamed('analysis'),
@@ -51,17 +70,34 @@ class InvestmentRecommendationsScreen extends ConsumerWidget {
                 ? 'Refreshing market data'
                 : 'Refresh recommendations'),
       ],
-      child: asyncRecs.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, _) => _ErrorView(
-          error: error.toString(),
-          onRetry: () => ref.invalidate(recommendationsProvider),
-        ),
-        data: (data) => RefreshIndicator(
-          onRefresh: refresh,
-          child: _RecommendationsBody(data: data),
-        ),
-      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (widget.isSection)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+            child: Wrap(spacing: 8, runSpacing: 8, children: [
+              ChoiceChip(
+                  label: const Text('My plan'),
+                  selected: _myPlan,
+                  onSelected: (_) => setState(() => _myPlan = true)),
+              ChoiceChip(
+                  label: const Text('Recommendations'),
+                  selected: !_myPlan,
+                  onSelected: (_) => setState(() => _myPlan = false)),
+            ]),
+          ),
+        Expanded(
+            child: widget.isSection
+                ? IndexedStack(
+                    index: _myPlan ? 0 : 1,
+                    children: [
+                      TickerMode(
+                          enabled: _myPlan,
+                          child: MyPlanView(onRefresh: refresh)),
+                      TickerMode(enabled: !_myPlan, child: recommendations),
+                    ],
+                  )
+                : recommendations),
+      ]),
     );
   }
 }

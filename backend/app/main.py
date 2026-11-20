@@ -22,7 +22,7 @@ load_dotenv()
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import auth, transactions, statements, chat, risk_profile, analytics, dashboard, market_analysis
+from app.api.routes import auth, transactions, statements, chat, risk_profile, analytics, dashboard, market_analysis, investment_plan
 from app.agents.loan_based_recommendation_agent import loan_recommendation
 from app.db.mongo import connect_to_mongo, close_mongo_connection
 from app.db.chat_repository import setup_chat_indexes
@@ -105,6 +105,7 @@ app.include_router(chat.router)
 app.include_router(risk_profile.router)
 app.include_router(analytics.router)
 app.include_router(market_analysis.router)
+app.include_router(investment_plan.router)
 app.include_router(dashboard.router)
 
 
