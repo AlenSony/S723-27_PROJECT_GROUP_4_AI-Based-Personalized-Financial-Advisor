@@ -218,7 +218,7 @@ void main() {
     expect(find.text('Risk Profile'), findsNothing);
     router.go('/investments');
     await tester.pumpAndSettle();
-    expect(find.text('Explore market'), findsOneWidget);
+    expect(find.text('Explore stocks'), findsOneWidget);
     expect(find.byIcon(Icons.arrow_back), findsNothing);
     router.go('/profile');
     await tester.pumpAndSettle();
