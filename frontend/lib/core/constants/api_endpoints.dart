@@ -43,6 +43,10 @@ class ApiEndpoints {
   static const String marketScanStatus = '/market-analysis/scan-status';
   static const String marketScan = '/market-analysis/scan';
   static const String marketCompare = '/market-analysis/compare';
+  static const String marketWatchlist = '/market-analysis/watchlist';
+
+  static String marketWatchlistStock(String symbol) =>
+      '$marketWatchlist/${Uri.encodeComponent(symbol)}';
 
   static String marketTickerDetail(String symbol) =>
       '/market-analysis/tickers/$symbol';

@@ -5,7 +5,9 @@ import 'package:go_router/go_router.dart';
 import 'package:frontend/core/theme/app_theme.dart';
 import 'package:frontend/data/models/market_analysis.dart';
 import 'package:frontend/data/models/recommendations.dart';
+import 'package:frontend/features/auth/providers/auth_provider.dart';
 import 'package:frontend/features/investments/providers/market_analysis_provider.dart';
+import 'package:frontend/features/investments/repositories/market_analysis_repository.dart';
 import 'package:frontend/features/investments/screens/analysis_screen.dart';
 import 'package:frontend/features/investments/screens/investment_recommendations_screen.dart';
 
@@ -19,6 +21,7 @@ Future<ProviderContainer> openDiscovery(
   bool empty = false,
   bool missing = false,
   bool dark = false,
+  MarketAnalysisRepository? repository,
 }) async {
   tester.view.physicalSize = Size(width, 1000);
   tester.view.devicePixelRatio = 1;
@@ -43,6 +46,10 @@ Future<ProviderContainer> openDiscovery(
   addTearDown(router.dispose);
   await tester.pumpWidget(ProviderScope(
       overrides: [
+        authSessionTokenProvider
+            .overrideWith((ref) => repository == null ? null : 'test-session'),
+        if (repository != null)
+          marketAnalysisRepositoryProvider.overrideWithValue(repository),
         marketOverviewProvider.overrideWith((ref) async => discoveryOverview),
         candidatesProvider.overrideWith((ref) async {
           final filters = ref.watch(candidateFiltersProvider);
@@ -88,6 +95,52 @@ Future<ProviderContainer> openDiscovery(
 }
 
 void main() {
+  testWidgets(
+      'watchlist saves, refreshes and removes stocks independently of discovery',
+      (tester) async {
+    final repository = _WatchlistRepository();
+    await openDiscovery(tester, repository: repository, width: 390, scale: 1.5);
+    await tester.tap(find.text('Watchlist'));
+    await tester.pumpAndSettle();
+    expect(find.text('Your watchlist is empty'), findsOneWidget);
+    await tester.tap(find.text('Discover stocks'));
+    await tester.pumpAndSettle();
+    final bookmark = find.byTooltip('Save INFY.NS to watchlist');
+    await tester.scrollUntilVisible(bookmark, 250,
+        scrollable: find
+            .descendant(
+              of: find.byType(CustomScrollView),
+              matching: find.byType(Scrollable),
+            )
+            .first);
+    await tester.tap(bookmark);
+    await tester.pumpAndSettle();
+    expect(repository.saved, {'INFY.NS'});
+
+    await tester.tap(find.text('Watchlist'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 saved'), findsOneWidget);
+    expect(find.text('₹1,842.50'), findsOneWidget);
+    expect(find.text('+1.24% (1d)'), findsOneWidget);
+    await tester.tap(find.byTooltip('Refresh analysis'));
+    await tester.pumpAndSettle();
+    expect(find.text('₹1,720.00'), findsOneWidget);
+    expect(find.text('-2.50% (1d)'), findsOneWidget);
+
+    final remove = find.byTooltip('Remove INFY.NS from watchlist');
+    repository.fail = true;
+    await tester.tap(remove);
+    await tester.pumpAndSettle();
+    expect(find.text('Could not remove INFY.NS. Try again.'), findsOneWidget);
+    expect(find.text('1 saved'), findsOneWidget);
+    repository.fail = false;
+    await tester.tap(remove);
+    await tester.pumpAndSettle();
+    expect(repository.saved, isEmpty);
+    expect(find.text('Your watchlist is empty'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('comparison tray fits mobile with enlarged text', (tester) async {
     final container = await openDiscovery(tester, width: 360, scale: 1.5);
     for (final stock in discoveryStocks.take(3)) {
@@ -215,4 +268,41 @@ void main() {
     }
     expect(find.text('No recommendations available yet.'), findsOneWidget);
   });
+}
+
+class _WatchlistRepository extends MarketAnalysisRepository {
+  final saved = <String>{};
+  bool refreshed = false;
+  bool fail = false;
+
+  @override
+  Future<WatchlistResponse> fetchWatchlist() async => WatchlistResponse(
+        stocks: [
+          for (final symbol in saved)
+            CandidateSummary.fromJson({
+              'symbol': symbol,
+              'name': 'Infosys Limited',
+              'latest_price': refreshed ? 1720 : 1842.5,
+              'price_change_pct': refreshed ? -2.5 : 1.24,
+              'price_change_period': '1d',
+              'data_timestamp': '2026-11-20T12:00:00Z',
+            }),
+        ],
+      );
+
+  @override
+  Future<void> setWatched(String symbol, {required bool watched}) async {
+    if (fail) throw StateError('offline');
+    if (watched) {
+      saved.add(symbol);
+    } else {
+      saved.remove(symbol);
+    }
+  }
+
+  @override
+  Future<Map<String, dynamic>> triggerScan() async {
+    refreshed = true;
+    return {'candidates_succeeded': 1};
+  }
 }

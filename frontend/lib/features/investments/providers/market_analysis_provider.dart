@@ -18,6 +18,7 @@ import '../../../../core/network/api_exceptions.dart';
 import '../../../data/models/market_analysis.dart';
 import '../../../data/models/recommendations.dart';
 import '../../../core/providers/financial_data_provider.dart';
+import '../../auth/providers/auth_provider.dart';
 import '../repositories/market_analysis_repository.dart';
 
 const _kProviderCacheTtl = Duration(minutes: 3);
@@ -41,6 +42,13 @@ void _keepAliveWithTtl(Ref<Object?> ref, [Duration ttl = _kProviderCacheTtl]) {
 final marketAnalysisRepositoryProvider =
     Provider<MarketAnalysisRepository>((ref) => MarketAnalysisRepository());
 
+final watchlistProvider = FutureProvider.autoDispose<WatchlistResponse>((ref) {
+  if (ref.watch(authSessionTokenProvider) == null) {
+    return const WatchlistResponse();
+  }
+  return ref.watch(marketAnalysisRepositoryProvider).fetchWatchlist();
+});
+
 final marketRefreshProvider =
     StateNotifierProvider<MarketRefreshNotifier, bool>((ref) {
   return MarketRefreshNotifier(ref.watch(marketAnalysisRepositoryProvider), () {
@@ -48,6 +56,7 @@ final marketRefreshProvider =
       marketOverviewProvider,
       candidatesProvider,
       recommendationsProvider,
+      watchlistProvider,
     ]) {
       if (ref.exists(provider)) ref.invalidate(provider);
     }

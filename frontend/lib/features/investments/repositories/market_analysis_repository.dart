@@ -53,6 +53,20 @@ class MarketAnalysisRepository {
     return CandidateListResponse.fromJson(json);
   }
 
+  Future<WatchlistResponse> fetchWatchlist() async {
+    final json = await _client.get(ApiEndpoints.marketWatchlist);
+    return WatchlistResponse.fromJson(json);
+  }
+
+  Future<void> setWatched(String symbol, {required bool watched}) async {
+    final path = ApiEndpoints.marketWatchlistStock(symbol);
+    if (watched) {
+      await _client.post(path);
+    } else {
+      await _client.delete(path);
+    }
+  }
+
   // ── Ticker Detail ──────────────────────────────────────────────────────────
 
   Future<TickerAnalysis> fetchTickerDetail(String symbol) async {

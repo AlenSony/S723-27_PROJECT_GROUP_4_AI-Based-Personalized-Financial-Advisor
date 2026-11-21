@@ -47,6 +47,12 @@ class _MarketRepository extends MarketAnalysisRepository {
   }
 
   @override
+  Future<WatchlistResponse> fetchWatchlist() async {
+    calls.add('watchlist');
+    return const WatchlistResponse();
+  }
+
+  @override
   Future<PersonalizedRecommendationResponse> fetchRecommendations() async {
     calls.add('recommendations');
     return PersonalizedRecommendationResponse.fromJson({
@@ -80,7 +86,11 @@ void main() {
       'Refresh recommendations',
       ['recommendations'],
     ),
-    (const AnalysisScreen(), 'Refresh analysis', ['overview', 'candidates']),
+    (
+      const AnalysisScreen(),
+      'Refresh analysis',
+      ['overview', 'candidates', 'watchlist']
+    ),
   ]) {
     testWidgets('$button waits for the scan before reloading', (tester) async {
       final repository = _MarketRepository();

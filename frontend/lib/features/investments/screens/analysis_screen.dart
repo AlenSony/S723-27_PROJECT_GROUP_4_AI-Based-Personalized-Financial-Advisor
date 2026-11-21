@@ -6,9 +6,11 @@ import 'package:intl/intl.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/widgets/section_frame.dart';
 import '../../../data/models/market_analysis.dart';
+import '../../auth/providers/auth_provider.dart';
 import '../providers/market_analysis_provider.dart';
 import '../widgets/analysis_widgets.dart';
 import '../widgets/investment_ui.dart';
+import '../widgets/stock_watchlist_view.dart';
 
 class AnalysisScreen extends ConsumerStatefulWidget {
   const AnalysisScreen({super.key});
@@ -18,6 +20,8 @@ class AnalysisScreen extends ConsumerStatefulWidget {
 
 class _AnalysisScreenState extends ConsumerState<AnalysisScreen> {
   late final TextEditingController _searchController;
+  bool _showWatchlist = false;
+  String? _updatingSymbol;
   static const _riskOptions = [
     ('All risk levels', null),
     ('Low risk', 'low'),
@@ -50,6 +54,34 @@ class _AnalysisScreenState extends ConsumerState<AnalysisScreen> {
         const CandidateFilters();
   }
 
+  Future<void> _setWatched(String symbol, {required bool watched}) async {
+    if (_updatingSymbol != null) return;
+    setState(() => _updatingSymbol = symbol);
+    try {
+      await ref
+          .read(marketAnalysisRepositoryProvider)
+          .setWatched(symbol, watched: watched);
+      if (!mounted) return;
+      try {
+        ref.invalidate(watchlistProvider);
+        await ref.read(watchlistProvider.future);
+      } catch (_) {
+        // The watchlist view exposes the reload error and a retry action.
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(
+          watched
+              ? 'Could not save $symbol. Try again.'
+              : 'Could not remove $symbol. Try again.',
+        )));
+      }
+    } finally {
+      if (mounted) setState(() => _updatingSymbol = null);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final overview = ref.watch(marketOverviewProvider);
@@ -57,14 +89,25 @@ class _AnalysisScreenState extends ConsumerState<AnalysisScreen> {
     final comparison = ref.watch(comparisonProvider);
     final filters = ref.watch(candidateFiltersProvider);
     final refreshing = ref.watch(marketRefreshProvider);
+    final signedIn = ref.watch(authSessionTokenProvider) != null;
+    final watchlist = ref.watch(watchlistProvider);
+    final watchedSymbols = {
+      if (!watchlist.isReloading)
+        for (final stock in watchlist.valueOrNull?.stocks ?? <CandidateSummary>[])
+          stock.symbol,
+    };
     final hasFilters = filters.search.isNotEmpty ||
         filters.riskLevel != null ||
         filters.sector != null ||
         filters.sortBy != 'opportunity_score';
     Future<void> refresh() => refreshMarketView(context, ref, () async {
+          if (_showWatchlist) {
+            await ref.read(watchlistProvider.future);
+            return;
+          }
           await Future.wait([
             ref.read(marketOverviewProvider.future),
-            ref.read(candidatesProvider.future)
+            ref.read(candidatesProvider.future),
           ]);
         });
 
@@ -85,12 +128,48 @@ class _AnalysisScreenState extends ConsumerState<AnalysisScreen> {
             icon: MarketRefreshIcon(isRefreshing: refreshing)),
       ],
       child: Column(children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+                MediaQuery.sizeOf(context).width < 600 ? 20 : 36, 0, 20, 20),
+            child: SegmentedButton<bool>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: false, label: Text('Discover')),
+                ButtonSegment(value: true, label: Text('Watchlist')),
+              ],
+              selected: {_showWatchlist},
+              onSelectionChanged: (selection) {
+                FocusScope.of(context).unfocus();
+                setState(() => _showWatchlist = selection.single);
+                if (_showWatchlist &&
+                    !watchlist.isLoading &&
+                    _updatingSymbol == null) {
+                  ref.invalidate(watchlistProvider);
+                }
+              },
+            ),
+          ),
+        ),
         Expanded(
             child: RefreshIndicator(
                 onRefresh: refresh,
                 child: LayoutBuilder(builder: (context, bounds) {
+                  if (_showWatchlist) {
+                    return StockWatchlistView(
+                      watchlist: watchlist,
+                      onRetry: () => ref.invalidate(watchlistProvider),
+                      onDiscover: () => setState(() => _showWatchlist = false),
+                      onRemove: _updatingSymbol == null
+                          ? (symbol) => _setWatched(symbol, watched: false)
+                          : null,
+                      updatingSymbol: _updatingSymbol,
+                    );
+                  }
                   final inset = bounds.maxWidth < 600 ? 20.0 : 36.0;
                   return CustomScrollView(
+                      key: const PageStorageKey('stock-discovery'),
                       physics: const AlwaysScrollableScrollPhysics(),
                       slivers: [
                         SliverPadding(
@@ -285,11 +364,30 @@ class _AnalysisScreenState extends ConsumerState<AnalysisScreen> {
                                     final stock = data.candidates[index];
                                     final selected = comparison.selectedSymbols
                                         .contains(stock.symbol);
+                                    final saved =
+                                        watchedSymbols.contains(stock.symbol);
                                     return Padding(
                                         padding:
                                             const EdgeInsets.only(bottom: 12),
                                         child: _StockRow(
                                             stock: stock,
+                                            watchlistAction: signedIn
+                                                ? WatchlistButton(
+                                                    symbol: stock.symbol,
+                                                    saved: saved,
+                                                    pending: _updatingSymbol ==
+                                                        stock.symbol,
+                                                    onPressed: _updatingSymbol !=
+                                                                null ||
+                                                            watchlist
+                                                                .isLoading ||
+                                                            watchlist.hasError
+                                                        ? null
+                                                        : () => _setWatched(
+                                                            stock.symbol,
+                                                            watched: !saved),
+                                                  )
+                                                : null,
                                             selected: selected,
                                             canSelect:
                                                 selected || comparison.canAdd,
@@ -314,7 +412,7 @@ class _AnalysisScreenState extends ConsumerState<AnalysisScreen> {
                                         .bodySmall))),
                       ]);
                 }))),
-        if (comparison.selectedSymbols.isNotEmpty)
+        if (!_showWatchlist && comparison.selectedSymbols.isNotEmpty)
           _ComparisonTray(comparison: comparison),
       ]),
     );
@@ -402,10 +500,12 @@ class _StockRow extends StatelessWidget {
       required this.selected,
       required this.canSelect,
       required this.onCompare,
-      required this.onOpen});
+      required this.onOpen,
+      this.watchlistAction});
   final CandidateSummary stock;
   final bool selected, canSelect;
   final VoidCallback onCompare, onOpen;
+  final Widget? watchlistAction;
 
   @override
   Widget build(BuildContext context) {
@@ -463,6 +563,7 @@ class _StockRow extends StatelessWidget {
                                 ].where((s) => s.isNotEmpty).join(' · '),
                                 style: theme.textTheme.bodySmall),
                           ])),
+                      if (watchlistAction != null) watchlistAction!,
                     ]);
                 final price = Column(
                     crossAxisAlignment: CrossAxisAlignment.start,

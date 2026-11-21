@@ -241,6 +241,11 @@ class CandidateListResponse(BaseModel):
     is_demo_mode: bool = False
 
 
+class WatchlistResponse(BaseModel):
+    stocks: List[CandidateSummary] = Field(default_factory=list)
+    is_demo_mode: bool = False
+
+
 class CompareRequest(BaseModel):
     """Request body for POST /market-analysis/compare."""
     symbols: List[str] = Field(
