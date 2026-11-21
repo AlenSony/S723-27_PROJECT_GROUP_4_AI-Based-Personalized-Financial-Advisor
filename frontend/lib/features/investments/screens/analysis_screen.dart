@@ -13,14 +13,15 @@ import '../widgets/investment_ui.dart';
 import '../widgets/stock_watchlist_view.dart';
 
 class AnalysisScreen extends ConsumerStatefulWidget {
-  const AnalysisScreen({super.key});
+  const AnalysisScreen({super.key, this.initialWatchlist = false});
+  final bool initialWatchlist;
   @override
   ConsumerState<AnalysisScreen> createState() => _AnalysisScreenState();
 }
 
 class _AnalysisScreenState extends ConsumerState<AnalysisScreen> {
   late final TextEditingController _searchController;
-  bool _showWatchlist = false;
+  late bool _showWatchlist = widget.initialWatchlist;
   String? _updatingSymbol;
   static const _riskOptions = [
     ('All risk levels', null),
@@ -64,6 +65,7 @@ class _AnalysisScreenState extends ConsumerState<AnalysisScreen> {
       if (!mounted) return;
       try {
         ref.invalidate(watchlistProvider);
+        if (!watched) ref.invalidate(priceAlertsProvider);
         await ref.read(watchlistProvider.future);
       } catch (_) {
         // The watchlist view exposes the reload error and a retry action.
@@ -93,7 +95,8 @@ class _AnalysisScreenState extends ConsumerState<AnalysisScreen> {
     final watchlist = ref.watch(watchlistProvider);
     final watchedSymbols = {
       if (!watchlist.isReloading)
-        for (final stock in watchlist.valueOrNull?.stocks ?? <CandidateSummary>[])
+        for (final stock
+            in watchlist.valueOrNull?.stocks ?? <CandidateSummary>[])
           stock.symbol,
     };
     final hasFilters = filters.search.isNotEmpty ||

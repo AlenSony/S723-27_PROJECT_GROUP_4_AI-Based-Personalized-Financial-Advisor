@@ -6,6 +6,7 @@ import 'package:frontend/core/theme/app_theme.dart';
 import 'package:frontend/data/models/market_analysis.dart';
 import 'package:frontend/data/models/recommendations.dart';
 import 'package:frontend/features/auth/providers/auth_provider.dart';
+import 'package:frontend/features/investments/models/stock_price_alert.dart';
 import 'package:frontend/features/investments/providers/market_analysis_provider.dart';
 import 'package:frontend/features/investments/repositories/market_analysis_repository.dart';
 import 'package:frontend/features/investments/screens/analysis_screen.dart';
@@ -95,6 +96,45 @@ Future<ProviderContainer> openDiscovery(
 }
 
 void main() {
+  testWidgets('watchlist manages and displays a triggered price alert',
+      (tester) async {
+    final repository = _WatchlistRepository()..saved.add('INFY.NS');
+    await openDiscovery(tester, repository: repository, width: 390, scale: 1.5);
+    await tester.tap(find.text('Watchlist'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Set price alert for INFY.NS'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save alert'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enter a positive price with up to two decimals.'),
+        findsOneWidget);
+    await tester.tap(find.text('Above target'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Below target').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), '1800.25');
+    await tester.tap(find.text('Save alert'));
+    await tester.pumpAndSettle();
+    expect(repository.alert?.targetPrice, 1800.25);
+    expect(repository.alert?.direction, PriceAlertDirection.below);
+    expect(find.textContaining('Alert · below ₹1,800.25', findRichText: true),
+        findsOneWidget);
+
+    await tester.tap(find.byTooltip('Refresh analysis'));
+    await tester.pumpAndSettle();
+    expect(
+        find.textContaining('Triggered · below ₹1,800.25', findRichText: true),
+        findsOneWidget);
+    expect(find.textContaining('₹1,720.00 on'), findsOneWidget);
+    await tester.tap(find.byTooltip('Manage price alert for INFY.NS'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove alert'));
+    await tester.pumpAndSettle();
+    expect(repository.alert, isNull);
+    expect(find.byTooltip('Set price alert for INFY.NS'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
       'watchlist saves, refreshes and removes stocks independently of discovery',
       (tester) async {
@@ -274,6 +314,30 @@ class _WatchlistRepository extends MarketAnalysisRepository {
   final saved = <String>{};
   bool refreshed = false;
   bool fail = false;
+  StockPriceAlert? alert;
+
+  @override
+  Future<List<StockPriceAlert>> fetchPriceAlerts() async => [
+        if (alert != null) alert!,
+      ];
+
+  @override
+  Future<void> savePriceAlert(
+    String symbol, {
+    required PriceAlertDirection direction,
+    required double targetPrice,
+    required String currency,
+  }) async {
+    alert = StockPriceAlert(
+        id: 'test-alert',
+        symbol: symbol,
+        direction: direction,
+        targetPrice: targetPrice,
+        currency: currency);
+  }
+
+  @override
+  Future<void> removePriceAlert(String symbol) async => alert = null;
 
   @override
   Future<WatchlistResponse> fetchWatchlist() async => WatchlistResponse(
@@ -303,6 +367,18 @@ class _WatchlistRepository extends MarketAnalysisRepository {
   @override
   Future<Map<String, dynamic>> triggerScan() async {
     refreshed = true;
+    final current = alert;
+    if (current != null) {
+      alert = StockPriceAlert(
+        id: current.id,
+        symbol: current.symbol,
+        direction: current.direction,
+        targetPrice: current.targetPrice,
+        currency: current.currency,
+        triggeredPrice: 1720,
+        triggeredAt: DateTime.utc(2026, 11, 20, 12),
+      );
+    }
     return {'candidates_succeeded': 1};
   }
 }

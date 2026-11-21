@@ -19,6 +19,7 @@ import '../../../data/models/market_analysis.dart';
 import '../../../data/models/recommendations.dart';
 import '../../../core/providers/financial_data_provider.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../models/stock_price_alert.dart';
 import '../repositories/market_analysis_repository.dart';
 
 const _kProviderCacheTtl = Duration(minutes: 3);
@@ -49,6 +50,11 @@ final watchlistProvider = FutureProvider.autoDispose<WatchlistResponse>((ref) {
   return ref.watch(marketAnalysisRepositoryProvider).fetchWatchlist();
 });
 
+final priceAlertsProvider = FutureProvider.autoDispose<List<StockPriceAlert>>((ref) {
+  if (ref.watch(authSessionTokenProvider) == null) return const [];
+  return ref.watch(marketAnalysisRepositoryProvider).fetchPriceAlerts();
+});
+
 final marketRefreshProvider =
     StateNotifierProvider<MarketRefreshNotifier, bool>((ref) {
   return MarketRefreshNotifier(ref.watch(marketAnalysisRepositoryProvider), () {
@@ -57,6 +63,7 @@ final marketRefreshProvider =
       candidatesProvider,
       recommendationsProvider,
       watchlistProvider,
+      priceAlertsProvider,
     ]) {
       if (ref.exists(provider)) ref.invalidate(provider);
     }

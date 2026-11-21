@@ -6,6 +6,9 @@ Market Analysis API Endpoints.
   GET  /market-analysis/watchlist             — Saved stocks and latest available quotes
   POST /market-analysis/watchlist/{symbol}    — Save a supported stock
   DELETE /market-analysis/watchlist/{symbol}  — Remove a saved stock
+  GET  /market-analysis/watchlist/alerts      — List personal price alerts
+  POST /market-analysis/watchlist/alerts/{symbol} — Set or replace a price alert
+  DELETE /market-analysis/watchlist/alerts/{symbol} — Remove a price alert
   GET  /market-analysis/tickers/{symbol}      — Full ticker analysis
   GET  /market-analysis/tickers/{symbol}/history — Historical price data
   POST /market-analysis/compare               — Side-by-side comparison (2–3 tickers)
@@ -63,7 +66,9 @@ from app.services.personalized_recommendations_service import (
     RecommendationUnavailableError,
 )
 from app.models.recommendations import PersonalizedRecommendationResponse
+from app.models.price_alerts import PriceAlertsResponse, PriceAlertTarget, StockPriceAlert
 from app.db.risk_profile_repository import get_current_risk_profile
+from app.services import stock_price_alert_service as price_alerts
 
 
 logger = logging.getLogger(__name__)
@@ -302,9 +307,48 @@ async def remove_watchlist_stock(
     symbol: str = Path(min_length=1, max_length=40),
     current_user: UserOut = Depends(get_current_user),
 ) -> Response:
+    symbol = symbol.strip().upper()
     await get_database().users.update_one(
-        {"_id": ObjectId(current_user.id)}, {"$pull": {"stock_watchlist": symbol.strip().upper()}}
+        {"_id": ObjectId(current_user.id)},
+        {"$pull": {"stock_watchlist": symbol},
+         "$unset": {price_alerts.alert_path(symbol): ""}},
     )
+    return Response(status_code=204)
+
+
+@router.get("/watchlist/alerts", response_model=PriceAlertsResponse)
+async def get_price_alerts(current_user: UserOut = Depends(get_current_user)):
+    return PriceAlertsResponse(alerts=await price_alerts.list_alerts(current_user.id))
+
+
+@router.post("/watchlist/alerts/{symbol}", response_model=StockPriceAlert)
+async def save_price_alert(
+    target: PriceAlertTarget,
+    symbol: str = Path(min_length=1, max_length=40),
+    current_user: UserOut = Depends(get_current_user),
+):
+    alert = await price_alerts.set_alert(current_user.id, symbol.strip().upper(), target)
+    if alert is None:
+        raise HTTPException(404, "Save this stock to your watchlist first.")
+    return alert
+
+
+@router.delete("/watchlist/alerts/{symbol}", status_code=204, response_class=Response)
+async def delete_price_alert(
+    symbol: str = Path(min_length=1, max_length=40),
+    current_user: UserOut = Depends(get_current_user),
+) -> Response:
+    await price_alerts.remove_alert(current_user.id, symbol.strip().upper())
+    return Response(status_code=204)
+
+
+@router.post("/watchlist/alerts/{symbol}/seen/{alert_id}", status_code=204, response_class=Response)
+async def acknowledge_price_alert(
+    symbol: str = Path(min_length=1, max_length=40),
+    alert_id: str = Path(pattern=r"^[a-f0-9]{32}$"),
+    current_user: UserOut = Depends(get_current_user),
+) -> Response:
+    await price_alerts.mark_alert_seen(current_user.id, symbol.strip().upper(), alert_id)
     return Response(status_code=204)
 
 

@@ -834,6 +834,7 @@ async def trigger_scan_async(force: bool = False) -> Dict[str, Any]:
             return cached
 
     from app.db.market_scan_repository import save_scan_snapshot, load_latest_scan_snapshot
+    from app.services.stock_price_alert_service import evaluate_price_alerts
 
     async with _get_scan_lock():
         if not force and _scan_cache.is_fresh():
@@ -850,6 +851,10 @@ async def trigger_scan_async(force: bool = False) -> Dict[str, Any]:
         if result and result.get("candidates_succeeded", 0) > 0:
             if not result.get("is_stale", False):
                 await save_scan_snapshot(result)
+                try:
+                    await evaluate_price_alerts(result)
+                except Exception:
+                    logger.exception("Could not evaluate stock price alerts")
             return result
 
         # Fallback to in-memory or MongoDB persisted snapshot with stale=True
