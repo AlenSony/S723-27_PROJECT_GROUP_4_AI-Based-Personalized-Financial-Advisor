@@ -50,7 +50,7 @@ class _ExpensesPieChartState extends State<ExpensesPieChart> {
         padding: const EdgeInsets.symmetric(vertical: 36),
         child: Center(
           child: Text(
-            'No expenses recorded for this month.',
+            'No spending categories to show yet.',
             style: theme.textTheme.bodyMedium?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -70,9 +70,8 @@ class _ExpensesPieChartState extends State<ExpensesPieChart> {
       children: [
         // ── Chart + Legend row ──────────────────────────────────
         LayoutBuilder(builder: (context, constraints) {
-          final chartSize = constraints.maxWidth < 420
-              ? constraints.maxWidth * 0.52
-              : 200.0;
+          final chartSize =
+              constraints.maxWidth < 420 ? constraints.maxWidth * 0.52 : 200.0;
 
           // For narrow screens, stack chart on top of legend.
           if (constraints.maxWidth < 360) {

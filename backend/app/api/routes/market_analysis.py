@@ -3,6 +3,12 @@ Market Analysis API Endpoints.
 
   GET  /market-analysis/overview              — Market overview and scan metadata
   GET  /market-analysis/candidates            — Paginated, filtered candidate list
+  GET  /market-analysis/watchlist             — Saved stocks and latest available quotes
+  POST /market-analysis/watchlist/{symbol}    — Save a supported stock
+  DELETE /market-analysis/watchlist/{symbol}  — Remove a saved stock
+  GET  /market-analysis/watchlist/alerts      — List personal price alerts
+  POST /market-analysis/watchlist/alerts/{symbol} — Set or replace a price alert
+  DELETE /market-analysis/watchlist/alerts/{symbol} — Remove a price alert
   GET  /market-analysis/tickers/{symbol}      — Full ticker analysis
   GET  /market-analysis/tickers/{symbol}/history — Historical price data
   POST /market-analysis/compare               — Side-by-side comparison (2–3 tickers)
@@ -21,9 +27,12 @@ import logging
 import time
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from bson import ObjectId
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
+from pydantic import ValidationError
 
 from app.core.security import get_current_user
+from app.db.mongo import get_database
 from app.models.user import UserOut
 from app.models.market_analysis import (
     BenchmarkInfo,
@@ -37,22 +46,29 @@ from app.models.market_analysis import (
     ScanStatusResponse,
     SortField,
     TickerAnalysis,
+    WatchlistResponse,
 )
 from app.services.investment_analysis_service import (
+    get_cached_scan_snapshot,
     get_latest_scan_snapshot,
+    get_universe_metadata,
+    is_supported_stock,
     trigger_scan_async,
     get_scan_status,
     get_ticker_detail,
     get_price_history,
     compare_tickers,
 )
+from app.services.market_data_service import is_data_stale
 from app.services.suitability_engine import assess_suitability
 from app.services.personalized_recommendations_service import (
     get_personalized_recommendations as load_personalized_recommendations,
     RecommendationUnavailableError,
 )
 from app.models.recommendations import PersonalizedRecommendationResponse
+from app.models.price_alerts import PriceAlertsResponse, PriceAlertTarget, StockPriceAlert
 from app.db.risk_profile_repository import get_current_risk_profile
+from app.services import stock_price_alert_service as price_alerts
 
 
 logger = logging.getLogger(__name__)
@@ -226,6 +242,114 @@ async def list_candidates(
         warnings=warnings,
         is_demo_mode=scan.get("is_demo_mode", False),
     )
+
+
+@router.get("/watchlist", response_model=WatchlistResponse)
+async def get_watchlist(
+    current_user: UserOut = Depends(get_current_user),
+) -> WatchlistResponse:
+    user = await get_database().users.find_one(
+        {"_id": ObjectId(current_user.id)}, {"stock_watchlist": 1}
+    )
+    symbols = (user or {}).get("stock_watchlist", [])
+    if not symbols:
+        return WatchlistResponse()
+
+    scan = await get_cached_scan_snapshot()
+    candidates = {row.get("symbol"): row for row in scan.get("candidates", [])}
+    universe = get_universe_metadata()
+    demo = bool(scan.get("is_demo_mode"))
+    stocks = []
+    for symbol in symbols:
+        if symbol in candidates:
+            try:
+                stock = CandidateSummary(**candidates[symbol])
+            except ValidationError:
+                logger.warning("Invalid quote for saved stock %s", symbol)
+            else:
+                if stock.latest_price is not None and (
+                    scan.get("is_stale")
+                    or stock.is_stale
+                    or (not demo and is_data_stale(stock.data_timestamp))
+                ):
+                    stock = stock.model_copy(update={
+                        "is_stale": True, "data_quality": DataQuality.STALE
+                    })
+                stocks.append(stock)
+                continue
+
+        # A missing quote or a change to the supported universe must not
+        # hide a saved stock or prevent the user from removing it.
+        stocks.append(CandidateSummary(
+            symbol=symbol, name=universe.get(symbol, {}).get("name", symbol), exchange=""
+        ))
+    return WatchlistResponse(stocks=stocks, is_demo_mode=demo)
+
+
+@router.post("/watchlist/{symbol}", status_code=204, response_class=Response)
+async def save_watchlist_stock(
+    symbol: str = Path(min_length=1, max_length=40),
+    current_user: UserOut = Depends(get_current_user),
+) -> Response:
+    symbol = symbol.strip().upper()
+    if not is_supported_stock(symbol):
+        raise HTTPException(404, "Stock is outside the supported market universe.")
+    result = await get_database().users.update_one(
+        {"_id": ObjectId(current_user.id)}, {"$addToSet": {"stock_watchlist": symbol}}
+    )
+    if not result.matched_count:
+        raise HTTPException(404, "Account not found.")
+    return Response(status_code=204)
+
+
+@router.delete("/watchlist/{symbol}", status_code=204, response_class=Response)
+async def remove_watchlist_stock(
+    symbol: str = Path(min_length=1, max_length=40),
+    current_user: UserOut = Depends(get_current_user),
+) -> Response:
+    symbol = symbol.strip().upper()
+    await get_database().users.update_one(
+        {"_id": ObjectId(current_user.id)},
+        {"$pull": {"stock_watchlist": symbol},
+         "$unset": {price_alerts.alert_path(symbol): ""}},
+    )
+    return Response(status_code=204)
+
+
+@router.get("/watchlist/alerts", response_model=PriceAlertsResponse)
+async def get_price_alerts(current_user: UserOut = Depends(get_current_user)):
+    return PriceAlertsResponse(alerts=await price_alerts.list_alerts(current_user.id))
+
+
+@router.post("/watchlist/alerts/{symbol}", response_model=StockPriceAlert)
+async def save_price_alert(
+    target: PriceAlertTarget,
+    symbol: str = Path(min_length=1, max_length=40),
+    current_user: UserOut = Depends(get_current_user),
+):
+    alert = await price_alerts.set_alert(current_user.id, symbol.strip().upper(), target)
+    if alert is None:
+        raise HTTPException(404, "Save this stock to your watchlist first.")
+    return alert
+
+
+@router.delete("/watchlist/alerts/{symbol}", status_code=204, response_class=Response)
+async def delete_price_alert(
+    symbol: str = Path(min_length=1, max_length=40),
+    current_user: UserOut = Depends(get_current_user),
+) -> Response:
+    await price_alerts.remove_alert(current_user.id, symbol.strip().upper())
+    return Response(status_code=204)
+
+
+@router.post("/watchlist/alerts/{symbol}/seen/{alert_id}", status_code=204, response_class=Response)
+async def acknowledge_price_alert(
+    symbol: str = Path(min_length=1, max_length=40),
+    alert_id: str = Path(pattern=r"^[a-f0-9]{32}$"),
+    current_user: UserOut = Depends(get_current_user),
+) -> Response:
+    await price_alerts.mark_alert_seen(current_user.id, symbol.strip().upper(), alert_id)
+    return Response(status_code=204)
 
 
 # ── GET /market-analysis/tickers/{symbol} ───────────────────────────────────

@@ -1,9 +1,3 @@
-/// Widget displaying a single chat message bubble in the financial advisor chat.
-///
-/// Modernized: subtle entrance animation, gradient user bubble, lightweight
-/// inline markdown (bold) rendering for assistant text, long-press to copy,
-/// and a refined "glass" insight embed card.
-library;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -11,329 +5,230 @@ import '../../../core/constants/app_colors.dart';
 import '../models/chat_message.dart';
 import 'loan_scheme_card.dart';
 
-class ChatBubble extends StatefulWidget {
+class ChatBubble extends StatelessWidget {
   const ChatBubble({
     super.key,
     required this.message,
     this.onSuggestionTap,
+    this.suggestionsEnabled = true,
   });
 
   final ChatMessage message;
-  final void Function(String prompt)? onSuggestionTap;
+  final ValueChanged<String>? onSuggestionTap;
+  final bool suggestionsEnabled;
 
-  @override
-  State<ChatBubble> createState() => _ChatBubbleState();
-}
-
-class _ChatBubbleState extends State<ChatBubble> {
   @override
   Widget build(BuildContext context) {
-    final message = widget.message;
-
-    Widget bubble;
     if (message.isSystem) {
-      bubble = _buildSystemBubble(context);
-    } else if (message.isUser) {
-      bubble = _buildUserBubble(context);
-    } else {
-      bubble = _buildAssistantBubble(context);
-    }
-
-    // ── Entrance animation: soft fade + upward slide ──────────────────────
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 280),
-      curve: Curves.easeOutCubic,
-      builder: (context, value, child) {
-        return Opacity(
-          opacity: value,
-          child: Transform.translate(
-            offset: Offset(0, (1 - value) * 10),
-            child: child,
-          ),
-        );
-      },
-      child: bubble,
-    );
-  }
-
-  void _copyToClipboard(BuildContext context, String text) {
-    Clipboard.setData(ClipboardData(text: text));
-    HapticFeedback.selectionClick();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: Colors.grey.shade900,
-        duration: const Duration(seconds: 1, milliseconds: 200),
-        width: 160,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
-        content: const Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.check_rounded, size: 16, color: Colors.white),
-            SizedBox(width: 8),
-            Text('Copied', style: TextStyle(color: Colors.white, fontSize: 13)),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ── System Disclaimer — clean, borderless soft pill ──────────────────────
-  Widget _buildSystemBubble(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: BoxDecoration(
-          color: AppColors.surfaceSubtle,
-          borderRadius: BorderRadius.circular(16),
-        ),
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 16),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
+            const Padding(
+              padding: EdgeInsets.only(top: 2),
               child: Icon(
-                Icons.verified_user_rounded,
-                size: 16,
-                color: AppColors.textMuted,
+                Icons.info_outline_rounded,
+                size: 17,
+                color: AppColors.textSecondaryLight,
               ),
             ),
-            const SizedBox(width: 12),
-            Expanded(
+            const SizedBox(width: 8),
+            Flexible(
               child: Text(
-                widget.message.content,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
+                message.content,
+                style: const TextStyle(
                   color: AppColors.textSecondaryLight,
+                  fontSize: 13,
                   height: 1.5,
                 ),
               ),
             ),
           ],
         ),
-      ),
+      );
+    }
+
+    final time = MaterialLocalizations.of(context).formatTimeOfDay(
+      TimeOfDay.fromDateTime(message.timestamp.toLocal()),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: message.isUser
+          ? _buildUserMessage(context, time)
+          : _buildAssistantMessage(context, time),
     );
   }
 
-  // ── User Bubble — soft gradient fill + white text, 20px radius ──────────
-  Widget _buildUserBubble(BuildContext context) {
-    final message = widget.message;
-    return Padding(
-      padding: const EdgeInsets.only(left: 64, right: 20, top: 6, bottom: 6),
-      child: Align(
-        alignment: Alignment.centerRight,
-        child: GestureDetector(
-          onLongPress: () => _copyToClipboard(context, message.content),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  AppColors.primary,
-                  AppColors.primary.withValues(alpha: 0.85),
-                ],
-              ),
-              borderRadius: const BorderRadius.only(
-                topLeft: Radius.circular(20),
-                topRight: Radius.circular(20),
-                bottomLeft: Radius.circular(20),
-                bottomRight: Radius.circular(4), // Tail
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: AppColors.primary.withValues(alpha: 0.18),
-                  blurRadius: 12,
-                  offset: const Offset(0, 6),
-                ),
-              ],
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  message.content,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w500,
-                    color: Colors.white,
-                    height: 1.4,
+  Future<void> _copyToClipboard(BuildContext context) async {
+    await Clipboard.setData(ClipboardData(text: message.content));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('Message copied'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+  }
+
+  Widget _buildUserMessage(BuildContext context, String time) {
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 32),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              _buildMessageLabel('You', time, Alignment.centerRight),
+              const SizedBox(height: 6),
+              GestureDetector(
+                onLongPress: () => _copyToClipboard(context),
+                child: DecoratedBox(
+                  decoration: const BoxDecoration(
+                    color: AppColors.surfaceAlt,
+                    borderRadius: BorderRadius.only(
+                      topLeft: Radius.circular(18),
+                      topRight: Radius.circular(6),
+                      bottomLeft: Radius.circular(18),
+                      bottomRight: Radius.circular(18),
+                    ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 12),
+                    child: Text(
+                      message.content,
+                      style: const TextStyle(
+                        color: AppColors.textPrimaryLight,
+                        fontSize: 15,
+                        height: 1.5,
+                      ),
+                    ),
                   ),
                 ),
-                const SizedBox(height: 4),
-                Icon(
-                  Icons.done_all_rounded,
-                  size: 14,
-                  color: Colors.white.withValues(alpha: 0.65),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
 
-  // ── Assistant Bubble — white card, subtle shadow, modern avatar ─────────
-  Widget _buildAssistantBubble(BuildContext context) {
-    final message = widget.message;
-    final insightEmbed = _detectInsightEmbed(message.content);
+  Widget _buildAssistantMessage(BuildContext context, String time) {
+    final insight = _detectInsightEmbed(message.content);
+    final schemes = message.structuredResponse?['schemes'];
+    final send = onSuggestionTap;
+    final compact = MediaQuery.sizeOf(context).width < 440;
 
-    return Padding(
-      padding: const EdgeInsets.only(left: 20, right: 52, top: 8, bottom: 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _buildAvatar(),
-          const SizedBox(width: 12),
-          Expanded(
-            child: GestureDetector(
-              onLongPress: () => _copyToClipboard(context, message.content),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 18, vertical: 14),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: const BorderRadius.only(
-                        topLeft: Radius.circular(4), // Tail
-                        topRight: Radius.circular(20),
-                        bottomLeft: Radius.circular(20),
-                        bottomRight: Radius.circular(20),
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.03),
-                          blurRadius: 14,
-                          offset: const Offset(0, 6),
-                        ),
-                      ],
-                      border:
-                          Border.all(color: AppColors.surfaceSubtle, width: 1.5),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _RichAssistantText(text: message.content),
-                        if (insightEmbed != null) ...[
-                          const SizedBox(height: 16),
-                          _FinancialInsightCard(
-                            title: insightEmbed.title,
-                            body: insightEmbed.body,
-                            actionLabel: insightEmbed.actionLabel,
-                            onAction: widget.onSuggestionTap != null &&
-                                    insightEmbed.followUpPrompt != null
-                                ? () => widget.onSuggestionTap!(
-                                    insightEmbed.followUpPrompt!)
-                                : null,
-                          ),
-                        ],
-                        if (message.structuredResponse?['schemes'] != null)
-                          ...((message.structuredResponse!['schemes'] as List)
-                              .take(5)
-                              .map((scheme) =>
-                                  LoanSchemeCard(scheme: scheme as Map<String, dynamic>))),
-                      ],
-                    ),
-                  ),
-                  if (message.followUpQuestions.isNotEmpty &&
-                      widget.onSuggestionTap != null) ...[
-                    const SizedBox(height: 8),
-                    _buildFollowUpQuestions(message.followUpQuestions),
-                  ],
-                ],
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const ChatAdvisorMark(size: 32),
+            const SizedBox(width: 12),
+            Expanded(
+                child:
+                    _buildMessageLabel('Advisor', time, Alignment.centerLeft)),
+            IconButton(
+              tooltip: 'Copy reply',
+              onPressed: () => _copyToClipboard(context),
+              color: AppColors.textSecondaryLight,
+              icon: const Icon(Icons.content_copy_rounded, size: 17),
+            ),
+          ],
+        ),
+        Padding(
+          padding: EdgeInsets.only(left: compact ? 0 : 44),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              GestureDetector(
+                onLongPress: () => _copyToClipboard(context),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 620),
+                  child: _RichAssistantText(text: message.content),
+                ),
               ),
+              if (insight != null) ...[
+                const SizedBox(height: 14),
+                _FinancialInsightCard(
+                  title: insight.title,
+                  body: insight.body,
+                  actionLabel: send == null ? null : insight.actionLabel,
+                  onAction: send != null &&
+                          suggestionsEnabled &&
+                          insight.followUpPrompt != null
+                      ? () => send(insight.followUpPrompt!)
+                      : null,
+                ),
+              ],
+              if (schemes is List)
+                for (final scheme
+                    in schemes.whereType<Map<String, dynamic>>().take(5))
+                  LoanSchemeCard(scheme: scheme),
+              if (message.followUpQuestions.isNotEmpty && send != null) ...[
+                const SizedBox(height: 18),
+                const Text(
+                  'Follow-up questions',
+                  style: TextStyle(
+                    color: AppColors.textSecondaryLight,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final question in message.followUpQuestions)
+                      ChatPromptButton(
+                        icon: Icons.subdirectory_arrow_right_rounded,
+                        label: question,
+                        onPressed:
+                            suggestionsEnabled ? () => send(question) : null,
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMessageLabel(String author, String time, Alignment alignment) {
+    return Align(
+      alignment: alignment,
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 2,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            author,
+            style: const TextStyle(
+              color: AppColors.textPrimaryLight,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          Text(
+            time,
+            style: const TextStyle(
+              color: AppColors.textSecondaryLight,
+              fontSize: 12,
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildFollowUpQuestions(List<String> questions) {
-    return Wrap(
-      spacing: 6,
-      runSpacing: 6,
-      children: questions.map((q) {
-        return InkWell(
-          onTap: () => widget.onSuggestionTap!(q),
-          borderRadius: BorderRadius.circular(14),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: AppColors.primary.withValues(alpha: 0.28),
-                width: 1.2,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: AppColors.primary.withValues(alpha: 0.04),
-                  blurRadius: 6,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(
-                  Icons.subdirectory_arrow_right_rounded,
-                  size: 14,
-                  color: AppColors.primary,
-                ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    q,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.primary,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      }).toList(),
-    );
-  }
-
-  Widget _buildAvatar() {
-    return Container(
-      width: 32,
-      height: 32,
-      margin: const EdgeInsets.only(top: 2),
-      decoration: BoxDecoration(
-        color: AppColors.primary.withValues(alpha: 0.1),
-        shape: BoxShape.circle,
-      ),
-      child: Center(
-        child: Container(
-          width: 24,
-          height: 24,
-          decoration: const BoxDecoration(
-            color: AppColors.primary,
-            shape: BoxShape.circle,
-          ),
-          child: const Icon(
-            Icons.auto_awesome_rounded,
-            size: 14,
-            color: Colors.white,
-          ),
-        ),
       ),
     );
   }
@@ -449,20 +344,13 @@ class _FinancialInsightCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const accentColor = AppColors.income;
+    const accentColor = Color(0xFF067454);
 
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            accentColor.withValues(alpha: 0.07),
-            accentColor.withValues(alpha: 0.02),
-          ],
-        ),
+        color: AppColors.successSubtle,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
           color: accentColor.withValues(alpha: 0.15),
@@ -504,36 +392,16 @@ class _FinancialInsightCard extends StatelessWidget {
               height: 1.45,
             ),
           ),
-          if (actionLabel != null && onAction != null) ...[
-            const SizedBox(height: 14),
-            InkWell(
-              onTap: onAction,
-              borderRadius: BorderRadius.circular(8),
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      actionLabel!,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.primary,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    const Icon(
-                      Icons.arrow_forward_rounded,
-                      size: 16,
-                      color: AppColors.primary,
-                    ),
-                  ],
-                ),
+          if (actionLabel case final label?)
+            TextButton(
+              onPressed: onAction,
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.primary,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                textStyle: Theme.of(context).textTheme.labelLarge,
               ),
+              child: Text(label),
             ),
-          ],
         ],
       ),
     );
@@ -554,4 +422,76 @@ class _InsightData {
   final String body;
   final String? actionLabel;
   final String? followUpPrompt;
+}
+
+class ChatAdvisorMark extends StatelessWidget {
+  const ChatAdvisorMark({super.key, required this.size});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: AppColors.surfaceAlt,
+        border: Border.all(color: AppColors.borderLight),
+        borderRadius: BorderRadius.circular(size * 0.28),
+      ),
+      alignment: Alignment.center,
+      child: Icon(
+        Icons.query_stats_rounded,
+        size: size * 0.55,
+        color: AppColors.primary,
+      ),
+    );
+  }
+}
+
+class ChatPromptButton extends StatelessWidget {
+  const ChatPromptButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return OutlinedButton(
+      onPressed: onPressed,
+      style: OutlinedButton.styleFrom(
+        alignment: Alignment.centerLeft,
+        foregroundColor: AppColors.textPrimaryLight,
+        disabledForegroundColor: AppColors.textSecondaryLight,
+        backgroundColor: AppColors.surfaceLight,
+        side: const BorderSide(color: AppColors.borderLight),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        minimumSize: const Size(48, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        textStyle: Theme.of(context).textTheme.labelLarge,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            icon,
+            size: 18,
+            color: onPressed == null
+                ? AppColors.textSecondaryLight
+                : AppColors.primary,
+          ),
+          const SizedBox(width: 9),
+          Flexible(child: Text(label)),
+          const SizedBox(width: 8),
+          const Icon(Icons.arrow_outward_rounded, size: 15),
+        ],
+      ),
+    );
+  }
 }

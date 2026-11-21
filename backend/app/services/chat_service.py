@@ -16,7 +16,12 @@ from app.db.chat_repository import get_conversation, create_conversation, append
 from app.db.transactions_repository import get_user_transactions
 from app.ml.chat_tools import TOOL_FUNCTIONS, TOOL_SCHEMAS
 from app.ml.llm_fallback import RateLimiter
-from app.ml.chat_response_schema import validate_chat_response, get_minimal_safe_structure, StructuredResponseModel
+from app.ml.chat_response_schema import (
+    build_no_data_response,
+    get_minimal_safe_structure,
+    StructuredResponseModel,
+    validate_chat_response,
+)
 from app.ml.intent_router import (
     classify_intent,
     extract_slots,
@@ -29,6 +34,11 @@ from app.ml.intent_router import (
 )
 from app.services.llm_gateway import call_llm_with_fallback, LLMGatewayError
 from app.services.investment_chat import build_investment_chat_response
+from app.services.spending_chat import (
+    MONTHLY_SPENDING_REQUEST,
+    build_spending_chat_response,
+    resolve_spending_month,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -173,8 +183,8 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
     Process a chat message with tool-calling loops and persist it.
     Uses the LLM gateway for automatic multi-model fallback.
     """
-    api_key = os.environ.get("GROQ_API_KEY")
-    if not api_key:
+    monthly_spending_request = MONTHLY_SPENDING_REQUEST.fullmatch(message.strip())
+    if not monthly_spending_request and not os.environ.get("GROQ_API_KEY"):
         # Graceful fallback if no API key
         return _fallback_reply("LLM is currently unavailable (no API key).", conversation_id)
 
@@ -235,11 +245,13 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
         return _fallback_reply("You've reached today's chat limit - please try again tomorrow.", conversation_id)
 
     # 5. Intent Routing and Slot Extraction
+    transactions_unavailable = False
     try:
         all_txns = await get_user_transactions(user_id)
     except Exception as e:
         logger.warning(f"Could not load transactions for intent routing: {e}")
         all_txns = []
+        transactions_unavailable = True
 
     latest_data_month = get_latest_data_month(all_txns)
     available_months = get_available_months(all_txns)
@@ -287,8 +299,35 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
         )
         clean_ephemeral.append({"role": "system", "content": router_guidance})
 
-    # Routing determination
-    needs_tools = bool(TOOL_SCHEMAS)
+    monthly_reply = None
+    if monthly_spending_request:
+        month = resolve_spending_month(monthly_spending_request, available_months)
+        if transactions_unavailable:
+            monthly_reply = get_minimal_safe_structure(
+                "I couldn't load your transaction history right now. Please try again shortly."
+            )
+        elif month not in available_months:
+            follow_ups = (
+                [f"Show my spending pattern in {latest_data_month}"]
+                if latest_data_month else []
+            )
+            monthly_reply = build_no_data_response(month, latest_data_month, follow_ups=follow_ups)
+        else:
+            try:
+                analysis = await TOOL_FUNCTIONS["get_spending_analysis"](user_id=user_id, month=month)
+                tool_calls_used.append("get_spending_analysis")
+                monthly_reply = (
+                    build_no_data_response(month, latest_data_month)
+                    if analysis.get("insufficient_data")
+                    else build_spending_chat_response(analysis, month)
+                )
+            except Exception:
+                logger.exception("Could not analyze the requested spending month.")
+                monthly_reply = get_minimal_safe_structure(
+                    "I couldn't analyze your spending right now. Please try again shortly."
+                )
+
+    needs_tools = monthly_reply is None and bool(TOOL_SCHEMAS)
     
     # --- Tool Calling Loop ---
     if needs_tools:
@@ -422,7 +461,7 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
             return _fallback_reply("I'm having trouble answering that - could you rephrase?", conversation_id)
 
     # --- Final Structured Answer Generation ---
-    final_reply_content = None
+    final_reply_content = json.dumps(monthly_reply) if monthly_reply is not None else None
     if investment_result_for_ui is not None or intent_res.intent == Intent.INVESTMENT_RECOMMENDATIONS:
         final_reply_content = json.dumps(build_investment_chat_response(investment_result_for_ui or {}))
     if final_reply_content is None and rounds > 0 and 'response_message' in locals() and response_message.content:
@@ -484,13 +523,14 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
     structured_response = validate_chat_response(parsed, tool_calls_used)
     
     # Populate capability-aligned, data-grounded suggestion chips
-    chips = generate_suggestion_chips(
-        intent=intent_res.intent,
-        slots=slots,
-        available_months=available_months,
-    )
-    if chips:
-        structured_response["follow_up_questions"] = chips
+    if monthly_reply is None:
+        chips = generate_suggestion_chips(
+            intent=intent_res.intent,
+            slots=slots,
+            available_months=available_months,
+        )
+        if chips:
+            structured_response["follow_up_questions"] = chips
 
     final_reply = structured_response["summary"]
     if structured_response["suggested_actions"]:

@@ -192,8 +192,9 @@ def parse_date(raw: str) -> str:
         return ""
 
     text = str(raw).strip()
-    # Normalize multiple spaces / newlines inside the date
+    # Rejoin dates broken across lines at a separator (e.g. "05-May-\n2026").
     text = re.sub(r"\s+", " ", text).strip()
+    text = re.sub(r"\s*([./-])\s*", r"\1", text)
 
     for fmt in _DATE_FORMATS:
         try:

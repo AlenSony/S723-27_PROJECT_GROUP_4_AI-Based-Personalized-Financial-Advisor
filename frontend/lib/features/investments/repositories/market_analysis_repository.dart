@@ -10,6 +10,7 @@ import '../../../../core/constants/api_endpoints.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../data/models/market_analysis.dart';
 import '../../../data/models/recommendations.dart';
+import '../models/stock_price_alert.dart';
 
 class MarketAnalysisRepository {
   MarketAnalysisRepository() : _client = ApiClient.instance;
@@ -53,6 +54,48 @@ class MarketAnalysisRepository {
     return CandidateListResponse.fromJson(json);
   }
 
+  Future<WatchlistResponse> fetchWatchlist() async {
+    final json = await _client.get(ApiEndpoints.marketWatchlist);
+    return WatchlistResponse.fromJson(json);
+  }
+
+  Future<void> setWatched(String symbol, {required bool watched}) async {
+    final path = ApiEndpoints.marketWatchlistStock(symbol);
+    if (watched) {
+      await _client.post(path);
+    } else {
+      await _client.delete(path);
+    }
+  }
+
+  Future<List<StockPriceAlert>> fetchPriceAlerts() async {
+    final json = await _client.get(ApiEndpoints.marketPriceAlerts);
+    return (json['alerts'] as List<dynamic>)
+        .map((item) => StockPriceAlert.fromJson(item as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<void> savePriceAlert(
+    String symbol, {
+    required PriceAlertDirection direction,
+    required double targetPrice,
+    required String currency,
+  }) async {
+    await _client.post(ApiEndpoints.marketPriceAlert(symbol), data: {
+      'direction': direction.name,
+      'target_price': targetPrice,
+      'currency': currency,
+    });
+  }
+
+  Future<void> removePriceAlert(String symbol) =>
+      _client.delete(ApiEndpoints.marketPriceAlert(symbol));
+
+  Future<void> markPriceAlertSeen(StockPriceAlert alert) async {
+    final path = ApiEndpoints.marketPriceAlert(alert.symbol);
+    await _client.post('$path/seen/${Uri.encodeComponent(alert.id)}');
+  }
+
   // ── Ticker Detail ──────────────────────────────────────────────────────────
 
   Future<TickerAnalysis> fetchTickerDetail(String symbol) async {
@@ -85,7 +128,10 @@ class MarketAnalysisRepository {
   // ── Scan ───────────────────────────────────────────────────────────────────
 
   Future<Map<String, dynamic>> triggerScan() async {
-    return _client.post(ApiEndpoints.marketScan);
+    return _client.post(
+      ApiEndpoints.marketScan,
+      receiveTimeout: const Duration(minutes: 2),
+    );
   }
 
   // ── Recommendations ───────────────────────────────────────────────────────

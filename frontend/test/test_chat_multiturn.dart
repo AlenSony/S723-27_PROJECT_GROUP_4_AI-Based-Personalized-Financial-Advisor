@@ -5,7 +5,8 @@ import 'package:frontend/features/advisor_chat/widgets/chat_bubble.dart';
 import 'package:frontend/features/advisor_chat/widgets/chat_input_bar.dart';
 
 void main() {
-  testWidgets('ChatBubble displays followUpQuestions and triggers onSuggestionTap',
+  testWidgets(
+      'ChatBubble displays followUpQuestions and triggers onSuggestionTap',
       (WidgetTester tester) async {
     String? tappedPrompt;
     final assistantMsg = ChatMessage(
@@ -77,5 +78,33 @@ void main() {
     // Text field should now be cleared
     final textField = tester.widget<TextField>(inputFinder);
     expect(textField.controller?.text, '');
+  });
+
+  testWidgets('ChatInputBar keeps a draft while a reply is pending',
+      (WidgetTester tester) async {
+    final sentMessages = <String>[];
+
+    Future<void> buildComposer({required bool isSending}) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ChatInputBar(
+              onSend: sentMessages.add,
+              isSending: isSending,
+            ),
+          ),
+        ),
+      );
+    }
+
+    await buildComposer(isSending: true);
+    await tester.enterText(find.byType(TextField), 'Show my spending trend');
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    expect(sentMessages, isEmpty);
+
+    await buildComposer(isSending: false);
+    expect(find.text('Show my spending trend'), findsOneWidget);
+    await tester.tap(find.byTooltip('Send message'));
+    expect(sentMessages, ['Show my spending trend']);
   });
 }

@@ -6,6 +6,7 @@ import 'package:frontend/core/theme/app_theme.dart';
 import 'package:frontend/features/dashboard/providers/dashboard_provider.dart';
 import 'package:frontend/features/dashboard/screens/dashboard_screen.dart';
 import 'package:frontend/features/dashboard/widgets/dashboard_cashflow_chart.dart';
+import 'package:frontend/features/dashboard/widgets/expenses_pie_chart.dart';
 import 'package:frontend/features/monthly_report/models/monthly_report_model.dart';
 
 MonthlyReport sampleReport(
@@ -79,9 +80,11 @@ void main() {
             home: const DashboardScreen(),
           )));
       await tester.pumpAndSettle();
-      await tester.drag(find.byType(ListView), const Offset(0, -600));
+      final expensesHeading = find.text('Expenses');
+      await tester.ensureVisible(expensesHeading);
       await tester.pumpAndSettle();
-      expect(find.text('Where your money goes'), findsOneWidget);
+      expect(expensesHeading.hitTestable(), findsOneWidget);
+      expect(find.byType(ExpensesPieChart), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }

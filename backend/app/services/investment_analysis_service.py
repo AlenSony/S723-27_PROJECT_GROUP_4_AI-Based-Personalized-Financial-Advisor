@@ -131,6 +131,10 @@ def _get_universe() -> List[str]:
     return list(_DEFAULT_NIFTY50_UNIVERSE)
 
 
+def is_supported_stock(symbol: str) -> bool:
+    return symbol in _get_universe()
+
+
 # ── In-memory scan cache ────────────────────────────────────────────────────
 
 class _ScanCache:
@@ -830,6 +834,7 @@ async def trigger_scan_async(force: bool = False) -> Dict[str, Any]:
             return cached
 
     from app.db.market_scan_repository import save_scan_snapshot, load_latest_scan_snapshot
+    from app.services.stock_price_alert_service import evaluate_price_alerts
 
     async with _get_scan_lock():
         if not force and _scan_cache.is_fresh():
@@ -846,6 +851,10 @@ async def trigger_scan_async(force: bool = False) -> Dict[str, Any]:
         if result and result.get("candidates_succeeded", 0) > 0:
             if not result.get("is_stale", False):
                 await save_scan_snapshot(result)
+                try:
+                    await evaluate_price_alerts(result)
+                except Exception:
+                    logger.exception("Could not evaluate stock price alerts")
             return result
 
         # Fallback to in-memory or MongoDB persisted snapshot with stale=True
@@ -893,6 +902,21 @@ async def get_latest_scan_snapshot(force: bool = False) -> Dict[str, Any]:
             return loaded
 
     return await trigger_scan_async(force=force)
+
+
+async def get_cached_scan_snapshot() -> Dict[str, Any]:
+    """Read available market data without waiting for a new scan."""
+    from app.db.market_scan_repository import load_latest_scan_snapshot
+
+    demo = _is_demo_mode()
+    cached = _scan_cache.get()
+    if (
+        cached
+        and cached.get("candidates_succeeded", 0) > 0
+        and bool(cached.get("is_demo_mode")) == demo
+    ):
+        return cached
+    return await load_latest_scan_snapshot(allow_demo=demo) or {}
 
 
 async def _background_scan_worker() -> None:

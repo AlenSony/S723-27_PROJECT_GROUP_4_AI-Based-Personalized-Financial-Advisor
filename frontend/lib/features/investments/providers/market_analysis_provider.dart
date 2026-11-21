@@ -14,9 +14,12 @@
 import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/network/api_exceptions.dart';
 import '../../../data/models/market_analysis.dart';
 import '../../../data/models/recommendations.dart';
 import '../../../core/providers/financial_data_provider.dart';
+import '../../auth/providers/auth_provider.dart';
+import '../models/stock_price_alert.dart';
 import '../repositories/market_analysis_repository.dart';
 
 const _kProviderCacheTtl = Duration(minutes: 3);
@@ -39,6 +42,65 @@ void _keepAliveWithTtl(Ref<Object?> ref, [Duration ttl = _kProviderCacheTtl]) {
 
 final marketAnalysisRepositoryProvider =
     Provider<MarketAnalysisRepository>((ref) => MarketAnalysisRepository());
+
+final watchlistProvider = FutureProvider.autoDispose<WatchlistResponse>((ref) {
+  if (ref.watch(authSessionTokenProvider) == null) {
+    return const WatchlistResponse();
+  }
+  return ref.watch(marketAnalysisRepositoryProvider).fetchWatchlist();
+});
+
+final priceAlertsProvider = FutureProvider.autoDispose<List<StockPriceAlert>>((ref) {
+  if (ref.watch(authSessionTokenProvider) == null) return const [];
+  return ref.watch(marketAnalysisRepositoryProvider).fetchPriceAlerts();
+});
+
+final marketRefreshProvider =
+    StateNotifierProvider<MarketRefreshNotifier, bool>((ref) {
+  return MarketRefreshNotifier(ref.watch(marketAnalysisRepositoryProvider), () {
+    for (final provider in [
+      marketOverviewProvider,
+      candidatesProvider,
+      recommendationsProvider,
+      watchlistProvider,
+      priceAlertsProvider,
+    ]) {
+      if (ref.exists(provider)) ref.invalidate(provider);
+    }
+    ref.invalidate(tickerDetailProvider);
+    ref.invalidate(priceHistoryProvider);
+  });
+});
+
+class MarketRefreshNotifier extends StateNotifier<bool> {
+  MarketRefreshNotifier(this._repository, this._invalidateMarketData)
+      : super(false);
+
+  final MarketAnalysisRepository _repository;
+  final void Function() _invalidateMarketData;
+  Future<String?>? _pending;
+
+  Future<String?> refresh() => _pending ??= _runRefresh().whenComplete(() {
+        _pending = null;
+      });
+
+  Future<String?> _runRefresh() async {
+    state = true;
+    try {
+      final scan = await _repository.triggerScan();
+      if (mounted) _invalidateMarketData();
+      if (scan['is_stale'] == true || scan['candidates_succeeded'] == 0) {
+        return 'Live market data is unavailable. Showing the latest available data.';
+      }
+      return null;
+    } on ApiException catch (error) {
+      if (error.statusCode == 429 && mounted) _invalidateMarketData();
+      return error.message;
+    } finally {
+      if (mounted) state = false;
+    }
+  }
+}
 
 // ── Market overview ─────────────────────────────────────────────────────────
 

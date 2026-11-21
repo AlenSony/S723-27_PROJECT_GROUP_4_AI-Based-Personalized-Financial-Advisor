@@ -26,13 +26,15 @@ class LoanSchemeCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final institution = scheme['institution']?.toString() ?? 'Unknown Institution';
+    final institution =
+        scheme['institution']?.toString() ?? 'Unknown Institution';
     final productName = scheme['product_name']?.toString() ?? 'Loan Scheme';
     final rate = scheme['interest_rate']?.toString() ?? '-';
     final emi = scheme['emi']?.toString() ?? '-';
     final feeAmount = (scheme['processing_fee_amount'] as num?)?.toDouble();
     final feeMissing = scheme['processing_fee_missing'] == true;
-    final repayment = (scheme['total_cost'] ?? scheme['repayment_before_fees']) as num?;
+    final repayment =
+        (scheme['total_cost'] ?? scheme['repayment_before_fees']) as num?;
     final processingFee = feeMissing
         ? 'Unknown'
         : feeAmount != null
@@ -42,7 +44,7 @@ class LoanSchemeCard extends StatelessWidget {
     final minCreditScore = scheme['min_credit_score']?.toString();
     final sourceUrl = scheme['source_url']?.toString();
     final lastVerifiedStr = scheme['last_verified_date']?.toString();
-    
+
     bool isStale = false;
     if (lastVerifiedStr != null) {
       final date = DateTime.tryParse(lastVerifiedStr);
@@ -54,16 +56,9 @@ class LoanSchemeCard extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(top: 12),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: AppColors.surfaceLight,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: AppColors.borderLight),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
-            blurRadius: 8,
-            offset: const Offset(0, 4),
-          ),
-        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -71,13 +66,14 @@ class LoanSchemeCard extends StatelessWidget {
           // Header
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            decoration: BoxDecoration(
-              color: AppColors.primary.withValues(alpha: 0.05),
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+            decoration: const BoxDecoration(
+              color: AppColors.surfaceSubtle,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
             ),
             child: Row(
               children: [
-                const Icon(Icons.account_balance_rounded, size: 20, color: AppColors.primary),
+                const Icon(Icons.account_balance_rounded,
+                    size: 20, color: AppColors.primary),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Column(
@@ -88,7 +84,7 @@ class LoanSchemeCard extends StatelessWidget {
                         style: const TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w700,
-                          color: AppColors.textPrimaryDark,
+                          color: AppColors.textPrimaryLight,
                         ),
                       ),
                       Text(
@@ -105,7 +101,7 @@ class LoanSchemeCard extends StatelessWidget {
               ],
             ),
           ),
-          
+
           // Body
           Padding(
             padding: const EdgeInsets.all(16),
@@ -113,10 +109,12 @@ class LoanSchemeCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 // Highlight: EMI
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                Wrap(
+                  spacing: 24,
+                  runSpacing: 12,
                   children: [
                     Column(
+                      mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
@@ -139,7 +137,8 @@ class LoanSchemeCard extends StatelessWidget {
                       ],
                     ),
                     Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
                           'Interest Rate',
@@ -162,72 +161,73 @@ class LoanSchemeCard extends StatelessWidget {
                     ),
                   ],
                 ),
-                
+
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 12),
                   child: Divider(height: 1),
                 ),
-                
+
                 // Details
                 _buildDetailRow('Processing Fee', processingFee),
                 if (repayment != null)
                   _buildDetailRow(
-                    feeMissing ? 'Repayment before fees' : 'Repayment incl. processing fee',
+                    feeMissing
+                        ? 'Repayment before fees'
+                        : 'Repayment incl. processing fee',
                     formatINR(repayment.toDouble()),
                   ),
                 _buildDetailRow('Prepayment', prepaymentCharges),
                 if (minCreditScore != null)
                   _buildDetailRow('Min Credit Score', minCreditScore),
-                  
+
                 const SizedBox(height: 16),
-                
+
                 // Footer
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     // Last verified
                     Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
-                          isStale ? Icons.warning_amber_rounded : Icons.check_circle_outline_rounded,
+                          isStale
+                              ? Icons.warning_amber_rounded
+                              : Icons.check_circle_outline_rounded,
                           size: 14,
-                          color: isStale ? Colors.orange.shade700 : Colors.green.shade600,
+                          color: isStale
+                              ? Colors.orange.shade700
+                              : Colors.green.shade600,
                         ),
                         const SizedBox(width: 4),
-                        Text(
-                          lastVerifiedStr != null ? 'Verified: $lastVerifiedStr' : 'Unverified data',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w500,
-                            color: isStale ? Colors.orange.shade700 : AppColors.textMuted,
+                        Flexible(
+                          child: Text(
+                            lastVerifiedStr != null
+                                ? 'Verified: $lastVerifiedStr'
+                                : 'Unverified data',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              color: AppColors.textSecondaryLight,
+                            ),
                           ),
                         ),
                       ],
                     ),
-                    
+
                     // Action button
                     if (sourceUrl != null && sourceUrl.isNotEmpty)
-                      InkWell(
-                        onTap: () => _launchUrl(context, sourceUrl),
-                        borderRadius: BorderRadius.circular(6),
-                        child: const Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                'View official page',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppColors.primary,
-                                ),
-                              ),
-                              SizedBox(width: 4),
-                              Icon(Icons.open_in_new_rounded, size: 12, color: AppColors.primary),
-                            ],
-                          ),
+                      TextButton.icon(
+                        onPressed: () => _launchUrl(context, sourceUrl),
+                        style: TextButton.styleFrom(
+                          foregroundColor: AppColors.primary,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          textStyle: Theme.of(context).textTheme.labelLarge,
                         ),
+                        icon: const Icon(Icons.open_in_new_rounded, size: 14),
+                        label: const Text('View official page'),
                       )
                     else
                       const Text(
@@ -254,8 +254,7 @@ class LoanSchemeCard extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            width: 110,
+          Expanded(
             child: Text(
               label,
               style: const TextStyle(

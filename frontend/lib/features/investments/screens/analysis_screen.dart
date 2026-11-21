@@ -1,50 +1,47 @@
-/// Main Investment Analysis & Stock Discovery screen.
-///
-/// Sections:
-///   1. Market overview card (benchmark, scan metadata)
-///   2. Search + filter bar
-///   3. Candidate list (scrollable cards)
-///
-/// Navigation:
-///   - Tap a candidate card → /analysis/:symbol (detail page)
-///   - Select up to 3 → Compare button appears → /analysis/compare
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
-import '../../../../core/constants/app_colors.dart';
+import '../../../core/constants/app_colors.dart';
+import '../../../core/widgets/section_frame.dart';
 import '../../../data/models/market_analysis.dart';
+import '../../auth/providers/auth_provider.dart';
 import '../providers/market_analysis_provider.dart';
 import '../widgets/analysis_widgets.dart';
+import '../widgets/investment_ui.dart';
+import '../widgets/stock_watchlist_view.dart';
 
 class AnalysisScreen extends ConsumerStatefulWidget {
-  const AnalysisScreen({super.key});
-
+  const AnalysisScreen({super.key, this.initialWatchlist = false});
+  final bool initialWatchlist;
   @override
   ConsumerState<AnalysisScreen> createState() => _AnalysisScreenState();
 }
 
 class _AnalysisScreenState extends ConsumerState<AnalysisScreen> {
-  final _searchController = TextEditingController();
-  String? _sectorFilter;
-  String? _riskFilter;
-  String _sortBy = 'opportunity_score';
-
+  late final TextEditingController _searchController;
+  late bool _showWatchlist = widget.initialWatchlist;
+  String? _updatingSymbol;
   static const _riskOptions = [
-    ('All Risk Levels', null),
-    ('Low', 'low'),
-    ('Moderate', 'moderate'),
-    ('High', 'high'),
-    ('Very High', 'very_high'),
+    ('All risk levels', null),
+    ('Low risk', 'low'),
+    ('Moderate risk', 'moderate'),
+    ('High risk', 'high'),
+    ('Very high risk', 'very_high'),
   ];
-
   static const _sortOptions = [
-    ('Best Score', 'opportunity_score'),
-    ('Price Change', 'price_change_pct'),
+    ('Best score', 'opportunity_score'),
+    ('Price change', 'price_change_pct'),
     ('Symbol A–Z', 'symbol'),
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    _searchController =
+        TextEditingController(text: ref.read(candidateFiltersProvider).search);
+  }
 
   @override
   void dispose() {
@@ -52,830 +49,665 @@ class _AnalysisScreenState extends ConsumerState<AnalysisScreen> {
     super.dispose();
   }
 
-  void _updateFilters() {
-    ref.read(candidateFiltersProvider.notifier).state = CandidateFilters(
-      search: _searchController.text,
-      sector: _sectorFilter,
-      riskLevel: _riskFilter,
-      sortBy: _sortBy,
-    );
+  void _clearFilters() {
+    _searchController.clear();
+    ref.read(candidateFiltersProvider.notifier).state =
+        const CandidateFilters();
+  }
+
+  Future<void> _setWatched(String symbol, {required bool watched}) async {
+    if (_updatingSymbol != null) return;
+    setState(() => _updatingSymbol = symbol);
+    try {
+      await ref
+          .read(marketAnalysisRepositoryProvider)
+          .setWatched(symbol, watched: watched);
+      if (!mounted) return;
+      try {
+        ref.invalidate(watchlistProvider);
+        if (!watched) ref.invalidate(priceAlertsProvider);
+        await ref.read(watchlistProvider.future);
+      } catch (_) {
+        // The watchlist view exposes the reload error and a retry action.
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(
+          watched
+              ? 'Could not save $symbol. Try again.'
+              : 'Could not remove $symbol. Try again.',
+        )));
+      }
+    } finally {
+      if (mounted) setState(() => _updatingSymbol = null);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-    final overviewAsync = ref.watch(marketOverviewProvider);
-    final candidatesAsync = ref.watch(candidatesProvider);
+    final overview = ref.watch(marketOverviewProvider);
+    final candidates = ref.watch(candidatesProvider);
     final comparison = ref.watch(comparisonProvider);
-
-    return Scaffold(
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      appBar: AppBar(
-        title: Text(
-          'Stock Discovery',
-          style: textTheme.headlineSmall?.copyWith(
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.5,
-          ),
-        ),
-        centerTitle: false,
-        elevation: 0,
-        backgroundColor: Colors.transparent,
-        surfaceTintColor: Colors.transparent,
-        actions: [
-          if (comparison.selectedSymbols.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: TextButton.icon(
-                onPressed: () => context.pushNamed('tickerComparison'),
-                icon: const Icon(Icons.compare_arrows_rounded, size: 18),
-                label: Text(
-                  'Compare (${comparison.selectedSymbols.length})',
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-                style: TextButton.styleFrom(
-                  foregroundColor: AppColors.primary,
-                ),
-              ),
-            ),
-          Padding(
-            padding: const EdgeInsets.only(right: 4),
-            child: TextButton.icon(
-              onPressed: () => context.pushNamed('recommendations'),
-              icon: const Icon(Icons.auto_awesome_rounded, size: 18),
-              label: const Text(
-                'For You',
-                style: TextStyle(fontWeight: FontWeight.w700),
-              ),
-              style: TextButton.styleFrom(
-                foregroundColor: AppColors.primary,
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: IconButton(
-              icon: const Icon(Icons.refresh_rounded, size: 20),
-              tooltip: 'Refresh analysis',
-              onPressed: () {
-                ref.invalidate(marketOverviewProvider);
-                ref.invalidate(candidatesProvider);
-              },
-            ),
-          ),
-        ],
-      ),
-      body: RefreshIndicator(
-        onRefresh: () async {
-          ref.invalidate(marketOverviewProvider);
-          ref.invalidate(candidatesProvider);
+    final filters = ref.watch(candidateFiltersProvider);
+    final refreshing = ref.watch(marketRefreshProvider);
+    final signedIn = ref.watch(authSessionTokenProvider) != null;
+    final watchlist = ref.watch(watchlistProvider);
+    final watchedSymbols = {
+      if (!watchlist.isReloading)
+        for (final stock
+            in watchlist.valueOrNull?.stocks ?? <CandidateSummary>[])
+          stock.symbol,
+    };
+    final hasFilters = filters.search.isNotEmpty ||
+        filters.riskLevel != null ||
+        filters.sector != null ||
+        filters.sortBy != 'opportunity_score';
+    Future<void> refresh() => refreshMarketView(context, ref, () async {
+          if (_showWatchlist) {
+            await ref.read(watchlistProvider.future);
+            return;
+          }
           await Future.wait([
             ref.read(marketOverviewProvider.future),
             ref.read(candidatesProvider.future),
           ]);
-        },
-        child: CustomScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          slivers: [
-          // ── Demo mode banner ─────────────────────────────────────────────
-          SliverToBoxAdapter(
-            child: overviewAsync.when(
-              data: (ov) => ov.isDemoMode ? const DemoModeBanner() : const SizedBox.shrink(),
-              loading: () => const SizedBox.shrink(),
-              error: (_, __) => const SizedBox.shrink(),
+        });
+
+    return SectionFrame(
+      title: 'Stocks',
+      eyebrow: 'Discover & compare',
+      description: 'Find the companies worth a closer look.',
+      actions: [
+        OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+                minimumSize: const Size(48, 48), shape: const StadiumBorder()),
+            onPressed: () => context.pushNamed('recommendations'),
+            icon: const Icon(Icons.tune_rounded, size: 18),
+            label: const Text('For you')),
+        IconButton(
+            onPressed: refreshing ? null : refresh,
+            tooltip: refreshing ? 'Refreshing market data' : 'Refresh analysis',
+            icon: MarketRefreshIcon(isRefreshing: refreshing)),
+      ],
+      child: Column(children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+                MediaQuery.sizeOf(context).width < 600 ? 20 : 36, 0, 20, 20),
+            child: SegmentedButton<bool>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: false, label: Text('Discover')),
+                ButtonSegment(value: true, label: Text('Watchlist')),
+              ],
+              selected: {_showWatchlist},
+              onSelectionChanged: (selection) {
+                FocusScope.of(context).unfocus();
+                setState(() => _showWatchlist = selection.single);
+                if (_showWatchlist &&
+                    !watchlist.isLoading &&
+                    _updatingSymbol == null) {
+                  ref.invalidate(watchlistProvider);
+                }
+              },
             ),
           ),
-
-          // ── Market overview card ─────────────────────────────────────────
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: overviewAsync.when(
-                data: (ov) => _MarketOverviewCard(overview: ov),
-                loading: () => _OverviewSkeleton(),
-                error: (e, _) => _OverviewErrorCard(
-                  onRetry: () => ref.invalidate(marketOverviewProvider),
-                ),
-              ),
-            ),
-          ),
-
-          // ── Disclaimer ────────────────────────────────────────────────────
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                decoration: BoxDecoration(
-                  color: Colors.blue.shade50,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.blue.shade100),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.info_outline_rounded,
-                        size: 16, color: Colors.blue.shade700),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'For informational purposes only — not financial advice. '
-                        'Scores reflect technical signals, not future performance.',
-                        style: TextStyle(
-                            fontSize: 11,
-                            color: Colors.blue.shade800,
-                            height: 1.4),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-
-          // ── Search & Filters ─────────────────────────────────────────────
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-              child: Column(
-                children: [
-                  // Search field
-                  TextField(
-                    controller: _searchController,
-                    onChanged: (_) => _updateFilters(),
-                    decoration: InputDecoration(
-                      hintText: 'Search by symbol or name…',
-                      prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                      suffixIcon: _searchController.text.isNotEmpty
-                          ? IconButton(
-                              icon: const Icon(Icons.clear_rounded, size: 18),
-                              onPressed: () {
-                                _searchController.clear();
-                                _updateFilters();
-                              },
-                            )
+        ),
+        Expanded(
+            child: RefreshIndicator(
+                onRefresh: refresh,
+                child: LayoutBuilder(builder: (context, bounds) {
+                  if (_showWatchlist) {
+                    return StockWatchlistView(
+                      watchlist: watchlist,
+                      onRetry: () => ref.invalidate(watchlistProvider),
+                      onDiscover: () => setState(() => _showWatchlist = false),
+                      onRemove: _updatingSymbol == null
+                          ? (symbol) => _setWatched(symbol, watched: false)
                           : null,
-                      contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 12),
-                      filled: true,
-                      fillColor: Theme.of(context).colorScheme.surfaceContainerLow,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide:
-                            const BorderSide(color: AppColors.borderLight),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide:
-                            const BorderSide(color: AppColors.borderLight),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  // Filter row
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        _FilterChip(
-                          label: 'Risk: ${_riskFilter ?? 'All'}',
-                          active: _riskFilter != null,
-                          onTap: () => _showRiskFilterSheet(),
-                        ),
-                        const SizedBox(width: 8),
-                        _FilterChip(
-                          label: 'Sort: ${_currentSortLabel()}',
-                          active: true,
-                          onTap: () => _showSortSheet(),
-                        ),
-                        if (_riskFilter != null || _sectorFilter != null) ...[
-                          const SizedBox(width: 8),
-                          ActionChip(
-                            label: const Text('Clear filters',
-                                style: TextStyle(fontSize: 12)),
-                            onPressed: () {
-                              setState(() {
-                                _riskFilter = null;
-                                _sectorFilter = null;
-                              });
-                              _updateFilters();
-                            },
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          // ── Candidates count header ──────────────────────────────────────
-          SliverToBoxAdapter(
-            child: candidatesAsync.maybeWhen(
-              data: (resp) => Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      '${resp.total} candidate${resp.total == 1 ? '' : 's'}',
-                      style: textTheme.labelMedium?.copyWith(
-                          color: AppColors.textMuted,
-                          fontWeight: FontWeight.w600),
-                    ),
-                    if (comparison.selectedSymbols.isNotEmpty)
-                      Text(
-                        '${comparison.selectedSymbols.length}/3 selected',
-                        style: textTheme.labelMedium?.copyWith(
-                            color: AppColors.primary,
-                            fontWeight: FontWeight.w600),
-                      ),
-                  ],
-                ),
-              ),
-              orElse: () => const SizedBox.shrink(),
-            ),
-          ),
-
-          // ── Candidates list ──────────────────────────────────────────────
-          candidatesAsync.when(
-            loading: () => SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (_, __) => const _CandidateSkeleton(),
-                childCount: 6,
-              ),
-            ),
-            error: (e, _) => SliverToBoxAdapter(
-              child: AnalysisErrorState(
-                error: e,
-                onRetry: () => ref.invalidate(candidatesProvider),
-              ),
-            ),
-            data: (resp) {
-              if (resp.candidates.isEmpty) {
-                return SliverToBoxAdapter(
-                  child: AnalysisEmptyState(
-                    message: 'No candidates match your filters.',
-                    subMessage: 'Try clearing filters or refreshing the data.',
-                    onRetry: () {
-                      setState(() {
-                        _riskFilter = null;
-                        _sectorFilter = null;
-                        _searchController.clear();
-                      });
-                      _updateFilters();
-                    },
-                  ),
-                );
-              }
-              return SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 80),
-                sliver: SliverList(
-                  delegate: SliverChildBuilderDelegate(
-                    (ctx, i) {
-                      final c = resp.candidates[i];
-                      final isSelected = ref
-                          .read(comparisonProvider.notifier)
-                          .isSelected(c.symbol);
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: _CandidateCard(
-                          candidate: c,
-                          isSelected: isSelected,
-                          onTap: () =>
-                              context.pushNamed('tickerDetail',
-                                  pathParameters: {'symbol': c.symbol}),
-                          onToggleCompare: () => ref
-                              .read(comparisonProvider.notifier)
-                              .toggleSymbol(c.symbol),
-                          canAddMore: comparison.canAdd || isSelected,
-                        ),
-                      );
-                    },
-                    childCount: resp.candidates.length,
-                  ),
-                ),
-              );
-            },
-          ),
-        ],
-        ),
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => context.pushNamed('recommendations'),
-        icon: const Icon(Icons.auto_awesome_rounded),
-        label: const Text('My Strategy'),
-        backgroundColor: AppColors.primary,
-        foregroundColor: Colors.white,
-      ),
-    );
-  }
-
-  String _currentSortLabel() {
-    return _sortOptions.firstWhere((o) => o.$2 == _sortBy).$1;
-  }
-
-  void _showRiskFilterSheet() {
-    showModalBottomSheet(
-      context: context,
-      builder: (_) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: _riskOptions
-              .map((opt) => ListTile(
-                    title: Text(opt.$1),
-                    trailing: _riskFilter == opt.$2
-                        ? const Icon(Icons.check_rounded,
-                            color: AppColors.primary)
-                        : null,
-                    onTap: () {
-                      setState(() => _riskFilter = opt.$2);
-                      _updateFilters();
-                      Navigator.pop(context);
-                    },
-                  ))
-              .toList(),
-        ),
-      ),
-    );
-  }
-
-  void _showSortSheet() {
-    showModalBottomSheet(
-      context: context,
-      builder: (_) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: _sortOptions
-              .map((opt) => ListTile(
-                    title: Text(opt.$1),
-                    trailing: _sortBy == opt.$2
-                        ? const Icon(Icons.check_rounded,
-                            color: AppColors.primary)
-                        : null,
-                    onTap: () {
-                      setState(() => _sortBy = opt.$2);
-                      _updateFilters();
-                      Navigator.pop(context);
-                    },
-                  ))
-              .toList(),
-        ),
-      ),
+                      updatingSymbol: _updatingSymbol,
+                    );
+                  }
+                  final inset = bounds.maxWidth < 600 ? 20.0 : 36.0;
+                  return CustomScrollView(
+                      key: const PageStorageKey('stock-discovery'),
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      slivers: [
+                        SliverPadding(
+                            padding: EdgeInsets.symmetric(horizontal: inset),
+                            sliver: SliverToBoxAdapter(
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                  if ((overview.valueOrNull?.isDemoMode ??
+                                          false) ||
+                                      (candidates.valueOrNull?.isDemoMode ??
+                                          false)) ...[
+                                    const DemoModeBanner(),
+                                    const SizedBox(height: 16),
+                                  ],
+                                  overview.when(
+                                      data: (data) =>
+                                          _MarketOverview(overview: data),
+                                      loading: () => const SizedBox(
+                                          height: 180,
+                                          child: InvestmentLoading()),
+                                      error: (error, _) => InvestmentPanel(
+                                              child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                const Text(
+                                                    'Market overview could not be loaded.'),
+                                                TextButton(
+                                                    onPressed: () => ref.invalidate(
+                                                        marketOverviewProvider),
+                                                    child: const Text(
+                                                        'Retry overview')),
+                                              ]))),
+                                  const SizedBox(height: 32),
+                                  const InvestmentHeading('Stock discovery',
+                                      subtitle:
+                                          'Explore signals, assess risk, compare your shortlist.'),
+                                  const SizedBox(height: 20),
+                                  TextField(
+                                      controller: _searchController,
+                                      onChanged: (value) => ref
+                                              .read(candidateFiltersProvider
+                                                  .notifier)
+                                              .state =
+                                          filters.copyWith(
+                                              search: value, offset: 0),
+                                      decoration: InputDecoration(
+                                        hintText: 'Search company or symbol',
+                                        prefixIcon:
+                                            const Icon(Icons.search_rounded),
+                                        suffixIcon: filters.search.isEmpty
+                                            ? null
+                                            : IconButton(
+                                                tooltip: 'Clear search',
+                                                icon: const Icon(
+                                                    Icons.close_rounded),
+                                                onPressed: () {
+                                                  _searchController.clear();
+                                                  ref
+                                                          .read(
+                                                              candidateFiltersProvider
+                                                                  .notifier)
+                                                          .state =
+                                                      filters.copyWith(
+                                                          search: '',
+                                                          offset: 0);
+                                                }),
+                                      )),
+                                  const SizedBox(height: 12),
+                                  Wrap(
+                                      spacing: 10,
+                                      runSpacing: 10,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: [
+                                        PopupMenuButton<String>(
+                                            tooltip: 'Filter by risk',
+                                            initialValue:
+                                                filters.riskLevel ?? 'all',
+                                            onSelected: (value) => ref
+                                                    .read(candidateFiltersProvider
+                                                        .notifier)
+                                                    .state =
+                                                filters.copyWith(
+                                                    riskLevel: value == 'all'
+                                                        ? null
+                                                        : value,
+                                                    offset: 0),
+                                            itemBuilder: (_) => [
+                                                  for (final option
+                                                      in _riskOptions)
+                                                    CheckedPopupMenuItem(
+                                                        value:
+                                                            option.$2 ?? 'all',
+                                                        checked: option.$2 ==
+                                                            filters.riskLevel,
+                                                        child: Text(option.$1))
+                                                ],
+                                            child: _ToolbarLabel(
+                                                label: _riskOptions
+                                                    .firstWhere(
+                                                        (o) =>
+                                                            o.$2 ==
+                                                            filters.riskLevel,
+                                                        orElse: () => _riskOptions.first)
+                                                    .$1,
+                                                icon: Icons.tune_rounded)),
+                                        PopupMenuButton<String>(
+                                            tooltip: 'Sort stocks',
+                                            initialValue: filters.sortBy,
+                                            onSelected: (value) => ref
+                                                    .read(
+                                                        candidateFiltersProvider
+                                                            .notifier)
+                                                    .state =
+                                                filters.copyWith(
+                                                    sortBy: value, offset: 0),
+                                            itemBuilder: (_) => [
+                                                  for (final option
+                                                      in _sortOptions)
+                                                    CheckedPopupMenuItem(
+                                                        value: option.$2,
+                                                        checked: option.$2 ==
+                                                            filters.sortBy,
+                                                        child: Text(option.$1))
+                                                ],
+                                            child: _ToolbarLabel(
+                                                label: _sortOptions
+                                                    .firstWhere(
+                                                        (o) =>
+                                                            o.$2 ==
+                                                            filters.sortBy,
+                                                        orElse: () =>
+                                                            _sortOptions.first)
+                                                    .$1,
+                                                icon: Icons.sort_rounded)),
+                                        if (hasFilters)
+                                          TextButton(
+                                              onPressed: _clearFilters,
+                                              child:
+                                                  const Text('Reset filters')),
+                                      ]),
+                                  const SizedBox(height: 22),
+                                  candidates.maybeWhen(
+                                      data: (data) => Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                    'Showing ${data.candidates.length} of ${data.total} stocks',
+                                                    style: Theme.of(context)
+                                                        .textTheme
+                                                        .bodySmall),
+                                                for (final warning
+                                                    in data.warnings) ...[
+                                                  const SizedBox(height: 8),
+                                                  Text(warning),
+                                                ],
+                                              ]),
+                                      orElse: () => const SizedBox.shrink()),
+                                  const SizedBox(height: 12),
+                                ]))),
+                        candidates.when(
+                            loading: () => const SliverToBoxAdapter(
+                                child: SizedBox(
+                                    height: 360, child: InvestmentLoading())),
+                            error: (error, _) => SliverToBoxAdapter(
+                                child: AnalysisErrorState(
+                                    error: error,
+                                    onRetry: () =>
+                                        ref.invalidate(candidatesProvider))),
+                            data: (data) {
+                              if (data.candidates.isEmpty) {
+                                return SliverToBoxAdapter(
+                                    child: AnalysisEmptyState(
+                                        message: 'No stocks found',
+                                        subMessage: hasFilters
+                                            ? 'Try a different search or reset your filters.'
+                                            : 'Refresh market data to load the latest available stocks.',
+                                        onRetry: hasFilters
+                                            ? _clearFilters
+                                            : refresh));
+                              }
+                              return SliverPadding(
+                                  padding:
+                                      EdgeInsets.symmetric(horizontal: inset),
+                                  sliver: SliverList(
+                                      delegate: SliverChildBuilderDelegate(
+                                          (context, index) {
+                                    final stock = data.candidates[index];
+                                    final selected = comparison.selectedSymbols
+                                        .contains(stock.symbol);
+                                    final saved =
+                                        watchedSymbols.contains(stock.symbol);
+                                    return Padding(
+                                        padding:
+                                            const EdgeInsets.only(bottom: 12),
+                                        child: _StockRow(
+                                            stock: stock,
+                                            watchlistAction: signedIn
+                                                ? WatchlistButton(
+                                                    symbol: stock.symbol,
+                                                    saved: saved,
+                                                    pending: _updatingSymbol ==
+                                                        stock.symbol,
+                                                    onPressed: _updatingSymbol !=
+                                                                null ||
+                                                            watchlist
+                                                                .isLoading ||
+                                                            watchlist.hasError
+                                                        ? null
+                                                        : () => _setWatched(
+                                                            stock.symbol,
+                                                            watched: !saved),
+                                                  )
+                                                : null,
+                                            selected: selected,
+                                            canSelect:
+                                                selected || comparison.canAdd,
+                                            onCompare: () => ref
+                                                .read(
+                                                    comparisonProvider.notifier)
+                                                .toggleSymbol(stock.symbol),
+                                            onOpen: () => context.pushNamed(
+                                                    'tickerDetail',
+                                                    pathParameters: {
+                                                      'symbol': stock.symbol
+                                                    })));
+                                  }, childCount: data.candidates.length)));
+                            }),
+                        SliverPadding(
+                            padding: EdgeInsets.fromLTRB(inset, 12, inset, 36),
+                            sliver: SliverToBoxAdapter(
+                                child: Text(
+                                    'For informational purposes only. Scores reflect technical signals, not future performance.',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall))),
+                      ]);
+                }))),
+        if (!_showWatchlist && comparison.selectedSymbols.isNotEmpty)
+          _ComparisonTray(comparison: comparison),
+      ]),
     );
   }
 }
 
-// ── Market overview card ───────────────────────────────────────────────────
+class _ToolbarLabel extends StatelessWidget {
+  const _ToolbarLabel({required this.label, required this.icon});
+  final String label;
+  final IconData icon;
+  @override
+  Widget build(BuildContext context) => Container(
+      constraints: const BoxConstraints(minHeight: 48),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surface,
+          border:
+              Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+          borderRadius: BorderRadius.circular(12)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, size: 18),
+        const SizedBox(width: 10),
+        Flexible(child: Text(label)),
+        const SizedBox(width: 10),
+        const Icon(Icons.expand_more_rounded, size: 18),
+      ]));
+}
 
-class _MarketOverviewCard extends StatelessWidget {
-  const _MarketOverviewCard({required this.overview});
+class _MarketOverview extends StatelessWidget {
+  const _MarketOverview({required this.overview});
   final MarketOverview overview;
 
   @override
   Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-    final colorScheme = Theme.of(context).colorScheme;
-    final bench = overview.benchmark;
-
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: colorScheme.outlineVariant, width: 1),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text('Market Overview',
-                  style: textTheme.titleMedium
-                      ?.copyWith(fontWeight: FontWeight.w700)),
-              AsOfStatusChip(
-                timestamp: bench?.dataTimestamp ?? overview.lastScanAt,
-                isDemoMode: overview.isDemoMode,
-                isStale: overview.dataFreshness == 'stale',
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          // Benchmark row
-          if (bench != null) ...[
-            Row(
+    final benchmark = overview.benchmark;
+    return InvestmentPanel(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      InvestmentHeading('Market overview',
+          trailing: AsOfStatusChip(
+              timestamp: benchmark?.dataTimestamp ?? overview.lastScanAt,
+              isDemoMode: overview.isDemoMode,
+              isStale: overview.dataFreshness == 'stale')),
+      const SizedBox(height: 24),
+      SizedBox(
+          width: double.infinity,
+          child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 48,
+              runSpacing: 24,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(bench.name,
-                          style: textTheme.bodySmall?.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: colorScheme.onSurfaceVariant)),
-                      const SizedBox(height: 4),
-                      bench.latestValue != null
-                          ? Text(
-                              NumberFormat('#,##,##0.00').format(bench.latestValue),
-                              style: TextStyle(
-                                  fontSize: 22,
-                                  fontWeight: FontWeight.w800,
-                                  color: colorScheme.onSurface,
-                                  fontFeatures: AppColors.tabularFigures),
-                            )
-                          : const DataUnavailableChip(),
-                    ],
-                  ),
-                ),
-                if (bench.changePct != null)
+                InvestmentMetric(
+                    benchmark?.name ?? 'Benchmark',
+                    benchmark?.latestValue == null
+                        ? 'Not available'
+                        : NumberFormat('#,##0.00')
+                            .format(benchmark!.latestValue),
+                    large: true),
+                if (benchmark?.changePct != null)
                   PriceChangeWidget(
-                    changePct: bench.changePct,
-                    period: bench.changePeriod,
-                    fontSize: 15,
-                  ),
-              ],
-            ),
-            const Divider(height: 24),
-          ],
-          // Stats row
-          Row(
-            children: [
-              _StatCell(
-                  label: 'Analysed',
-                  value: '${overview.candidatesAnalyzed}'),
-              _StatCell(
-                  label: 'With Score',
-                  value: '${overview.candidatesWithScores}'),
-              _StatCell(
-                  label: 'Market Regime',
-                  value: overview.marketRegimeAvailable
-                      ? (overview.marketRegime ?? 'N/A')
-                      : 'Not assessed'),
-            ],
-          ),
-          if (overview.lastScanAt != null) ...[
-            const SizedBox(height: 10),
-            Text(
-              'Last updated: ${formatTimestamp(overview.lastScanAt)}',
-              style: textTheme.bodySmall
-                  ?.copyWith(color: colorScheme.onSurfaceVariant),
-            ),
-          ],
-          // Warnings
-          for (final w in overview.warnings.take(2))
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Row(
-                children: [
-                  Icon(Icons.info_outline_rounded,
-                      size: 14, color: Colors.orange.shade700),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(w,
-                        style: TextStyle(
-                            fontSize: 11, color: Colors.orange.shade700)),
-                  ),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
+                      changePct: benchmark!.changePct,
+                      period: benchmark.changePeriod,
+                      fontSize: 15),
+                InvestmentMetric(
+                    'Stocks analysed', '${overview.candidatesAnalyzed}'),
+                InvestmentMetric(
+                    'With a score', '${overview.candidatesWithScores}'),
+                InvestmentMetric(
+                    'Market regime',
+                    overview.marketRegimeAvailable
+                        ? overview.marketRegime ?? 'Not assessed'
+                        : 'Not assessed'),
+              ])),
+      for (final note in overview.warnings) ...[
+        const SizedBox(height: 14),
+        Text(note, style: Theme.of(context).textTheme.bodySmall),
+      ],
+    ]));
   }
 }
 
-class _StatCell extends StatelessWidget {
-  const _StatCell({required this.label, required this.value});
-  final String label;
-  final String value;
+class _StockRow extends StatelessWidget {
+  const _StockRow(
+      {required this.stock,
+      required this.selected,
+      required this.canSelect,
+      required this.onCompare,
+      required this.onOpen,
+      this.watchlistAction});
+  final CandidateSummary stock;
+  final bool selected, canSelect;
+  final VoidCallback onCompare, onOpen;
+  final Widget? watchlistAction;
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Expanded(
-      child: Column(
-        children: [
-          Text(value,
-              style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  color: colorScheme.onSurface,
-                  fontFeatures: AppColors.tabularFigures)),
-          const SizedBox(height: 2),
-          Text(label,
-              style: TextStyle(
-                  fontSize: 10,
-                  color: colorScheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w500)),
-        ],
-      ),
-    );
-  }
-}
-
-// ── Candidate card ─────────────────────────────────────────────────────────
-
-class _CandidateCard extends StatelessWidget {
-  const _CandidateCard({
-    required this.candidate,
-    required this.isSelected,
-    required this.onTap,
-    required this.onToggleCompare,
-    required this.canAddMore,
-  });
-  final CandidateSummary candidate;
-  final bool isSelected;
-  final VoidCallback onTap;
-  final VoidCallback onToggleCompare;
-  final bool canAddMore;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = candidate;
-    final textTheme = Theme.of(context).textTheme;
-    final colorScheme = Theme.of(context).colorScheme;
-    final borderColor =
-        isSelected ? colorScheme.primary : colorScheme.outlineVariant;
-
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: colorScheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: borderColor, width: isSelected ? 2 : 1),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Top row: symbol + name + score + compare toggle
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Symbol badge
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: AppColors.primary.withOpacity(0.06),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    c.symbol.replaceAll('.NS', '').replaceAll('.BO', ''),
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.primary,
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
+    final theme = Theme.of(context);
+    final symbol = stock.symbol.replaceAll('.NS', '').replaceAll('.BO', '');
+    return Material(
+      color: selected
+          ? theme.colorScheme.primary.withValues(alpha: .05)
+          : theme.colorScheme.surface,
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(
+              color: selected
+                  ? theme.colorScheme.primary
+                  : theme.colorScheme.outlineVariant)),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+          onTap: onOpen,
+          child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: LayoutBuilder(builder: (context, bounds) {
+                final identity = Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(c.name,
-                          style: textTheme.titleSmall
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis),
-                      Text('${c.exchange} · ${c.currency}',
-                          style: textTheme.bodySmall
-                              ?.copyWith(color: AppColors.textMuted)),
-                    ],
-                  ),
-                ),
-                // Score gauge
-                OpportunityScoreGauge(score: c.opportunityScore, size: 52),
-              ],
-            ),
-            const SizedBox(height: 12),
-            // Price row
-            Row(
-              children: [
-                if (c.latestPrice != null)
-                  Text(
-                    c.currency == 'INR'
-                        ? '₹${NumberFormat('#,##,##0.00').format(c.latestPrice)}'
-                        : NumberFormat.currency(symbol: '${c.currency} ')
-                            .format(c.latestPrice),
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                      color: colorScheme.onSurface,
-                      fontFeatures: AppColors.tabularFigures,
-                    ),
-                  )
-                else
-                  const DataUnavailableChip(),
-                const SizedBox(width: 10),
-                PriceChangeWidget(
-                  changePct: c.priceChangePct,
-                  period: c.priceChangePeriod,
-                  fontSize: 13,
-                ),
-                const Spacer(),
-                RiskLevelChip(c.riskLevel),
-              ],
-            ),
-            // Sector
-            if (c.sector != null) ...[
-              const SizedBox(height: 6),
-              Text(c.sector!,
-                  style: textTheme.bodySmall
-                      ?.copyWith(color: AppColors.textMuted)),
-            ],
-            // Key signals
-            if (c.keySignals.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 6,
-                runSpacing: 4,
-                children: c.keySignals
-                    .map((s) => Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 3),
+                      Container(
+                          width: 44,
+                          height: 44,
+                          alignment: Alignment.center,
                           decoration: BoxDecoration(
-                            color: AppColors.backgroundLight,
-                            borderRadius: BorderRadius.circular(6),
-                            border:
-                                Border.all(color: AppColors.borderLight),
-                          ),
-                          child: Text(s,
-                              style: const TextStyle(
-                                  fontSize: 10,
-                                  color: AppColors.textSecondary)),
-                        ))
-                    .toList(),
-              ),
-            ],
-            // Bottom row: data quality + compare toggle
-            const SizedBox(height: 10),
-            Row(
+                              color: theme.colorScheme.primary
+                                  .withValues(alpha: .08),
+                              borderRadius: BorderRadius.circular(12)),
+                          child: Text(
+                              symbol.isEmpty
+                                  ? '?'
+                                  : symbol.substring(
+                                      0, symbol.length < 2 ? 1 : 2),
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: theme.colorScheme.primary))),
+                      const SizedBox(width: 14),
+                      Expanded(
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                            Text(stock.name,
+                                style: theme.textTheme.titleMedium
+                                    ?.copyWith(fontWeight: FontWeight.w600)),
+                            const SizedBox(height: 6),
+                            Text(
+                                [
+                                  symbol,
+                                  stock.exchange,
+                                  if (stock.sector != null) stock.sector!
+                                ].where((s) => s.isNotEmpty).join(' · '),
+                                style: theme.textTheme.bodySmall),
+                          ])),
+                      if (watchlistAction != null) watchlistAction!,
+                    ]);
+                final price = Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                          stock.latestPrice == null
+                              ? 'Price unavailable'
+                              : investmentMoney(stock.latestPrice!,
+                                  currency: stock.currency),
+                          style: theme.textTheme.titleLarge?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: AppColors.tabularFigures)),
+                      const SizedBox(height: 8),
+                      PriceChangeWidget(
+                          changePct: stock.priceChangePct,
+                          period: stock.priceChangePeriod),
+                    ]);
+                final score = InvestmentMetric(
+                    'Opportunity score',
+                    stock.opportunityScore == null
+                        ? 'N/A'
+                        : '${stock.opportunityScore!.toStringAsFixed(0)}/100');
+                return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (bounds.maxWidth >= 760)
+                        Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(flex: 5, child: identity),
+                              const SizedBox(width: 24),
+                              Expanded(flex: 3, child: price),
+                              const SizedBox(width: 24),
+                              Expanded(flex: 2, child: score),
+                            ])
+                      else ...[
+                        identity,
+                        const SizedBox(height: 24),
+                        Wrap(
+                            spacing: 32,
+                            runSpacing: 18,
+                            children: [price, score]),
+                      ],
+                      if (stock.keySignals.isNotEmpty) ...[
+                        const SizedBox(height: 18),
+                        Text(stock.keySignals.join(' · '),
+                            style: theme.textTheme.bodyMedium
+                                ?.copyWith(height: 1.5)),
+                      ],
+                      for (final warning in stock.warnings) ...[
+                        const SizedBox(height: 8),
+                        Text(warning, style: theme.textTheme.bodySmall),
+                      ],
+                      const SizedBox(height: 16),
+                      SizedBox(
+                          width: double.infinity,
+                          child: Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              spacing: 18,
+                              runSpacing: 12,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Wrap(
+                                    spacing: 10,
+                                    runSpacing: 8,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      RiskLevelChip(stock.riskLevel),
+                                      InvestmentTag(switch (stock.dataQuality) {
+                                        'good' => 'Data complete',
+                                        'partial' => 'Partial data',
+                                        'stale' => 'Stale data',
+                                        _ => 'Data unavailable',
+                                      }),
+                                    ]),
+                                OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                        minimumSize: const Size(48, 48),
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 16)),
+                                    onPressed: canSelect ? onCompare : null,
+                                    icon: Icon(
+                                        selected
+                                            ? Icons.check_rounded
+                                            : Icons.add_rounded,
+                                        size: 16),
+                                    label: Text(selected
+                                        ? 'Selected'
+                                        : canSelect
+                                            ? 'Compare'
+                                            : '3 selected')),
+                              ])),
+                    ]);
+              }))),
+    );
+  }
+}
+
+class _ComparisonTray extends ConsumerWidget {
+  const _ComparisonTray({required this.comparison});
+  final ComparisonState comparison;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => Material(
+      color: Theme.of(context).colorScheme.surface,
+      child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+          decoration: BoxDecoration(
+              border: Border(
+                  top: BorderSide(
+                      color: Theme.of(context).colorScheme.outlineVariant))),
+          child: Wrap(
+              spacing: 20,
+              runSpacing: 12,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                DataQualityBadge(c.dataQuality),
-                const Spacer(),
-                // Compare toggle
-                if (canAddMore || isSelected)
-                  GestureDetector(
-                    onTap: onToggleCompare,
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 150),
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: isSelected
-                            ? AppColors.primary
-                            : Colors.transparent,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: isSelected
-                              ? AppColors.primary
-                              : Colors.grey.shade300,
-                        ),
-                      ),
-                      child: Text(
-                        isSelected ? '✓ Selected' : '+ Compare',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: isSelected ? Colors.white : AppColors.textMuted,
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ── Skeleton loaders ────────────────────────────────────────────────────────
-
-class _OverviewSkeleton extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 130,
-      decoration: BoxDecoration(
-        color: AppColors.surfaceSubtle,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: const Center(
-        child: CircularProgressIndicator(
-            strokeWidth: 2, color: AppColors.primary),
-      ),
-    );
-  }
-}
-
-class _OverviewErrorCard extends StatelessWidget {
-  const _OverviewErrorCard({required this.onRetry});
-  final VoidCallback onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: AppColors.errorSubtle,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppColors.error.withOpacity(0.2)),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.warning_amber_rounded,
-              color: AppColors.error, size: 24),
-          const SizedBox(width: 12),
-          const Expanded(
-            child: Text(
-              'Could not load market overview.',
-              style: TextStyle(color: AppColors.error, fontSize: 14),
-            ),
-          ),
-          TextButton(
-            onPressed: onRetry,
-            child: const Text('Retry'),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _CandidateSkeleton extends StatelessWidget {
-  const _CandidateSkeleton();
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-      child: Container(
-        height: 140,
-        decoration: BoxDecoration(
-          color: AppColors.surfaceSubtle,
-          borderRadius: BorderRadius.circular(16),
-        ),
-      ),
-    );
-  }
-}
-
-// ── Filter chip helper ─────────────────────────────────────────────────────
-
-class _FilterChip extends StatelessWidget {
-  const _FilterChip({
-    required this.label,
-    required this.active,
-    required this.onTap,
-  });
-  final String label;
-  final bool active;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          color: active
-              ? Theme.of(context).colorScheme.primaryContainer
-              : Theme.of(context).colorScheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: active
-                ? Theme.of(context).colorScheme.primary
-                : Theme.of(context).colorScheme.outlineVariant,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: active ? AppColors.primary : AppColors.textSecondary,
-              ),
-            ),
-            const SizedBox(width: 4),
-            Icon(Icons.keyboard_arrow_down_rounded,
-                size: 14,
-                color: active ? AppColors.primary : AppColors.textMuted),
-          ],
-        ),
-      ),
-    );
-  }
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(
+                      comparison.canCompare
+                          ? 'Your comparison shortlist'
+                          : 'Select one more stock to compare',
+                      style: Theme.of(context).textTheme.titleSmall),
+                  const SizedBox(height: 8),
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    for (final symbol in comparison.selectedSymbols)
+                      InputChip(
+                          label: Text(symbol),
+                          deleteButtonTooltipMessage: 'Remove $symbol',
+                          onDeleted: () => ref
+                              .read(comparisonProvider.notifier)
+                              .toggleSymbol(symbol)),
+                  ]),
+                ]),
+                FilledButton.icon(
+                    onPressed: comparison.canCompare
+                        ? () => context.pushNamed('tickerComparison')
+                        : null,
+                    icon: const Icon(Icons.compare_arrows_rounded, size: 18),
+                    label: Text(
+                        'Compare (${comparison.selectedSymbols.length}/3)')),
+              ])));
 }

@@ -207,17 +207,20 @@ class _CumulativeOverviewState extends State<_CumulativeOverview> {
     final breakdown = DashboardPanel(
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        crossAxisAlignment: CrossAxisAlignment.baseline,
-        textBaseline: TextBaseline.alphabetic,
+      Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 16,
+        runSpacing: 8,
         children: [
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text('Expenses',
-                  style: theme.textTheme.titleLarge
-                      ?.copyWith(fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: -0.4)),
+                  style: theme.textTheme.titleLarge?.copyWith(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.4)),
               if (_selectedMonth != null) ...[
                 const SizedBox(height: 2),
                 Text(
@@ -292,10 +295,11 @@ class _CumulativeOverviewState extends State<_CumulativeOverview> {
       const SizedBox(height: 28),
       LayoutBuilder(builder: (context, constraints) {
         if (constraints.maxWidth < 960 ||
-            MediaQuery.textScalerOf(context).scale(14) > 22)
+            MediaQuery.textScalerOf(context).scale(14) > 22) {
           return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [trend, const SizedBox(height: 20), breakdown]);
+        }
         return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(flex: 6, child: trend),
           const SizedBox(width: 20),
@@ -322,7 +326,7 @@ class _CumulativeOverviewState extends State<_CumulativeOverview> {
             ]);
             final review =
                 _ReviewCount(count: report.transactionsNeedingReview);
-            if (constraints.maxWidth < 700)
+            if (constraints.maxWidth < 700) {
               return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -332,6 +336,7 @@ class _CumulativeOverviewState extends State<_CumulativeOverview> {
                     const SizedBox(height: 24),
                     review
                   ]);
+            }
             return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Expanded(flex: 6, child: coverage),
               const SizedBox(width: 40),

@@ -1277,6 +1277,8 @@ def parse_document(
     fallback_table_settings: dict | None = None,
     ocr_dpi: int = OCR_DEFAULT_DPI,
     image_output_dir: str | None = None,
+    *,
+    fill_merged_cells: bool = True,
 ) -> ParsedDocument:
     """Parse a PDF document into a structured representation of its content.
 
@@ -1295,6 +1297,8 @@ def parse_document(
         ocr_dpi: Resolution for OCR rasterization (default 200).
         image_output_dir: Directory to save extracted content images.
             If None, images are detected but not saved to disk.
+        fill_merged_cells: Apply the merged-cell heuristic to text tables.
+            Disable it when blank cells carry meaning, as in bank statements.
 
     Returns:
         A ``ParsedDocument`` with structured content blocks for each page
@@ -1363,6 +1367,7 @@ def parse_document(
                 fallback_table_settings=fallback_table_settings,
                 ocr_dpi=ocr_dpi,
                 image_output_dir=image_output_dir,
+                fill_merged_cells=fill_merged_cells,
             )
             document.pages.append(parsed_page)
 
@@ -1407,6 +1412,7 @@ def _process_single_page(
     fallback_table_settings: dict | None,
     ocr_dpi: int,
     image_output_dir: str | None,
+    fill_merged_cells: bool,
 ) -> ParsedPage:
     """Process a single page and return a ParsedPage with ordered blocks."""
     fitz_page = fitz_doc[page_index]
@@ -1444,8 +1450,10 @@ def _process_single_page(
         rows = raw_table["rows"]
         bbox = raw_table.get("bbox")
 
-        # Forward-fill merged cells
-        filled_rows = _forward_fill_merged_cells(rows)
+        filled_rows = (
+            _forward_fill_merged_cells(rows) if fill_merged_cells else
+            [[str(cell).strip() if cell is not None else "" for cell in row] for row in rows]
+        )
 
         if not filled_rows:
             continue

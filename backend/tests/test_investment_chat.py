@@ -239,3 +239,38 @@ async def test_api_and_chat_agent_share_cache_and_offload_sync_work(market_resul
     assert from_api.json() == from_agent
     assert len(worker_threads) == 1
     assert worker_threads[0] != loop_thread
+
+
+@pytest.mark.anyio
+async def test_recommendations_cache_follows_market_snapshot(market_result, monkeypatch):
+    from app.services import personalized_recommendations_service as service
+
+    owner = str(ObjectId())
+    scan = {"candidates": [], "completed_at": "2026-11-19T08:00:00+00:00"}
+    monkeypatch.setattr(service, "get_current_risk_profile", AsyncMock(return_value=None))
+    monkeypatch.setattr(service, "get_monthly_summaries", AsyncMock(return_value=[]))
+    monkeypatch.setattr(service, "get_latest_scan_snapshot", AsyncMock(return_value=scan))
+    monkeypatch.setattr(
+        service, "get_market_data_provider",
+        lambda: SimpleNamespace(get_history=lambda *args: ([], "INR")),
+    )
+    generate = MagicMock(
+        side_effect=lambda **kwargs: dict(deepcopy(market_result), user_id=kwargs["user_id"]),
+    )
+    monkeypatch.setattr(service, "generate_recommendations", generate)
+
+    old = await service.get_personalized_recommendations(owner)
+    assert await service.get_personalized_recommendations(owner) == old
+    assert generate.call_count == 1
+
+    scan["is_stale"] = True
+    stale = await service.get_personalized_recommendations(owner)
+    assert stale["is_stale"] is True
+    assert stale["scan_completed_at"] == old["scan_completed_at"]
+    assert generate.call_count == 2
+
+    scan.update(completed_at="2026-11-20T08:00:00+00:00", is_stale=False)
+    updated = await service.get_personalized_recommendations(owner)
+    assert updated["scan_completed_at"] == scan["completed_at"]
+    assert updated["is_stale"] is False
+    assert generate.call_count == 3

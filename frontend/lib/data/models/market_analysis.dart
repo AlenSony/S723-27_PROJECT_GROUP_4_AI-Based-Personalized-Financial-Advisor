@@ -155,6 +155,22 @@ class CandidateSummary {
   }
 }
 
+class WatchlistResponse {
+  const WatchlistResponse({this.stocks = const [], this.isDemoMode = false});
+
+  final List<CandidateSummary> stocks;
+  final bool isDemoMode;
+
+  factory WatchlistResponse.fromJson(Map<String, dynamic> json) =>
+      WatchlistResponse(
+        stocks: (json['stocks'] as List<dynamic>)
+            .map((item) =>
+                CandidateSummary.fromJson(item as Map<String, dynamic>))
+            .toList(),
+        isDemoMode: json['is_demo_mode'] as bool? ?? false,
+      );
+}
+
 class CandidateListResponse {
   final List<CandidateSummary> candidates;
   final int total;

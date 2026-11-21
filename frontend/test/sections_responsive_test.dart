@@ -14,6 +14,8 @@ import 'package:frontend/features/profile/providers/category_transactions_provid
 import 'package:frontend/features/profile/screens/profile_screen.dart';
 import 'package:frontend/features/risk_profile/providers/risk_profile_provider.dart';
 import 'dashboard_reorganization_test.dart' as fixture;
+import 'support/investment_plan_fixtures.dart';
+import 'package:frontend/features/investments/providers/investment_plan_provider.dart';
 
 void main() {
   for (final screen in <Widget>[
@@ -32,6 +34,8 @@ void main() {
           authProvider.overrideWith((ref) => fixture.TestAuth()),
           recommendationsProvider.overrideWith(
               (ref) async => PersonalizedRecommendationResponse.fromJson({})),
+          investmentPlanRepositoryProvider
+              .overrideWithValue(MemoryPlanRepository()),
           loanCapacityProvider.overrideWith((ref) async => null),
           schemeCatalogueProvider.overrideWith(
               (ref, type) async => SchemeRecommendationResponse.fromJson({

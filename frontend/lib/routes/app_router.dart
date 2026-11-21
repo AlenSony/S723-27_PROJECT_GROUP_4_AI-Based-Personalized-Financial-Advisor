@@ -93,7 +93,10 @@ final routerProvider = Provider<GoRouter>((ref) {
             GoRoute(
               path: '/analysis',
               name: 'analysis',
-              builder: (context, state) => const AnalysisScreen(),
+              builder: (context, state) => AnalysisScreen(
+                key: ValueKey((state.uri.queryParameters['tab'], state.uri.queryParameters['alert'])),
+                initialWatchlist: state.uri.queryParameters['tab'] == 'watchlist',
+              ),
             ),
             GoRoute(
               path: '/analysis/compare',

@@ -118,6 +118,7 @@ class StatementParser:
             password=self.password,
             table_settings=table_settings,
             fallback_table_settings=fallback_settings,
+            fill_merged_cells=False,
         )
 
         self._total_pages = parsed_doc.page_count
@@ -218,9 +219,8 @@ class StatementParser:
     ) -> tuple[list[dict], ColumnMap | None]:
         """Process a single TableBlock and return transactions.
 
-        The TableBlock's rows are already merged (multi-page), forward-filled
-        (merged cells), and structured as list[list[str]] — no need to redo
-        that logic here.
+        A TableBlock can contain multiple pages. Blank cells are preserved
+        so that a missing withdrawal or deposit remains zero.
 
         Returns:
             Tuple of (transactions, column_map).

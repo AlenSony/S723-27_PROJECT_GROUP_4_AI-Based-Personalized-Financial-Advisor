@@ -45,6 +45,7 @@ _COLUMN_SYNONYMS: dict[str, str] = {
     "txn details": "description",
     # Debit / withdrawal
     "withdrawal": "debit",
+    "withdrawals": "debit",
     "withdrawal amt": "debit",
     "withdrawal amount": "debit",
     "debit": "debit",
@@ -55,6 +56,7 @@ _COLUMN_SYNONYMS: dict[str, str] = {
     "dr amount": "debit",
     # Credit / deposit
     "deposit": "credit",
+    "deposits": "credit",
     "deposit amt": "credit",
     "deposit amount": "credit",
     "credit": "credit",
@@ -79,6 +81,7 @@ _COLUMN_SYNONYMS: dict[str, str] = {
     "chq/ref no": "reference",
     "chq no": "reference",
     "cheque no": "reference",
+    "cheque details": "reference",
     "ref no": "reference",
     "ref no.": "reference",
     "reference": "reference",
@@ -158,6 +161,36 @@ def _score_header_row(row: list[str | None]) -> int:
     return score
 
 
+def _recover_clipped_amount_headers(header: list[str | None], col_map: ColumnMap) -> None:
+    """Recover the separate amount columns in a clipped serial-number ledger.
+
+    A narrow PDF column can split "Withdrawals" at its edge. Its trailing
+    characters may be interleaved with the next cell's "Deposits" label.
+    Require the surrounding ledger headers and both recognizable labels.
+    """
+    balance = col_map.get("balance")
+    if (
+        balance < 5
+        or balance + 2 != len(header)
+        or _normalize_header(header[0]) not in {"sl no", "sl. no", "sl. no."}
+        or col_map.get("transaction_date") != 1
+        or col_map.get("value_date") != 2
+        or col_map.get("description") != 3
+        or col_map.get("dr_cr") != balance + 1
+    ):
+        return
+
+    debit, credit = balance - 2, balance - 1
+    if col_map.get("debit", debit) != debit or col_map.get("credit", credit) != credit:
+        return
+    withdrawal_label = _normalize_header(header[debit])
+    deposit_label = _normalize_header(header[credit])
+    if re.fullmatch(r"withdraw(?:al|als)?", withdrawal_label) and re.fullmatch(
+        r"[a-z]{0,2}d[a-z]{0,2}eposits?", deposit_label
+    ):
+        col_map.mapping.update(debit=debit, credit=credit)
+
+
 def detect_header(rows: list[list[str | None]]) -> ColumnMap:
     """Detect the header row and build a column mapping.
 
@@ -231,6 +264,8 @@ def detect_header(rows: list[list[str | None]]) -> ColumnMap:
                 if role not in col_map.mapping:
                     col_map.mapping[role] = col_idx
                 break
+
+    _recover_clipped_amount_headers(header_row, col_map)
 
     # Determine debit/credit mode
     if "debit" in col_map.mapping and "credit" in col_map.mapping:
