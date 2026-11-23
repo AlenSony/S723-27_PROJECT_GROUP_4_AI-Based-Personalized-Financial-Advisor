@@ -3,6 +3,7 @@
 /// Used in bar charts and month detail cards to make it obvious that a
 /// month's totals are incomplete because the statement started or ended
 /// mid-month.
+library;
 import 'package:flutter/material.dart';
 
 class PartialMonthBadge extends StatelessWidget {

@@ -1,9 +1,12 @@
 // Handles HTTP requests to the backend API.
 import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../constants/api_endpoints.dart';
 import '../storage/secure_storage.dart';
 import 'api_exceptions.dart';
+
+final apiClientProvider = Provider<ApiClient>((ref) => ApiClient.instance);
 
 class ApiClient {
   ApiClient._()
@@ -36,14 +39,41 @@ class ApiClient {
   }
 
   /// POST request with JSON body. Returns the decoded response body.
-  Future<Map<String, dynamic>> post(String path, {Map<String, dynamic>? data}) async {
+  Future<Map<String, dynamic>> post(String path,
+      {Map<String, dynamic>? data, Duration? receiveTimeout}) async {
     try {
       final response = await _dio.post<Map<String, dynamic>>(
+        path,
+        data: data,
+        options: Options(
+          headers: {'Content-Type': 'application/json'},
+          receiveTimeout: receiveTimeout,
+        ),
+      );
+      return response.data ?? {};
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  /// PATCH request with JSON body. Returns the decoded response body.
+  Future<Map<String, dynamic>> patch(String path,
+      {Map<String, dynamic>? data}) async {
+    try {
+      final response = await _dio.patch<Map<String, dynamic>>(
         path,
         data: data,
         options: Options(headers: {'Content-Type': 'application/json'}),
       );
       return response.data ?? {};
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<void> delete(String path, {Map<String, dynamic>? data}) async {
+    try {
+      await _dio.delete<void>(path, data: data);
     } on DioException catch (e) {
       throw _mapError(e);
     }
@@ -100,24 +130,34 @@ class ApiClient {
         final status = e.response?.statusCode;
         final detail = _extractDetail(e.response?.data);
         if (status == 401) {
-          return ServerException(detail ?? 'Invalid credentials. Please try again.', statusCode: status);
+          return ServerException(
+              detail ?? 'Invalid credentials. Please try again.',
+              statusCode: status);
         }
         if (status == 403) {
-          return ServerException(detail ?? 'Access denied.', statusCode: status);
+          return ServerException(detail ?? 'Access denied.',
+              statusCode: status);
         }
         if (status == 413) {
-          return ServerException('The file is too large to upload.', statusCode: status);
+          return ServerException('The file is too large to upload.',
+              statusCode: status);
         }
         if (status == 400) {
-          return ServerException(detail ?? 'Invalid request. Please check the file and try again.', statusCode: status);
+          return ServerException(
+              detail ?? 'Invalid request. Please check the file and try again.',
+              statusCode: status);
         }
         if (status == 409) {
-          return ServerException(detail ?? 'Request conflict. Please try again.', statusCode: status);
+          return ServerException(
+              detail ?? 'Request conflict. Please try again.',
+              statusCode: status);
         }
         if (status != null && status >= 500) {
-          return ServerException('Server error. Please try again later.', statusCode: status);
+          return ServerException('Server error. Please try again later.',
+              statusCode: status);
         }
-        return ServerException(detail ?? 'An unexpected error occurred.', statusCode: status);
+        return ServerException(detail ?? 'An unexpected error occurred.',
+            statusCode: status);
       default:
         return ApiException(e.message ?? 'An unexpected error occurred.');
     }
@@ -138,7 +178,8 @@ class _LoggingInterceptor extends Interceptor {
   void onError(DioException err, ErrorInterceptorHandler handler) {
     // In a production build this would send to a crash reporter.
     // ignore: avoid_print
-    print('[ApiClient] ${err.requestOptions.method} ${err.requestOptions.uri} → ${err.type}: ${err.message}');
+    print(
+        '[ApiClient] ${err.requestOptions.method} ${err.requestOptions.uri} → ${err.type}: ${err.message}');
     handler.next(err);
   }
 }
@@ -147,7 +188,8 @@ class _LoggingInterceptor extends Interceptor {
 
 class _AuthInterceptor extends Interceptor {
   @override
-  Future<void> onRequest(RequestOptions options, RequestInterceptorHandler handler) async {
+  Future<void> onRequest(
+      RequestOptions options, RequestInterceptorHandler handler) async {
     final token = await SecureStorage.getToken();
     if (token != null && token.isNotEmpty) {
       options.headers['Authorization'] = 'Bearer $token';

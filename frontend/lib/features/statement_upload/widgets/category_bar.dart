@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/theme/category_colors.dart';
+import '../../../core/utils/currency_format.dart';
 
 class CategoryBar extends StatelessWidget {
   const CategoryBar({
@@ -25,10 +25,7 @@ class CategoryBar extends StatelessWidget {
     final catColor = CategoryColors.forCategory(category);
 
     final barFraction = maxTotal > 0 ? (total / maxTotal).clamp(0.0, 1.0) : 0.0;
-    final amountStr = NumberFormat.currency(
-      symbol: '₹',
-      decimalDigits: 0,
-    ).format(total);
+    final amountStr = formatINR(total);
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),

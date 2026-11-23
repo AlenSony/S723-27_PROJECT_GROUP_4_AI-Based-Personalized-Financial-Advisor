@@ -22,7 +22,7 @@ class StatementUploadScreen extends ConsumerWidget {
         if (didPop) notifier.reset();
       },
       child: Scaffold(
-        backgroundColor: Colors.grey.shade50, // Clean light background
+        backgroundColor: AppColors.backgroundLight, // Clean light background
         appBar: AppBar(
           title: Text(
             'Upload Statement',
@@ -36,7 +36,8 @@ class StatementUploadScreen extends ConsumerWidget {
           backgroundColor: Colors.transparent,
           surfaceTintColor: Colors.transparent,
           leading: IconButton(
-            icon: Icon(Icons.arrow_back_ios_new_rounded, size: 20, color: Colors.grey.shade700),
+            icon: Icon(Icons.arrow_back_ios_new_rounded,
+                size: 20, color: Colors.grey.shade700),
             onPressed: () {
               if (context.canPop()) {
                 context.pop();
@@ -54,7 +55,10 @@ class StatementUploadScreen extends ConsumerWidget {
           ),
           child: switch (state) {
             Idle() || FileSelected() => const _IdleBody(key: ValueKey('idle')),
-            Uploading() || Processing() => const ProcessingIndicator(key: ValueKey('processing')),
+            Uploading() => const ProcessingIndicator(
+                key: ValueKey('processing'), uploading: true),
+            Processing() =>
+              const ProcessingIndicator(key: ValueKey('processing')),
             Success(:final result) => CategoryBreakdownView(
                 key: const ValueKey('success'),
                 result: result,
@@ -107,7 +111,7 @@ class _IdleBody extends StatelessWidget {
               Text(
                 'Upload your PDF or CSV bank statement to generate a comprehensive cash flow breakdown and financial advice.',
                 style: textTheme.bodyMedium?.copyWith(
-                  color: Colors.grey.shade600,
+                  color: AppColors.textSecondaryLight,
                   height: 1.5,
                   fontSize: 15,
                 ),
@@ -126,13 +130,13 @@ class _IdleBody extends StatelessWidget {
                   Icon(
                     Icons.shield_outlined,
                     size: 16,
-                    color: Colors.grey.shade500,
+                    color: AppColors.textMuted,
                   ),
                   const SizedBox(width: 8),
                   Text(
                     'Bank-grade encrypted • In-memory processing • Never shared',
                     style: textTheme.bodySmall?.copyWith(
-                      color: Colors.grey.shade500,
+                      color: AppColors.textMuted,
                       fontWeight: FontWeight.w500,
                       fontSize: 12,
                     ),
@@ -175,12 +179,12 @@ class _FailureBody extends StatelessWidget {
               borderRadius: BorderRadius.circular(24),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(0.03),
+                  color: Colors.black.withValues(alpha: 0.03),
                   blurRadius: 20,
                   offset: const Offset(0, 10),
                 ),
               ],
-              border: Border.all(color: Colors.grey.shade100, width: 1.5),
+              border: Border.all(color: AppColors.surfaceSubtle, width: 1.5),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -190,7 +194,7 @@ class _FailureBody extends StatelessWidget {
                   width: 72,
                   height: 72,
                   decoration: BoxDecoration(
-                    color: AppColors.error.withOpacity(0.1),
+                    color: AppColors.error.withValues(alpha: 0.1),
                     shape: BoxShape.circle,
                   ),
                   child: Center(
@@ -227,7 +231,7 @@ class _FailureBody extends StatelessWidget {
                 Text(
                   message,
                   style: textTheme.bodyMedium?.copyWith(
-                    color: Colors.grey.shade600,
+                    color: AppColors.textSecondaryLight,
                     height: 1.5,
                     fontSize: 15,
                   ),

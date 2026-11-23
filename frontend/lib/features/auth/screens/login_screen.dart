@@ -39,27 +39,20 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final authState = ref.watch(authProvider);
     final isLoading = authState is AuthAuthenticating;
 
-    // Listen for successful login and route to profile.
-    ref.listen<AuthState>(authProvider, (previous, next) {
-      if (next is AuthAuthenticated) {
-        context.go('/profile');
-      }
-    });
-
     final textTheme = Theme.of(context).textTheme;
 
     // Shared input decoration for a modern, clean look
     final inputDecoration = InputDecoration(
       filled: true,
-      fillColor: Colors.grey.shade50,
+      fillColor: AppColors.backgroundLight,
       contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),
-        borderSide: BorderSide(color: Colors.grey.shade200),
+        borderSide: BorderSide(color: AppColors.borderLight),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),
-        borderSide: BorderSide(color: Colors.grey.shade200),
+        borderSide: BorderSide(color: AppColors.borderLight),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),
@@ -67,17 +60,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),
-        borderSide: BorderSide(color: AppColors.error.withOpacity(0.5)),
+        borderSide: BorderSide(color: AppColors.error.withValues(alpha: 0.5)),
       ),
       // Default label color when inactive
-      labelStyle: TextStyle(color: Colors.grey.shade600, fontSize: 14),
+      labelStyle: TextStyle(color: AppColors.textSecondaryLight, fontSize: 14),
       // Color when the text field is ACTIVE
       floatingLabelStyle: const TextStyle(
-        color: AppColors.primary, 
-        fontSize: 14, 
+        color: AppColors.primary,
+        fontSize: 14,
         fontWeight: FontWeight.w600,
       ),
-      hintStyle: TextStyle(color: Colors.grey.shade400, fontSize: 14),
+      hintStyle: TextStyle(color: AppColors.textMuted, fontSize: 14),
     );
 
     return Scaffold(
@@ -100,7 +93,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         width: 64,
                         height: 64,
                         decoration: BoxDecoration(
-                          color: AppColors.primary.withOpacity(0.1),
+                          color: AppColors.primary.withValues(alpha: 0.1),
                           shape: BoxShape.circle,
                         ),
                         child: Center(
@@ -151,7 +144,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           color: AppColors.errorSubtle,
                           borderRadius: BorderRadius.circular(16),
                           border: Border.all(
-                            color: AppColors.error.withOpacity(0.1),
+                            color: AppColors.error.withValues(alpha: 0.1),
                           ),
                         ),
                         child: Row(
@@ -187,11 +180,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w500,
-                        color: WidgetStateColor.resolveWith((Set<WidgetState> states) {
+                        color: WidgetStateColor.resolveWith(
+                            (Set<WidgetState> states) {
                           if (states.contains(WidgetState.focused)) {
-                            return AppColors.primary; // Text color when typing/active
+                            return AppColors
+                                .primary; // Text color when typing/active
                           }
-                          return AppColors.textPrimaryLight; // Text color when inactive
+                          return AppColors
+                              .textPrimaryLight; // Text color when inactive
                         }),
                       ),
                       decoration: inputDecoration.copyWith(
@@ -200,7 +196,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         prefixIcon: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           child: Icon(Icons.mail_outline_rounded,
-                              size: 22, color: Colors.grey.shade500),
+                              size: 22, color: AppColors.textMuted),
                         ),
                       ),
                       validator: (value) {
@@ -226,11 +222,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w500,
-                        color: WidgetStateColor.resolveWith((Set<WidgetState> states) {
+                        color: WidgetStateColor.resolveWith(
+                            (Set<WidgetState> states) {
                           if (states.contains(WidgetState.focused)) {
-                            return AppColors.primary; // Text color when typing/active
+                            return AppColors
+                                .primary; // Text color when typing/active
                           }
-                          return AppColors.textPrimaryLight; // Text color when inactive
+                          return AppColors
+                              .textPrimaryLight; // Text color when inactive
                         }),
                       ),
                       decoration: inputDecoration.copyWith(
@@ -239,7 +238,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         prefixIcon: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           child: Icon(Icons.lock_outline_rounded,
-                              size: 22, color: Colors.grey.shade500),
+                              size: 22, color: AppColors.textMuted),
                         ),
                         suffixIcon: Padding(
                           padding: const EdgeInsets.only(right: 8),
@@ -249,7 +248,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   ? Icons.visibility_outlined
                                   : Icons.visibility_off_outlined,
                               size: 22,
-                              color: Colors.grey.shade500,
+                              color: AppColors.textMuted,
                             ),
                             onPressed: () {
                               setState(() {
@@ -266,12 +265,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         return null;
                       },
                     ),
-                    
+
                     const SizedBox(height: 32),
 
                     // Primary Submit Button
                     SizedBox(
-                      height: 56, 
+                      height: 56,
                       child: FilledButton(
                         onPressed: isLoading ? null : _submit,
                         style: FilledButton.styleFrom(
@@ -309,7 +308,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         Text(
                           "Don't have an account?",
                           style: TextStyle(
-                            color: Colors.grey.shade600,
+                            color: AppColors.textSecondaryLight,
                             fontSize: 14,
                           ),
                         ),

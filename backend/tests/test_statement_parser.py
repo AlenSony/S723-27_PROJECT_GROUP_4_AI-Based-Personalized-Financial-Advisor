@@ -24,6 +24,52 @@ from app.ml.parser.reconciler import reconcile
 from app.ml.parser.bank_detector import detect_bank
 
 
+def test_pdf_with_clipped_amount_headers_wrapped_dates_and_blank_amounts(tmp_path):
+    from reportlab.lib import colors
+    from reportlab.pdfgen import canvas
+    from reportlab.platypus import Table
+
+    from app.ml.parser import parse_statement
+
+    path = tmp_path / "clipped-ledger.pdf"
+    pdf = canvas.Canvas(str(path))
+    # Reproduce the clipped text the table extractor sees without using a
+    # customer's PDF. The last CR refers to the balance, not the transaction.
+    header = [
+        "Sl No", "Date", "Value Date", "Particulars", "Tran Typ",
+        "eCheque Details", "Withdraw", "aDlseposits", "Balance", "Dr/Cr",
+    ]
+    pages = [
+        [
+            ["1", "03-May-\n2026", "03-May-\n2026", "Purchase", "", "", "125.50", "", "874.50", "CR"],
+            ["2", "04-May-\n2026", "05-May-\n2026", "Deposit", "", "", "", "250.75", "1125.25", "CR"],
+        ],
+        [
+            ["3", "06-May-\n2026", "06-May-\n2026", "Purchase", "", "", "20", "", "1105.25", "CR"],
+            ["4", "07-May-\n2026", "07-May-\n2026", "Balance only", "", "", "", "", "1105.25", "CR"],
+            ["", "", "", "", "", "", "145.50", "250.75", "1105.25", ""],
+        ],
+    ]
+    for rows in pages:
+        table = Table(
+            [header, *rows],
+            colWidths=[35, 52, 58, 95, 45, 78, 55, 60, 54, 36],
+            style=[("GRID", (0, 0), (-1, -1), 0.5, colors.black)],
+        )
+        table.wrapOn(pdf, 570, 700)
+        table.drawOn(pdf, 12, 675)
+        pdf.showPage()
+    pdf.save()
+
+    result = parse_statement(str(path))
+    columns = ["transaction_date", "value_date", "debit_amount", "credit_amount", "balance"]
+    assert list(result[columns].itertuples(index=False, name=None)) == [
+        ("2026-05-03", "2026-05-03", 125.50, 0, 874.50),
+        ("2026-05-04", "2026-05-05", 0, 250.75, 1125.25),
+        ("2026-05-06", "2026-05-06", 20, 0, 1105.25),
+    ]
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # Column Mapping Tests
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -330,6 +376,22 @@ class TestNonTransactionFiltering:
         # Should have only the UPI transaction
         assert len(transactions) == 1
         assert "UPI Payment" in transactions[0]["description"]
+
+    def test_dated_credits_survive_text_filters_but_balance_only_rows_do_not(self):
+        rows = [
+            ["Date", "Description", "Debit", "Credit", "Balance"],
+            ["01/06/2026", "INTEREST CREDIT", "-", "26.00", "1,026.00"],
+            ["01/06/2026", "Balance", "-", "-", "1,026.00"],
+            ["02/06/2026", "Cash deposit at branch", "-", "5,300.00", "6,326.00"],
+            ["02/06/2026", "Page 2", "0.00", "0.00", "6,326.00"],
+        ]
+        col_map = detect_header(rows)
+        transactions, _ = parse_rows(rows[1:], col_map)
+
+        assert [(t["description"], t["credit_amount"]) for t in transactions] == [
+            ("INTEREST CREDIT", 26.0),
+            ("Cash deposit at branch", 5300.0),
+        ]
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

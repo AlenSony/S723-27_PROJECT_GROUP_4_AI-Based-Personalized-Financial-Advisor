@@ -8,6 +8,7 @@
 /// If a category is not in the map (e.g. a new category added server-side),
 /// [CategoryColors.forCategory] falls back to a neutral grey so the UI never
 /// crashes on unmapped categories.
+library;
 import 'package:flutter/material.dart';
 
 class CategoryColors {
@@ -86,4 +87,17 @@ class CategoryColors {
 
   /// All priority levels in palette order.
   static List<String> get allPriorities => _priorityPalette.keys.toList();
+
+  // ── Risk Profiler category colors ─────────────────────────────────────────
+  static const Map<String, Color> _riskPalette = {
+    'conservative': Color(0xFF059669), // Emerald - safe, capital preservation
+    'moderate': Color(0xFFD97706),     // Amber - balanced growth
+    'aggressive': Color(0xFFE11D48),   // Crimson/Rose - high risk/reward
+    'insufficient_data': Color(0xFF64748B), // Slate - incomplete data
+  };
+
+  /// Returns the color for a risk [category] (Conservative, Moderate, Aggressive).
+  static Color forRiskCategory(String category) {
+    return _riskPalette[category.toLowerCase()] ?? const Color(0xFF64748B);
+  }
 }

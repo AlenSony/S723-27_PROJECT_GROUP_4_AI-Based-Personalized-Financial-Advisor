@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/constants/app_colors.dart';
-import '../../../core/theme/category_colors.dart';
+import '../../../core/utils/currency_format.dart';
 import '../providers/loan_recommendation_provider.dart';
 
 class LoanAssessmentScreen extends ConsumerStatefulWidget {
@@ -46,7 +47,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
     final textTheme = Theme.of(context).textTheme;
 
     return Scaffold(
-      backgroundColor: Colors.grey.shade50, // Clean light background
+      backgroundColor: AppColors.backgroundLight, // Clean light background
       appBar: AppBar(
         title: Text(
           'Loan Assessment',
@@ -85,15 +86,15 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
     // Shared input decoration
     final inputDecoration = InputDecoration(
       filled: true,
-      fillColor: Colors.grey.shade50,
+      fillColor: AppColors.backgroundLight,
       contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),
-        borderSide: BorderSide(color: Colors.grey.shade200),
+        borderSide: BorderSide(color: AppColors.borderLight),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),
-        borderSide: BorderSide(color: Colors.grey.shade200),
+        borderSide: BorderSide(color: AppColors.borderLight),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),
@@ -101,9 +102,9 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),
-        borderSide: BorderSide(color: AppColors.error.withOpacity(0.5)),
+        borderSide: BorderSide(color: AppColors.error.withValues(alpha: 0.5)),
       ),
-      labelStyle: TextStyle(color: Colors.grey.shade500, fontSize: 14),
+      labelStyle: TextStyle(color: AppColors.textMuted, fontSize: 14),
       floatingLabelStyle: const TextStyle(
         color: AppColors.primary, 
         fontSize: 14, 
@@ -118,12 +119,12 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
         borderRadius: BorderRadius.circular(24),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.03),
+            color: Colors.black.withValues(alpha: 0.03),
             blurRadius: 20,
             offset: const Offset(0, 8),
           ),
         ],
-        border: Border.all(color: Colors.grey.shade100, width: 1.5),
+        border: Border.all(color: AppColors.surfaceSubtle, width: 1.5),
       ),
       child: Form(
         key: _formKey,
@@ -142,7 +143,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
             Text(
               'Enter loan details to see if you can comfortably afford it based on your actual income and expenses.',
               style: textTheme.bodyMedium?.copyWith(
-                color: Colors.grey.shade600,
+                color: AppColors.textSecondaryLight,
                 height: 1.4,
                 fontSize: 14,
               ),
@@ -254,7 +255,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
   Widget _buildInputIcon(IconData icon) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Icon(icon, size: 22, color: Colors.grey.shade400),
+      child: Icon(icon, size: 22, color: AppColors.textMuted),
     );
   }
 
@@ -268,7 +269,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
         if (result.isInsufficientData) {
           return _buildInfoCard(
             title: 'Insufficient Data',
-            content: result.disclaimer,
+            content: result.message ?? result.disclaimer,
             icon: Icons.info_outline_rounded,
             color: Colors.blue.shade700,
           );
@@ -300,11 +301,16 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
           children: [
             _buildInfoCard(
               title: title,
-              content: 'Your estimated EMI is ₹${result.emi.toStringAsFixed(0)}.\n\n'
+              content: 'Your estimated EMI is ${formatINR(result.emi)}.\n\n'
                   'Based on your reliable income and existing obligations, this loan is $title.',
               icon: icon,
               color: priorityColor,
             ),
+            // ── Framing hint (subordinate tonal context) ──────────────
+            if (result.framing != null) ...[
+              const SizedBox(height: 12),
+              _buildFramingHint(result.framing!),
+            ],
             const SizedBox(height: 24),
             _buildEvidenceExpansion(result.evidence!),
             const SizedBox(height: 24),
@@ -313,21 +319,21 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: Colors.grey.shade100,
+                color: AppColors.surfaceSubtle,
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Colors.grey.shade200),
+                border: Border.all(color: AppColors.borderLight),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.info_outline_rounded, size: 20, color: Colors.grey.shade500),
+                  Icon(Icons.info_outline_rounded, size: 20, color: AppColors.textMuted),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
                       result.disclaimer,
                       style: TextStyle(
                         fontSize: 13,
-                        color: Colors.grey.shade600,
+                        color: AppColors.textSecondaryLight,
                         height: 1.4,
                       ),
                     ),
@@ -362,9 +368,9 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
     return Container(
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.05),
+        color: color.withValues(alpha: 0.05),
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: color.withOpacity(0.2), width: 1.5),
+        border: Border.all(color: color.withValues(alpha: 0.2), width: 1.5),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -374,7 +380,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: color.withOpacity(0.15),
+                  color: color.withValues(alpha: 0.15),
                   shape: BoxShape.circle,
                 ),
                 child: Icon(icon, color: color, size: 24),
@@ -415,18 +421,18 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
         borderRadius: BorderRadius.circular(24),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.02),
+            color: Colors.black.withValues(alpha: 0.02),
             blurRadius: 10,
             offset: const Offset(0, 4),
           ),
         ],
-        border: Border.all(color: Colors.grey.shade100, width: 1.5),
+        border: Border.all(color: AppColors.surfaceSubtle, width: 1.5),
       ),
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
           iconColor: AppColors.primary,
-          collapsedIconColor: Colors.grey.shade400,
+          collapsedIconColor: AppColors.textMuted,
           tilePadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
           title: const Text(
             'Show the Numbers',
@@ -443,7 +449,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
             _buildStatRow('Essential Monthly Expenses', evidence.essentialExpense),
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 16),
-              child: Divider(color: Colors.grey.shade100, height: 1),
+              child: Divider(color: AppColors.surfaceSubtle, height: 1),
             ),
             _buildStatRow('Hypothetical New EMI', evidence.hypotheticalEmi, isBold: true),
             _buildStatRow(
@@ -461,14 +467,14 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
                     'FOIR (Fixed Obligation to Income)',
                     style: TextStyle(
                       fontSize: 14,
-                      color: Colors.grey.shade600,
+                      color: AppColors.textSecondaryLight,
                       fontWeight: FontWeight.w500,
                     ),
                   ),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     decoration: BoxDecoration(
-                      color: Colors.grey.shade100,
+                      color: AppColors.surfaceSubtle,
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
@@ -500,12 +506,12 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
             label,
             style: TextStyle(
               fontSize: 14,
-              color: isBold ? AppColors.textPrimaryLight : Colors.grey.shade600,
+              color: isBold ? AppColors.textPrimaryLight : AppColors.textSecondaryLight,
               fontWeight: isBold ? FontWeight.w700 : FontWeight.w500,
             ),
           ),
           Text(
-            '₹${value.toStringAsFixed(0)}',
+            formatINR(value),
             style: TextStyle(
               fontSize: 15,
               fontWeight: isBold ? FontWeight.w800 : FontWeight.w600,
@@ -515,6 +521,93 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  /// Renders the framing hint as subordinate supporting text below the
+  /// verdict card, plus an optional prompt to complete the risk profile.
+  Widget _buildFramingHint(dynamic framing) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Framing hint — visually subordinate (smaller, muted)
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color: AppColors.backgroundLight,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: AppColors.borderLight, width: 1),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                Icons.tune_rounded,
+                size: 16,
+                color: AppColors.textMuted,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  framing.framingHint,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: AppColors.textSecondaryLight,
+                    height: 1.5,
+                    fontWeight: FontWeight.w400,
+                    fontStyle: FontStyle.italic,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        // Risk profile prompt — only when profile not available
+        if (framing.riskProfileAvailable == false) ...[
+          const SizedBox(height: 10),
+          InkWell(
+            onTap: () => context.push('/risk-questionnaire'),
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              decoration: BoxDecoration(
+                color: AppColors.accent.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: AppColors.accent.withValues(alpha: 0.2),
+                  width: 1,
+                ),
+              ),
+              child: const Row(
+                children: [
+                  Icon(
+                    Icons.person_outline_rounded,
+                    size: 18,
+                    color: AppColors.accent,
+                  ),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Complete your risk profile for more personalized guidance',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: AppColors.accent,
+                        fontWeight: FontWeight.w600,
+                        height: 1.3,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 20,
+                    color: AppColors.accent,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

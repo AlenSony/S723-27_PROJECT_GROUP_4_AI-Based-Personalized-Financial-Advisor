@@ -56,17 +56,10 @@ def test_new_merchant_keywords():
 # all at the bottom of RULES) instead of the correct merchant category.
 
 
-class TestPlaystoreTrailingCharFix:
-    """Google Play purchases: narration identifier is 'playstoreg' (trailing 'g'
-    from a continuation token), which does NOT match a \\b-terminated 'playstore'
-    pattern.  Fix: drop trailing \\b for playstore."""
-
-    def test_playstoreg_matches_subscriptions(self):
-        raw = "WDL TFR UPI/DR/646059362088/Google A/utib/playstoreg/Paid for stuff"
-        norm = normalize_merchant(raw)
-        result = match_rule(norm)
-        # Before fix: "Transfer" (fell through to generic wdl tfr)
-        assert result == "Subscriptions"
+class TestGooglePlaySubscriptions:
+    def test_playstoreg_with_subscription_memo_matches_subscriptions(self):
+        raw = "WDL TFR UPI/DR/646059362088/Google A/utib/playstoreg/Monthly subscription"
+        assert match_rule(normalize_merchant(raw)) == "Subscriptions"
 
     def test_exact_playstore_still_matches(self):
         """Ensure the fix didn't break exact 'playstore' (no trailing char)."""
@@ -103,9 +96,7 @@ class TestJioSaavn:
 
 
 class TestGooglePaySubPatterns:
-    """Google Pay is a payment RAIL, not a single merchant. Three distinct sub-
-    patterns are handled individually instead of one blanket 'google' rule (which
-    was explicitly tested and rejected against real data)."""
+    """Google Pay narrations require a recharge marker or explicit credit evidence."""
 
     def test_gpay_bp_re_bill_recharge(self):
         raw = "WDL TFR UPI/DR/612996318090/Google I/UTIB/gpay.bp.re/UPI"
@@ -121,19 +112,12 @@ class TestGooglePaySubPatterns:
         # Before fix: "Transfer"
         assert result == "Utilities"
 
-    def test_goog_payme_cashback_credit(self):
-        """'goog-payme' = Google Pay reward micro-credit.  normalize_merchant()
-        converts the hyphen to a space, so the pattern must use \\s* bridge."""
-        raw = "DEP TFR UPI/CR/894056051036/GOOGLE I/utib/goog-payme/UPI"
-        norm = normalize_merchant(raw)
-        result = match_rule(norm)
-        # Before fix: "Transfer"
-        assert result == "Interest & Cashback"
+    def test_goog_payme_credit_with_cashback_memo_matches_cashback(self):
+        raw = "DEP TFR UPI/CR/894056051036/GOOGLE I/utib/goog-payme/UPI Cashback"
+        assert match_rule(normalize_merchant(raw)) == "Interest & Cashback"
 
     def test_blanket_google_does_not_match(self):
-        """A blanket 'google' rule was explicitly rejected. Bare 'google' narrations
-        that aren't one of the three sub-patterns must NOT match any merchant category
-        and should fall through to the generic transfer catch-all."""
+        """A generic Google Pay narration falls through to the transfer rule."""
         norm = normalize_merchant("WDL TFR UPI/DR/123/GOOGLE PAY USER/AXIS/someaddr/UPI")
         result = match_rule(norm)
         # Must NOT match Subscriptions/Utilities/Interest — falls to Transfer

@@ -23,6 +23,7 @@ if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
 from app.ml.categorizer import ExpenseCategorizer
+from app.utils.currency import format_inr
 from app.ml.llm_fallback import get_llm_fallback_provider, get_known_categories
 from app.ml.payee_cache import PayeeLLMCache
 from app.ml.payee_temporal_profile import (
@@ -286,8 +287,8 @@ def print_summary(df: pd.DataFrame):
     total_spend = df[df["is_expense"] == True]["debit_amount"].sum()
     total_income = df[df["is_expense"] == False]["credit_amount"].sum()
 
-    print(f"Total Spend:  ₹{total_spend:,.2f}")
-    print(f"Total Income: ₹{total_income:,.2f}\n")
+    print(f"Total Spend:  {format_inr(total_spend)}")
+    print(f"Total Income: {format_inr(total_income)}\n")
 
     # Spend by category
     print("Spend by Category (Descending):")
@@ -298,7 +299,7 @@ def print_summary(df: pd.DataFrame):
         print("  (No spend data available)")
     else:
         for cat, amt in spend_by_category.items():
-            print(f"  - {cat:20}: ₹{amt:,.2f}")
+            print(f"  - {cat:20}: {format_inr(amt)}")
             
     print("=" * 60 + "\n")
 

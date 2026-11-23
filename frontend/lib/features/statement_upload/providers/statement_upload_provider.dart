@@ -4,15 +4,20 @@
 ///   Idle → FileSelected → Uploading → Processing → Success
 ///                                             └──→ Failure
 ///                   (any error at any step) ──→ Failure
+library;
+
 import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/api_endpoints.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_exceptions.dart';
+import '../../../core/providers/financial_data_provider.dart';
+import '../../auth/providers/auth_provider.dart';
 import '../../monthly_report/models/monthly_report_model.dart';
 
 // ── Models ────────────────────────────────────────────────────────────────────
@@ -107,7 +112,7 @@ class MonthlySummary {
       totalUnclassifiedCash:
           (json['total_unclassified_cash'] as num? ?? 0).toDouble(),
       totalUnclassified: (json['total_unclassified'] as num? ?? 0).toDouble(),
-      netExpense: (json['net_expense'] as num? ?? 0).toDouble(),
+      netExpense: ((json['net_expense'] ?? json['net']) as num? ?? 0).toDouble(),
       savingsRate: (json['savings_rate'] as num?)?.toDouble(),
     );
   }
@@ -128,8 +133,9 @@ class FinancialSummary {
         .map(MonthlySummary.fromJson)
         .toList();
 
-    final labels = (json['transfer_payee_labels'] as Map<String, dynamic>? ?? {})
-        .map((k, v) => MapEntry(k, v.toString()));
+    final labels =
+        (json['transfer_payee_labels'] as Map<String, dynamic>? ?? {})
+            .map((k, v) => MapEntry(k, v.toString()));
 
     return FinancialSummary(
       monthly: monthlyList,
@@ -174,10 +180,12 @@ class StatementResult {
       categoryTotals: catList,
       totalSpend: (json['total_spend'] as num? ?? 0).toDouble(),
       totalIncome: (json['total_income'] as num? ?? 0).toDouble(),
-      financialSummary:
-          financialJson != null ? FinancialSummary.fromJson(financialJson) : null,
-      monthlyReport: json['monthly_report'] != null 
-          ? MonthlyReport.fromJson(json['monthly_report'] as Map<String, dynamic>) 
+      financialSummary: financialJson != null
+          ? FinancialSummary.fromJson(financialJson)
+          : null,
+      monthlyReport: json['monthly_report'] != null
+          ? MonthlyReport.fromJson(
+              json['monthly_report'] as Map<String, dynamic>)
           : null,
     );
   }
@@ -227,12 +235,23 @@ const Duration _pollTimeout = Duration(minutes: 5);
 // ── Notifier ──────────────────────────────────────────────────────────────────
 
 class StatementUploadNotifier extends Notifier<StatementUploadState> {
+  String accountLabel = '';
   Timer? _pollTimer;
   DateTime? _pollStartTime;
+  int _operationId = 0;
+  String? _operationToken;
+  bool _pollInFlight = false;
 
   @override
   StatementUploadState build() {
-    ref.onDispose(_cancelPolling);
+    ref.onDispose(() {
+      _operationId++;
+      _cancelPolling();
+    });
+    ref.listen(authSessionTokenProvider, (_, __) {
+      accountLabel = '';
+      reset();
+    });
     return const Idle();
   }
 
@@ -280,17 +299,22 @@ class StatementUploadNotifier extends Notifier<StatementUploadState> {
     if (current is! FileSelected) return;
 
     final file = current.file;
+    final operationId = ++_operationId;
+    _operationToken = ref.read(authSessionTokenProvider);
     state = Uploading(file);
 
     try {
       final jobId = await _uploadFile(file);
+      if (!_isCurrentOperation(operationId)) return;
       state = Processing(jobId);
-      _startPolling(jobId);
+      _startPolling(jobId, operationId);
     } on ApiException catch (e) {
-      print('API Exception during upload: ${e.message}');
+      if (!_isCurrentOperation(operationId)) return;
+      debugPrint('API Exception during upload: ${e.message}');
       state = Failure(_friendlyError(e));
     } catch (e, st) {
-      print('Unknown error during upload: $e\n$st');
+      if (!_isCurrentOperation(operationId)) return;
+      debugPrint('Unknown error during upload: $e\n$st');
       state = Failure(
         'Something went wrong: $e\nPlease try again.',
       );
@@ -327,6 +351,8 @@ class StatementUploadNotifier extends Notifier<StatementUploadState> {
 
   /// Reset back to Idle and cancel any in-flight polling.
   void reset() {
+    _operationId++;
+    _pollInFlight = false;
     _cancelPolling();
     state = const Idle();
   }
@@ -350,9 +376,10 @@ class StatementUploadNotifier extends Notifier<StatementUploadState> {
       throw const ApiException('Cannot read file data. Please try again.');
     }
 
-    final response = await ApiClient.instance.postMultipart(
+    final response = await ref.read(apiClientProvider).postMultipart(
       ApiEndpoints.statementsUpload,
       multipart,
+      fields: {'account_id': accountLabel.trim()},
     );
 
     final jobId = response['job_id'] as String?;
@@ -362,11 +389,12 @@ class StatementUploadNotifier extends Notifier<StatementUploadState> {
     return jobId;
   }
 
-  void _startPolling(String jobId) {
+  void _startPolling(String jobId, int operationId) {
     _cancelPolling(); // Safety: ensure no prior timer leaks
     _pollStartTime = DateTime.now();
 
     _pollTimer = Timer.periodic(_pollInterval, (_) async {
+      if (_pollInFlight || !_isCurrentOperation(operationId)) return;
       // Timeout guard
       if (DateTime.now().difference(_pollStartTime!) >= _pollTimeout) {
         _cancelPolling();
@@ -377,20 +405,23 @@ class StatementUploadNotifier extends Notifier<StatementUploadState> {
       }
 
       try {
-        final statusData = await ApiClient.instance.get(
-          ApiEndpoints.statementsStatus(jobId),
-        );
+        _pollInFlight = true;
+        final statusData = await ref.read(apiClientProvider).get(
+              ApiEndpoints.statementsStatus(jobId),
+            );
+        if (!_isCurrentOperation(operationId)) return;
         final status = statusData['status'] as String?;
 
         switch (status) {
           case 'done':
             _cancelPolling();
-            await _fetchResult(jobId);
+            await _fetchResult(jobId, operationId);
           case 'failed':
             _cancelPolling();
             final error = statusData['error'] as String?;
             state = Failure(
-              error ?? 'The statement could not be processed. Please try again.',
+              error ??
+                  'The statement could not be processed. Please try again.',
             );
           case 'processing':
             // Still working — keep polling; state stays Processing
@@ -402,33 +433,46 @@ class StatementUploadNotifier extends Notifier<StatementUploadState> {
             );
         }
       } on ApiException catch (e) {
+        if (!_isCurrentOperation(operationId)) return;
         _cancelPolling();
         state = Failure(_friendlyError(e));
       } catch (_) {
+        if (!_isCurrentOperation(operationId)) return;
         _cancelPolling();
         state = const Failure(
           'Lost connection while waiting for results. Please try again.',
         );
+      } finally {
+        if (operationId == _operationId) _pollInFlight = false;
       }
     });
   }
 
-  Future<void> _fetchResult(String jobId) async {
+  Future<void> _fetchResult(String jobId, int operationId) async {
     try {
-      final data = await ApiClient.instance.get(
-        ApiEndpoints.statementsResult(jobId),
-      );
+      final data = await ref.read(apiClientProvider).get(
+            ApiEndpoints.statementsResult(jobId),
+          );
+      if (!_isCurrentOperation(operationId)) return;
       final result = StatementResult.fromJson(data);
       state = Success(result);
+      ref.read(financialDataRevisionProvider.notifier).state++;
     } on ApiException catch (e) {
+      if (!_isCurrentOperation(operationId)) return;
       state = Failure(_friendlyError(e));
     } catch (_) {
+      if (!_isCurrentOperation(operationId)) return;
       state = const Failure(
         'Failed to retrieve results. Please try again.',
       );
     }
   }
 
+  bool _isCurrentOperation(int operationId) {
+    if (operationId != _operationId) return false;
+    final token = ref.read(authSessionTokenProvider);
+    return operationId == _operationId && token == _operationToken;
+  }
   void _cancelPolling() {
     _pollTimer?.cancel();
     _pollTimer = null;
@@ -445,7 +489,9 @@ class StatementUploadNotifier extends Notifier<StatementUploadState> {
     }
     if (e is ServerException) {
       final code = e.statusCode;
-      if (code == 413) return 'The file is too large. Please use a file smaller than 15 MB.';
+      if (code == 413) {
+        return 'The file is too large. Please use a file smaller than 15 MB.';
+      }
       if (code == 400) return e.message;
       if (code != null && code >= 500) {
         return 'The server encountered an error. Please try again in a moment.';
@@ -454,7 +500,6 @@ class StatementUploadNotifier extends Notifier<StatementUploadState> {
     }
     return e.message;
   }
-
 }
 
 // ── Provider ──────────────────────────────────────────────────────────────────

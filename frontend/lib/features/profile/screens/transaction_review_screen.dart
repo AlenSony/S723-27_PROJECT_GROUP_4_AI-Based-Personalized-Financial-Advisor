@@ -1,0 +1,485 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/network/api_client.dart';
+import '../../../core/providers/financial_data_provider.dart';
+import '../../../core/utils/currency_formatter.dart';
+import '../../../core/widgets/section_frame.dart';
+import '../../dashboard/widgets/dashboard_panel.dart';
+
+class TransactionReviewScreen extends ConsumerStatefulWidget {
+  const TransactionReviewScreen({super.key, this.load, this.save});
+  final Future<Map<String, dynamic>> Function(int offset)? load;
+  final Future<void> Function(String id, String category)? save;
+  @override
+  ConsumerState<TransactionReviewScreen> createState() =>
+      _TransactionReviewScreenState();
+}
+
+class _TransactionReviewScreenState
+    extends ConsumerState<TransactionReviewScreen> {
+  Map<String, dynamic>? _data;
+  String? _error, _saveMessage;
+  bool _saving = false;
+  bool _loading = false;
+  int _offset = 0;
+  final _drafts = <String, String>{};
+  final _selected = <String, String?>{};
+  final _savedIds = <String>{};
+  final _rowErrors = <String, String>{};
+  String _search = '';
+  bool get _busy => _loading || _saving;
+  static const _pageSize = 50;
+  List<Map<String, dynamic>> get _rows =>
+      (_data?['transactions'] as List? ?? [])
+          .map((row) => Map<String, dynamic>.from(row))
+          .where((row) =>
+              !_savedIds.contains(row['transaction_id']) &&
+              row['manual_category'] == null)
+          .toList();
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      var result = await _fetchPage();
+      if (!mounted) return;
+      // A shrinking queue can remove the last page. Return to its new last page.
+      final total = _pageUnits(result);
+      if (_offset > 0 && _offset >= total) {
+        _offset = total > 0 ? ((total - 1) ~/ _pageSize) * _pageSize : 0;
+        result = await _fetchPage();
+      }
+      if (mounted) setState(() => _data = result);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = _savedIds.isEmpty
+            ? 'Could not load transactions. Please retry.'
+            : 'Could not refresh the review list. Your saved changes are kept.');
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<Map<String, dynamic>> _fetchPage() =>
+      widget.load?.call(_offset) ??
+      ref.read(apiClientProvider).get(
+          '/transactions/review?group_upi=true&offset=$_offset&limit=$_pageSize');
+
+  int _pageUnits(Map<String, dynamic>? data) =>
+      ((data?['unit_total'] ?? data?['total']) as num? ?? 0).toInt();
+
+  String? _currentCategory(Map<String, dynamic> row) =>
+      row['is_internal_transfer'] == true
+          ? 'Own Account Transfer'
+          : row['category'] as String?;
+
+  Future<void> _stageSelected(List<String> categories) async {
+    final category = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: Text('Category for ${_selected.length} selected'),
+        children: [
+          for (final category in categories)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(context).pop(category),
+              child: Text(category),
+            ),
+        ],
+      ),
+    );
+    if (!mounted || category == null) return;
+    setState(() {
+      for (final entry in _selected.entries) {
+        _stageCategory(entry.key, entry.value, category);
+      }
+      _selected.clear();
+    });
+  }
+
+  void _stageCategory(String id, String? current, String category) {
+    if (category == current) {
+      _drafts.remove(id);
+    } else {
+      _drafts[id] = category;
+    }
+    _rowErrors.remove(id);
+  }
+
+  Future<void> _saveChanges() async {
+    if (_drafts.isEmpty || _busy) return;
+    final api = ref.read(apiClientProvider);
+    final revision = ref.read(financialDataRevisionProvider.notifier);
+    final changes = _drafts.entries.toList();
+    setState(() {
+      _saving = true;
+      _saveMessage = null;
+      for (final change in changes) {
+        _rowErrors.remove(change.key);
+      }
+    });
+    var savedCount = 0;
+    try {
+      final batchSize = widget.save == null ? 200 : 1;
+      for (var start = 0; start < changes.length; start += batchSize) {
+        final batch = changes.skip(start).take(batchSize).toList();
+        try {
+          if (widget.save != null) {
+            await widget.save!(batch.single.key, batch.single.value);
+          } else {
+            await api.post('/transactions/categorize/correct-batch', data: {
+              'changes': [
+                for (final change in batch)
+                  {
+                    'transaction_id': change.key,
+                    'corrected_category': change.value
+                  },
+              ]
+            });
+          }
+          savedCount += batch.length;
+          if (!mounted) return;
+          setState(() {
+            for (final change in batch) {
+              _savedIds.add(change.key);
+              _drafts.remove(change.key);
+              _selected.remove(change.key);
+            }
+            _data = {
+              ...?_data,
+              'total': ((_data?['total'] as num? ?? 1).toInt() - batch.length)
+                  .clamp(0, 1 << 31)
+            };
+          });
+        } catch (_) {
+          if (mounted) {
+            setState(() {
+              for (final change in batch) {
+                _rowErrors[change.key] =
+                    'Could not save this category. Your selection is kept. Please try again.';
+              }
+            });
+          }
+        }
+        if (!mounted) return;
+      }
+      final failedCount = changes.length - savedCount;
+      setState(() => _saveMessage = failedCount == 0
+          ? 'Saved $savedCount ${savedCount == 1 ? 'transaction' : 'transactions'}. Removed from review.'
+          : 'Saved $savedCount. $failedCount could not be saved. Retry with Save changes.');
+    } finally {
+      // Refresh dependent financial views after a persisted change, even if
+      // the user has left this route or refreshing the review queue fails.
+      if (savedCount > 0 && revision.mounted) revision.state++;
+      if (mounted) setState(() => _saving = false);
+    }
+    if (mounted && savedCount > 0) await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final rows = _rows;
+    final visible = rows
+        .where((row) =>
+            '${row['description']} ${row['amount']} ${row['account_id']} ${row['review_payee_label'] ?? ''}'
+                .toLowerCase()
+                .contains(_search.toLowerCase()))
+        .toList();
+    final total = (_data?['total'] as num? ?? 0).toInt();
+    final units = _pageUnits(_data);
+    final grouped = _data?.containsKey('unit_total') == true;
+    final categories = (_data?['categories'] as List? ?? [])
+        .whereType<String>()
+        .toSet()
+        .toList()
+      ..sort();
+    return SectionFrame(
+      title: 'Review transactions',
+      eyebrow: 'Make every transaction clear',
+      description: 'Select similar UPI transactions or edit them individually.',
+      showBack: true,
+      child: Column(children: [
+        if (_loading) const LinearProgressIndicator(),
+        Expanded(
+            child: ListView(
+                padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),
+                children: [
+              DashboardPanel(
+                  tint: true,
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                            '$total pending ${total == 1 ? 'transaction' : 'transactions'}',
+                            style: theme.textTheme.titleLarge),
+                        const SizedBox(height: 8),
+                        Text(
+                            'Saved transactions leave this list and remain in your transaction categories.',
+                            style: theme.textTheme.bodyMedium),
+                        const SizedBox(height: 8),
+                        Text(
+                            'Choose Own Account Transfer only for money moved between accounts you own.',
+                            style: theme.textTheme.bodySmall),
+                      ])),
+              if (_error != null) ...[
+                const SizedBox(height: 16),
+                Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
+                Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                        onPressed: _busy ? null : _load,
+                        child: const Text('Retry'))),
+              ],
+              if (rows.isNotEmpty) ...[
+                const SizedBox(height: 20),
+                TextField(
+                    onChanged: (value) => setState(() => _search = value),
+                    decoration: const InputDecoration(
+                        labelText: 'Search this page',
+                        hintText: 'Payee, description, amount, or account',
+                        prefixIcon: Icon(Icons.search_rounded))),
+                const SizedBox(height: 20),
+              ],
+              if (_data != null && rows.isEmpty && !_loading)
+                DashboardPanel(
+                    child: Column(children: [
+                  Icon(Icons.check_circle_outline_rounded,
+                      size: 40, color: theme.colorScheme.primary),
+                  const SizedBox(height: 16),
+                  Text('No transactions to review',
+                      style: theme.textTheme.titleLarge),
+                  const SizedBox(height: 8),
+                  const Text('You’re all caught up on this page.')
+                ])),
+              if (rows.isNotEmpty && visible.isEmpty)
+                const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text(
+                        'No matches on this page. Try a different search.')),
+              for (final debit in [true, false])
+                ..._upiGroups(visible, categories, debit: debit),
+              for (final row in visible.where((row) => row['is_upi'] != true))
+                Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: _transactionCard(row, categories)),
+            ])),
+        if (_saveMessage != null)
+          Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+              child: Text(_saveMessage!)),
+        SafeArea(
+            top: false,
+            child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                child: Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 12,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (_selected.isNotEmpty) ...[
+                        TextButton(
+                          onPressed: _busy || categories.isEmpty
+                              ? null
+                              : () => _stageSelected(categories),
+                          child: Text('Set category (${_selected.length})'),
+                        ),
+                        TextButton(
+                          onPressed:
+                              _busy ? null : () => setState(_selected.clear),
+                          child: const Text('Clear selection'),
+                        ),
+                      ],
+                      FilledButton.icon(
+                          onPressed:
+                              _busy || _drafts.isEmpty ? null : _saveChanges,
+                          icon: Icon(
+                              _saving
+                                  ? Icons.hourglass_top_rounded
+                                  : Icons.check_rounded,
+                              size: 18),
+                          label: Text(_saving
+                              ? 'Saving…'
+                              : _drafts.isEmpty
+                                  ? 'Save changes'
+                                  : 'Save changes (${_drafts.length})')),
+                      TextButton(
+                          onPressed: _busy || _offset == 0
+                              ? null
+                              : () {
+                                  _offset -= _pageSize;
+                                  _load();
+                                },
+                          child: const Text('Previous')),
+                      Text(
+                          total == 0
+                              ? '0 remaining'
+                              : grouped
+                                  ? 'Page ${_offset ~/ _pageSize + 1} of ${(units + _pageSize - 1) ~/ _pageSize}'
+                                  : '${_offset + 1}–${(_offset + rows.length).clamp(0, total)} of $total',
+                          style: theme.textTheme.bodySmall),
+                      TextButton(
+                          onPressed: _busy || _offset + _pageSize >= units
+                              ? null
+                              : () {
+                                  _offset += _pageSize;
+                                  _load();
+                                },
+                          child: const Text('Next')),
+                    ]))),
+      ]),
+    );
+  }
+
+  List<Widget> _upiGroups(
+      List<Map<String, dynamic>> rows, List<String> categories,
+      {required bool debit}) {
+    final groups = <String, List<Map<String, dynamic>>>{};
+    for (final row in rows) {
+      if (row['is_upi'] == true && (row['is_expense'] != false) == debit) {
+        final key = row['review_payee_key'] as String?;
+        final group =
+            key == null ? 'row:${row['transaction_id']}' : 'payee:$key';
+        groups.putIfAbsent(group, () => []).add(row);
+      }
+    }
+    if (groups.isEmpty) return [];
+    return [
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Text(debit ? 'UPI debits' : 'UPI credits',
+            style: Theme.of(context).textTheme.titleLarge),
+      ),
+      for (final entry in groups.entries)
+        _upiGroup(entry.key, entry.value, categories, debit),
+    ];
+  }
+
+  Widget _upiGroup(String key, List<Map<String, dynamic>> rows,
+      List<String> categories, bool debit) {
+    final label =
+        rows.first['review_payee_label'] as String? ?? 'Payee unavailable';
+    final selectedCount = rows
+        .where((row) => _selected.containsKey(row['transaction_id']))
+        .length;
+    final stagedCount =
+        rows.where((row) => _drafts.containsKey(row['transaction_id'])).length;
+    return ExpansionTile(
+      key: PageStorageKey('upi-$debit-$key'),
+      title: Text(label),
+      subtitle: Text(
+          '${rows.length} ${rows.length == 1 ? 'transaction' : 'transactions'}'
+          '${selectedCount > 0 ? ' · $selectedCount selected' : ''}'
+          '${stagedCount > 0 ? ' · $stagedCount staged' : ''}'),
+      children: [
+        if (rows.length > 1)
+          CheckboxListTile(
+            title: Text('Select all ${rows.length} shown'),
+            tristate: true,
+            value: selectedCount == rows.length
+                ? true
+                : selectedCount == 0
+                    ? false
+                    : null,
+            onChanged: _busy
+                ? null
+                : (_) => setState(() {
+                      for (final row in rows) {
+                        _selectRow(row, selectedCount != rows.length);
+                      }
+                    }),
+          ),
+        for (final row in rows) ...[
+          CheckboxListTile(
+            title: Text('Select ${row['date'] ?? 'transaction'}'),
+            value: _selected.containsKey(row['transaction_id']),
+            onChanged: _busy
+                ? null
+                : (checked) => setState(() => _selectRow(row, checked == true)),
+          ),
+          _transactionCard(row, categories),
+          const SizedBox(height: 12),
+        ],
+      ],
+    );
+  }
+
+  void _selectRow(Map<String, dynamic> row, bool selected) {
+    final id = row['transaction_id'] as String?;
+    if (id == null || id.isEmpty) return;
+    if (selected) {
+      _selected[id] = _currentCategory(row);
+    } else {
+      _selected.remove(id);
+    }
+  }
+
+  Widget _transactionCard(Map<String, dynamic> row, List<String> categories) {
+    final theme = Theme.of(context);
+    final id = row['transaction_id'] as String? ?? '';
+    final amount = (row['amount'] as num?)?.toDouble();
+    final currentCategory = _currentCategory(row);
+    return DashboardPanel(
+        padding: const EdgeInsets.all(20),
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 16,
+              runSpacing: 8,
+              children: [
+                Text(row['description'] as String? ?? 'Transaction',
+                    style: theme.textTheme.titleMedium),
+                Text(
+                    amount == null || !amount.isFinite
+                        ? 'Amount unavailable'
+                        : '${row['is_expense'] == false ? '+' : '−'}${CurrencyFormatter.formatRupees(amount.abs())}',
+                    style: theme.textTheme.titleLarge),
+              ]),
+          const SizedBox(height: 8),
+          Text(
+              '${row['date'] ?? 'Date unavailable'} · ${row['account_id'] ?? 'Default account'}',
+              style: theme.textTheme.bodySmall),
+          const SizedBox(height: 8),
+          Text(
+              'Current category: ${row['is_internal_transfer'] == true ? 'Own Account Transfer' : row['category'] ?? 'Uncategorized'}',
+              style: theme.textTheme.bodyMedium),
+          const SizedBox(height: 20),
+          DropdownButtonFormField<String>(
+            key: row['is_upi'] == true
+                ? ValueKey((id, _drafts[id]))
+                : ValueKey('category-$id'),
+            initialValue: _drafts[id] ??
+                (categories.contains(currentCategory) ? currentCategory : null),
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Assign category'),
+            items: categories
+                .map((category) => DropdownMenuItem(
+                    value: category,
+                    child: Text(category, overflow: TextOverflow.ellipsis)))
+                .toList(),
+            onChanged: _busy || id.isEmpty
+                ? null
+                : (value) {
+                    if (value == null) return;
+                    setState(() => _stageCategory(id, currentCategory, value));
+                  },
+          ),
+          if (_rowErrors[id] != null) ...[
+            const SizedBox(height: 12),
+            Text(_rowErrors[id]!,
+                style: TextStyle(color: theme.colorScheme.error))
+          ],
+        ]));
+  }
+}

@@ -16,7 +16,9 @@ The application uses a **FOIR (Fixed Obligation to Income Ratio)** based loan af
 
 ### Core Principles
 1. **Deterministic Logic**: The core loan math is purely deterministic (pure Python) to ensure financial accuracy. The LLM is never used to compute or estimate numeric loan values.
-2. **No Lender Recommendations**: The system assesses AFFORDABILITY given the user's financial data against hypotheticals supplied by the user. It NEVER recommends specific lenders, loan products, or interest rates.
+2. **Loan Catalogue and Gated Comparisons**: Authenticated `GET /loan-recommendation/catalogue?loan_type=all` reads published products from `loan_schemes` immediately, without requiring statement history or loan terms. Its `catalogue` verdict identifies unassessed products; missing rates remain null and EMI/cost are omitted. Personalized `/schemes`, `/all-schemes`, and chat recommendations still require a `recommended` affordability verdict, checked at the highest available published rate. Missing amount/tenure/history/rates do not produce recommendations. The Flutter screen starts with browsing and offers a separate Check affordability action. These comparisons are not loan offers or confirmed lender eligibility.
+
+Catalogue regressions: `python -m pytest tests/test_scheme_catalogue.py tests/test_scheme_affordability.py -q`. Tests read real in-memory database records, cover browsing without history, authentication, type aliases, more than 100 stored products, empty catalogue messages, null/zero rates, and retained recommendation gates.
 3. **Data Requirements**: Reliable averages require a minimum of `MIN_COMPLETE_MONTHS = 3` complete (non-partial) months of financial data.
 
 ### Assessment Logic
@@ -49,12 +51,37 @@ The `user_id` parameter is structurally stripped from all LLM-facing schemas usi
 - **Tool Loop Cap**: To prevent infinite tool-calling loops, the agent is restricted to a maximum of 4 tool rounds (`MAX_TOOL_CALL_ROUNDS`) per message.
 - **Rate Limiting**: Protected by an in-memory `RateLimiter` (`CHAT_DAILY_MESSAGE_LIMIT` and `CHAT_RPM_LIMIT`) to prevent abuse and safely fallback if Groq's quotas are exhausted.
 
+## Financial evidence and transfer review
+
+Transfer review: authenticated `GET /transactions/review?offset=0&limit=50` lists unclear transfers, detected internal movements, and previous corrections. `POST /transactions/categorize/correct` accepts a stored `transaction_id` and supported `corrected_category`; the description-only stub is replaced. Corrections are owner-scoped and survive reuploads. `transfer_review.py` matches only unique opposite-direction pairs sharing a reference, amount, owner, and distinct account labels within three days. Default accounts are excluded. `transaction_review_service.py` reconciles pairs and refreshes summaries/caches/risk after corrections. Uploads reconcile stored history and rebuild historical summaries. Run `python -m pytest tests/test_transfer_review.py -q`.
+
+Risk assessment and personalized loan recommendations use the latest three usable complete months from the last six completed calendar months. The risk profile and chat provide guidance based on cash surplus, liquid reserves, debt, goal funding needs, and data confidence.
+
+## Backend execution and caching
+
+Async chat, risk-profile assessment/recomputation, and loan-scheme narration offload synchronous LLM work through `starlette.concurrency.run_in_threadpool`, preserving fallback/error behavior while leaving the event loop responsive. Groq client initialization and model-health updates are synchronized for worker concurrency.
+
+Dashboard summaries and chat turns use `app/db/transaction_read_scope.py` to share a single owner-scoped full-history query per request. Snapshots are discarded at request exit and returned as independent copies; no data is cached across requests. Dashboard analysis captures the spending-cache revision before its shared read, so a concurrent upload cannot publish that snapshot under a newer revision. Cashflow queries use the existing owner/date index with calendar-month bounds. Spending baseline construction and multi-month averages partition history once instead of scanning the full list for each month.
+
+Regression tests: `python -m pytest tests/test_async_execution.py tests/test_transaction_read_optimization.py tests/test_chat_service.py tests/test_llm_gateway.py -q`.
+
+## Market analysis and investment recommendations
+
+The authenticated `/market-analysis` routes provide a market overview, candidate scans, ticker details and history, comparisons, and personalized recommendations. The recommendation engine uses financial inputs and the available risk profile to produce an allocation plan.
+
+Advisor chat uses the same recommendation service and risk-profile-aware cache as the investment page. Users can ask “Show technology stocks suited to my profile”, “What about Tata Motors?”, or “How should I allocate my investable surplus?”. The investment tool supports company/ticker search, sector, asset-class and instrument-risk filters, and up to ten results. Filters only narrow eligible candidates; they cannot override suitability, financial verification or goal limits. Replies preserve engine scores, allocation amounts, warnings, snapshot dates and demo/stale labels. When verification is required or no eligible instrument matches, chat explains the reason without substituting past picks.
+
 ## Setup & Execution
 
-1. Create a `.env` file from the `.env.example`.
-2. Ensure MongoDB is running locally or provide a valid URI.
-3. Install requirements and run:
+From the repository root, the easiest local setup is `docker compose up --build`.
+It starts MongoDB as `mongo` on port 27017 and the API on port 8000. To run the
+API directly, create `backend/.env` with `MONGODB_URI=mongodb://localhost:27017`,
+`MONGODB_DB_NAME=financial_advisor`, and a local `JWT_SECRET`, then install and run:
+
 ```bash
+cd backend
+python -m venv .venv
+. .venv/bin/activate
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 ```
@@ -68,3 +95,11 @@ python app/ml/train/train_categorizer.py
 
 Without the generated model, the API still starts and applies deterministic merchant
 rules; unmatched transactions continue through the existing fallback pipeline.
+
+Compose's default JWT secret is only for local development. Production deployments
+must set `APP_ENV=production`, `JWT_SECRET` to a unique random value of at least
+32 characters, and `CORS_ORIGINS` to a comma-separated list of exact trusted web
+origins. Production startup rejects a missing/short JWT secret and does not fall
+back to an in-memory database when MongoDB is unavailable. Set
+`MARKET_DATA_DEMO_MODE=true` only when illustrative market data is intended;
+otherwise market analysis requires network access to Yahoo Finance.

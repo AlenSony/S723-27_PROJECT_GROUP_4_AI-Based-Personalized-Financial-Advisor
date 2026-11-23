@@ -41,65 +41,110 @@ import re
 
 logger = logging.getLogger(__name__)
 
-# (regex pattern, category, financial_role) - order matters, first match wins.
+CASH_DEPOSIT_CATEGORY = "Cash Deposit"
+UPI_REVERSAL_CATEGORY = "UPI Reversal"
+NON_INCOME_CREDIT_TYPES = {
+    CASH_DEPOSIT_CATEGORY: "cash_deposit",
+    UPI_REVERSAL_CATEGORY: "upi_reversal",
+}
+
+# (regex pattern, category, financial_role, spend_type) - order matters, first match wins.
 RULES = [
     # --- Structural / non-merchant transaction types (checked first: these
     # are unambiguous statement codes, not merchant names, so there's no
     # risk of them being "stolen" by a later, more generic merchant rule) ---
-    (r"\b(sms\s*chg|annual\s*fee|amc\s*chg|min\s*bal\s*chg|penal\s*charge|chq\s*bounce|gst\s*on\s*chg)\b", "Bank Charges & Fees", "Unclassified"), # May need refinement
-    (r"\b(int\.?\s*cr|interest\s*credit(ed)?|cashback|goog\s*payme)\b", "Interest & Cashback", "Income"),
-    (r"\b(atm[\s\-]?wdl|atm[\s\-]?cash|cash\s*withdrawal)\b", "ATM & Cash Withdrawal", "Unclassified Cash"),
+    (r"\b(sms\s*chg|annual\s*fee|amc\s*chg|min\s*bal\s*chg|penal\s*charge|chq\s*bounce|gst\s*on\s*chg)\b", "Bank Charges & Fees", "Unclassified", "non_discretionary"), # May need refinement
+    (r"\batm\s+(?:card\s+)?(?:pending\s+)?(?:amc|annual\s+maintenance(?:\s+charges?)?)\b", "Bank Charges & Fees", "Unclassified", "non_discretionary"),
+    (r"\bupi\s+rev(?:ersal)?\b", UPI_REVERSAL_CATEGORY, "Payment Reversal", "non_discretionary"),
+    (r"\b(int\.?\s*cr|interest\s*credit(ed)?|cashback)\b", "Interest & Cashback", "Income", "non_discretionary"),
+    (r"^(?:c(?:a)?sh\s*dep(?:osit)?\b|cdm(?:\d+|\b)|atm\s+cash\s+dep(?:osit)?\b)", CASH_DEPOSIT_CATEGORY, "Cash Deposit", "non_discretionary"),
+    (r"\b(atm[\s\-]?wdl|atm[\s\-]?cash|cash\s*withdrawal)\b", "ATM & Cash Withdrawal", "Unclassified Cash", "discretionary"),
 
     # --- Income (checked early so "salary" narration text doesn't get
     # swallowed by an unrelated merchant-name coincidence) ---
-    (r"\b(salary|payroll|stipend)\b", "Salary/Income", "Income"),
+    (r"\b(salary|payroll|stipend)\b", "Salary/Income", "Income", "non_discretionary"),
+
+    # Incoming UPI merchant names and payment handles don't establish the
+    # source of a credit. Keep these in review unless an explicit rule above
+    # already identified the source or type of credit.
+    (r"\bupi\s+cr\b", "Transfer", "Ambiguous Transfer", "discretionary"),
+    (r"\bgoog\s*payme\b", "Interest & Cashback", "Income", "non_discretionary"),
 
     # --- Loans, EMIs, insurance, investments, education (fairly distinctive
     # vocab, low collision risk, but ahead of generic Shopping/Subscriptions) ---
-    (r"\b(emi|bajaj\s*fin(ance)?|home\s*credit|muthoot|moneyview|\bnach\b|loan\s*repayment)\b", "Loan/EMI", "Essential"),
-    (r"\b(\blic\b|hdfc\s*life|icici\s*prudential|policybazaar|max\s*life|star\s*health|bajaj\s*allianz|sbi\s*life|pmsby|pmjjby|new\s*india\s*assura)\b", "Insurance", "Essential"),
-    (r"\b(zerodha|groww|upstox|coin\s*by\s*zerodha|kuvera|paytm\s*money|indmoney|smallcase|mutual\s*fund|\bsip\b|\bnps\b|\bppf\b|\bapy\b)\b", "Investments", "Savings"),
-    (r"\b(byju'?s?|unacademy|vedantu|udemy|coursera|upgrad|tuition\s*fee|college\s*fee|school\s*fee|schoolfee)\b", "Education", "Essential"),
+    (r"\b(emi|bajaj\s*fin(ance)?|home\s*credit|muthoot|moneyview|\bnach\b|loan\s*repayment)\b", "Loan/EMI", "Essential", "non_discretionary"),
+    (r"\b(\blic\b|hdfc\s*life|icici\s*prudential|policybazaar|max\s*life|star\s*health|bajaj\s*allianz|sbi\s*life|pmsby|pmjjby|new\s*india\s*assura)\b", "Insurance", "Essential", "non_discretionary"),
+    (r"\b(zerodha|groww|upstox|coin\s*by\s*zerodha|kuvera|paytm\s*money|indmoney|smallcase|mutual\s*fund|\bsip\b|\bnps\b|\bppf\b|\bapy\b)\b", "Investments", "Savings", "non_discretionary"),
+    # Banks truncate institution names and UPI payee handles in statement narrations.
+    # Require both markers for abbreviated names, since "college" alone is ambiguous.
+    (r"\b(?:apj\s+abdu(?:l)?\s+hdfc\s+apjabdulka\w*|college\s+sbin\s+cechengann(?:ur)?|apj\s+abdul\s+kalam\s+technological\s+university|college\s+of\s+engineering\s+chengannur)\b", "Education", "Essential", "non_discretionary"),
+    (r"\b(byju'?s?|unacademy|vedantu|udemy|coursera|upgrad|tuition\s*fee|college\s*fee|school\s*fee|schoolfee)\b", "Education", "Essential", "non_discretionary"),
 
     # --- Groceries BEFORE Food & Delivery (e.g. "swiggy instamart") ---
-    (r"\b(bigbasket|blinkit|zepto|swiggy\s*instamart|dunzo|jiomart|\bdmart\b|reliance\s*fresh|reliance\s*smart|spencer'?s|nature'?s\s*basket|grofers|m\s*m\s*mart|\blulu\b)\b", "Groceries", "Essential"),
-    (r"\b(swiggy|zomato|ubereats|dominos|mcdonald'?s?|kfc|pizza\s*hut|faasos|box8|freshmenu|eatsure|le\s*kitchen|juice\s*hub|jo\s*bakery|burger\s*k)\b", "Food & Delivery", "Discretionary"),
+    (r"\b(bigbasket|blinkit|zepto|swiggy\s*instamart|dunzo|jiomart|\bdmart\b|reliance\s*fresh|reliance\s*smart|spencer'?s|nature'?s\s*basket|grofers|m\s*m\s*mart|\blulu\b)\b", "Groceries", "Essential", "non_discretionary"),
+    # Match truncated restaurant names in the UPI payee field, using the
+    # following bank code to distinguish them from personal names and memos.
+    (
+        r"\bupi\s+dr\s+(?:ifthar\s+ut\s*ib|funduq\s+a\s+yesb|"
+        r"cafe\s+clu\s+sibl|kizza\s+gr\s+yesb|delicia\s+sibl|deva\s+cafe\s+ioba)\b",
+        "Food & Delivery", "Discretionary", "discretionary",
+    ),
+    (r"\b(swiggy|zomato|ubereats|dominos|mcdonald'?s?|kfc|pizza\s*hut|faasos|box8|freshmenu|eatsure|le\s*kitchen|juice\s*hub|jo\s*bakery|burger\s*k)\b", "Food & Delivery", "Discretionary", "discretionary"),
 
     # --- Travel BEFORE local Transport (e.g. "indigo" flight vs local fuel) ---
-    (r"\b(makemytrip|goibibo|ixigo|irctc|indigo|spicejet|vistara|air\s*india|\boyo\b|airbnb|redbus|bdpg2\s*ir)\b", "Travel", "Discretionary"),
-    (r"railway", "Travel", "Discretionary"),
-    (r"\b(uber|ola|rapido|petrol|\bfuel\b|fuels|indianoil|hpcl|bpcl|star\s*fuels|hp\s*petro|fastag|metro\s*card)\b", "Transport", "Essential"),
+    (r"\b(makemytrip|goibibo|ixigo|irctc|indigo|spicejet|vistara|air\s*india|\boyo\b|airbnb|redbus|bdpg2\s*ir)\b", "Travel", "Discretionary", "discretionary"),
+    (r"railway", "Travel", "Discretionary", "discretionary"),
+    (r"\b(uber|ola|rapido|petrol|\bfuel\b|fuels|indianoil|hpcl|bpcl|star\s*fuels|hp\s*petro|fastag|metro\s*card)\b", "Transport", "Essential", "non_discretionary"),
 
     # --- Entertainment / Subscriptions BEFORE Shopping (e.g. "amazon prime video") ---
-    (r"\b(bookmyshow|\bpvr\b|\binox\b|cinepolis)\b", "Entertainment", "Discretionary"),
-    (r"\b(netflix|spotify|hotstar|prime\s*video|youtube\s*premium|google\s*play|google\s*one|audible|sonyliv|zee5|jiocinema|gaana|wynk|apple\.com|scribd|jiosaavn)\b|\bplaystore", "Subscriptions", "Discretionary"),
-    (r"\b(amazon|flipkart|myntra|ajio|nykaa|meesho|snapdeal|tata\s*cliq|\bcroma\b|reliance\s*digital|decathlon)\b", "Shopping", "Discretionary"),
+    (r"\b(bookmyshow|\bpvr\b|\binox\b|cinepolis)\b", "Entertainment", "Discretionary", "discretionary"),
+    # A Google Play payment handle identifies the channel, not a recurring
+    # charge. Generic debits through this handle need review unless the memo
+    # contains subscription or mandate evidence.
+    (
+        r"\bupi\s+dr\s+google\s+a\s+utib\s+playstoreg\b"
+        r"(?!.*\b(?:mand(?:ate)?|auto\s*pay|subscription|recurring)\b)",
+        "Transfer", "Ambiguous Transfer", "discretionary",
+    ),
+    (r"\b(netflix|spotify|hotstar|prime\s*video|youtube\s*premium|google\s*play|google\s*one|audible|sonyliv|zee5|jiocinema|gaana|wynk|apple\.com|scribd|jiosaavn)\b|\bplaystore", "Subscriptions", "Discretionary", "discretionary"),
+    (r"\b(amazon|flipkart|myntra|ajio|nykaa|meesho|snapdeal|tata\s*cliq|\bcroma\b|reliance\s*digital|decathlon)\b", "Shopping", "Discretionary", "discretionary"),
 
-    (r"\brent\b|\blandlord\b", "Rent", "Essential"),
-    (r"\b(electricity|water\s*bill|broadband|airtel|\bjio\b|bsnl|act\s*fibernet|tata\s*power|adani\s*electricity|gas\s*cylinder|indane|hp\s*gas|bharat\s*gas|\bvodafon|gpay\s*bp\s*re|gpayrechar|bhimrechar)", "Utilities", "Essential"),
-    (r"\b(hospital|pharmacy|apollo|clinic|medplus|practo|\b1mg\b|pharmeasy|netmeds|cult\.?fit|curefit|healthians|diagnostics)\b", "Healthcare", "Essential"),
+    (r"\brent\b|\blandlord\b", "Rent", "Essential", "non_discretionary"),
+    (r"\b(electricity|water\s*bill|broadband|airtel|\bjio\b|bsnl|act\s*fibernet|tata\s*power|adani\s*electricity|gas\s*cylinder|indane|hp\s*gas|bharat\s*gas|\bvodafon|gpay\s*bp\s*re|gpayrechar|bhimrechar)", "Utilities", "Essential", "non_discretionary"),
+    (r"\b(hospital|pharmacy|apollo|clinic|medplus|practo|\b1mg\b|pharmeasy|netmeds|cult\.?fit|curefit|healthians|diagnostics)\b", "Healthcare", "Essential", "non_discretionary"),
 
     # --- Generic bank transaction-type / peer-transfer markers ---
     # These MUST be checked LAST among category rules. They are broad, structural 
     # catch-alls (e.g., a bank prefixing all UPI debits with "WDL TFR").
     # If placed earlier, they swallow valid merchant names (e.g. "WDL TFR SWIGGY" 
     # would incorrectly become Transfer instead of Food & Delivery).
-    (r"\bwdl\s*tfr\b", "Transfer", "Ambiguous Transfer"),
-    (r"\b(upi|imps)\b.*\b(p2p|p2a)\b|\b(p2p|p2a)\b.*\b(upi|imps)\b", "Transfer", "Ambiguous Transfer"),
+    (r"\bwdl\s*tfr\b", "Transfer", "Ambiguous Transfer", "discretionary"),
+    (r"\b(upi|imps)\b.*\b(p2p|p2a)\b|\b(p2p|p2a)\b.*\b(upi|imps)\b", "Transfer", "Ambiguous Transfer", "discretionary"),
 
     # --- Bare ATM catch-all (checked LAST so merchant-specific rules like
     # Travel/railway get first shot at POS-ATM-routed purchase narrations
     # that happen to contain "ATM" as a network prefix) ---
-    (r"\batm\b", "ATM & Cash Withdrawal", "Unclassified Cash"),
+    (r"\batm\b", "ATM & Cash Withdrawal", "Unclassified Cash", "discretionary"),
 ]
 
-_COMPILED_RULES = [(re.compile(pattern), category) for pattern, category, _ in RULES]
+_COMPILED_RULES = [(re.compile(pattern), category) for pattern, category, _, _ in RULES]
 
-_CATEGORY_TO_ROLE = {category: role for _, category, role in RULES}
+_CATEGORY_TO_ROLE = {category: role for _, category, role, _ in RULES}
 _CATEGORY_TO_ROLE.update({
+    "Own Account Transfer": "Internal Transfer",
     "Salary/Income": "Income",
+    "Recurring Income": "Income",
     "Transfer": "Ambiguous Transfer",
     "Uncategorized": "Unclassified",
+})
+
+_CATEGORY_TO_SPEND_TYPE = {category: spend_type for _, category, _, spend_type in RULES}
+_CATEGORY_TO_SPEND_TYPE.update({
+    "Own Account Transfer": "non_discretionary",
+    "Salary/Income": "non_discretionary",
+    "Recurring Income": "non_discretionary",
+    "Transfer": "discretionary",
+    "Uncategorized": "discretionary",
 })
 
 _TRANSFER_TYPE_PATTERN = re.compile(r"\b(p2m|p2a|p2p)\b")
@@ -136,6 +181,17 @@ def get_financial_role(category: str) -> str:
     return "Unclassified"
 
 
+def get_spend_type(category: str) -> str:
+    """
+    Returns the spend_type associated with a category ("discretionary" or "non_discretionary").
+    Returns "discretionary" and logs a warning for unrecognized categories.
+    """
+    if category in _CATEGORY_TO_SPEND_TYPE:
+        return _CATEGORY_TO_SPEND_TYPE[category]
+    logger.warning("Unmapped category %r encountered — bucketing as discretionary.", category)
+    return "discretionary"
+
+
 TRUST_TIER_FULL_WEIGHT = "full_weight"
 TRUST_TIER_TOTALS_ONLY = "totals_only"
 TRUST_TIER_FLAG_IF_DRIVING = "flag_if_driving"
@@ -167,4 +223,4 @@ def get_trust_tier(source: str, confidence: float) -> str:
         return TRUST_TIER_TOTALS_ONLY
 
 # Identifies the version of rules logic for future schema recategorizations
-RULES_VERSION = "1.0.0"
+RULES_VERSION = "1.8.0"

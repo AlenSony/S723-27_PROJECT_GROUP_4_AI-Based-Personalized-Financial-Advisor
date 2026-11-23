@@ -3,7 +3,7 @@ from pymongo import UpdateOne
 from bson import ObjectId
 
 from app.db.mongo import get_database
-from app.ml.financial_planning import compute_monthly_summary
+from app.ml.financial_planning import LOAN_SUMMARY_FIELDS, classify_transfer_payees, compute_monthly_summary
 
 
 async def recompute_monthly_summaries(user_id: ObjectId | str, affected_months: set[str]) -> None:
@@ -45,14 +45,25 @@ async def recompute_monthly_summaries(user_id: ObjectId | str, affected_months: 
     for partial_doc in existing_partial:
         affected_months.add(partial_doc["month"])
 
+    # 2. Pre-compute transfer payee labels from ALL user transactions so
+    #    cross-month recurring payees are correctly classified even when
+    #    recomputing a single month's summary.
+    from app.db.transactions_repository import get_user_transactions
+    all_txns = await get_user_transactions(user_id)
+    # A counterpart arriving in a later upload can change an earlier month.
+    affected_months.update(t['date'][:7] for t in all_txns if isinstance(t.get('date'), str) and len(t['date']) >= 7)
+    all_transfer_txns = [t for t in all_txns if t.get("category") == "Transfer"]
+    transfer_labels = classify_transfer_payees(all_transfer_txns)
+
     operations = []
     for month in affected_months:
-        # Fetch all transactions for this month
-        cursor = db.transactions.find({
-            "user_id": user_id,
-            "date": {"$regex": f"^{month}"}
-        })
-        month_txns = await cursor.to_list(length=None)
+        # Filter to just this month's transactions from the pre-fetched list.
+        month_txns = [
+            t for t in all_txns
+            if isinstance(t.get("date", ""), str)
+            and len(t["date"]) >= 7
+            and t["date"][:7] == month
+        ]
         
         # If a month somehow lost all transactions, we delete its summary
         if not month_txns:
@@ -62,7 +73,12 @@ async def recompute_monthly_summaries(user_id: ObjectId | str, affected_months: 
         # run compute_monthly_summary which expects a list of dicts.
         # it returns a list of dictionaries with month aggregates. 
         # Since we just pass one month's txns, it returns a 1-item list.
-        summary_res = compute_monthly_summary(month_txns)
+        # Pass pre-computed transfer labels so classification uses the
+        # full history, not just this month's data.
+        summary_res = compute_monthly_summary(
+            month_txns,
+            transfer_payee_labels=transfer_labels,
+        )
         if not summary_res:
             continue
             
@@ -77,6 +93,7 @@ async def recompute_monthly_summaries(user_id: ObjectId | str, affected_months: 
                 {"$set": {
                     "is_partial_month": is_partial,
                     "total_income": summary_doc["total_income"],
+                    **{field: summary_doc[field] for field in LOAN_SUMMARY_FIELDS},
                     "salary_income": summary_doc.get("salary_income", 0.0), # compute_monthly_summary does not split this currently, we use total_income
                     "other_income": summary_doc.get("other_income", 0.0),
                     "total_essential": summary_doc["total_essential"],
@@ -105,3 +122,19 @@ async def get_monthly_summaries(user_id: ObjectId | str) -> list[dict]:
     db = get_database()
     cursor = db.monthly_summaries.find({"user_id": user_id}).sort("month", 1)
     return await cursor.to_list(length=None)
+
+
+async def get_loan_monthly_summaries(user_id: ObjectId | str) -> list[dict]:
+    """Read affordability inputs, deriving missing legacy fields from the ledger."""
+    summaries = await get_monthly_summaries(user_id)
+    missing = [
+        row for row in summaries if any(row.get(field) is None for field in LOAN_SUMMARY_FIELDS)
+    ]
+    if missing:
+        from app.db.transactions_repository import get_user_transactions
+        ledger = await get_user_transactions(user_id)
+        rebuilt = {row["month"]: row for row in compute_monthly_summary(ledger)}
+        for row in missing:
+            if month := rebuilt.get(row["month"]):
+                row.update({field: month[field] for field in LOAN_SUMMARY_FIELDS})
+    return summaries

@@ -7,6 +7,7 @@
 /// Graceful fallback: if backend endpoints don't exist yet (404), the
 /// provider surfaces an "endpoint unavailable" flag so the UI can show
 /// a clear "Chat isn't available yet" state instead of a broken screen.
+library;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/api_endpoints.dart';
@@ -82,9 +83,8 @@ class ChatNotifier extends StateNotifier<ChatState> {
 
   /// System intro message shown at the start of every new conversation.
   static const _introContent =
-      'I can help explain your spending patterns and recommendations. '
-      'I don\'t provide specific investment or loan product advice — '
-      'for that, please consult a licensed advisor.';
+      'I can help explain your spending patterns and recommend loan schemes '
+      'based on your financial history.';
 
 
   /// Initialize chat state. Called when the chat screen opens.
@@ -207,11 +207,12 @@ class ChatNotifier extends StateNotifier<ChatState> {
         await SecureStorage.saveConversationId(conversationId);
       }
 
-      final assistantMessage = ChatMessage(
-        role: 'assistant',
-        content: reply,
-        timestamp: DateTime.now(),
-      );
+      final assistantMessage = ChatMessage.fromJson({
+        'role': 'assistant',
+        'content': reply,
+        'timestamp': DateTime.now().toIso8601String(),
+        'structured_response': response['structured_response'],
+      });
 
       state = state.copyWith(
         conversationId: conversationId,
@@ -219,12 +220,14 @@ class ChatNotifier extends StateNotifier<ChatState> {
         isSending: false,
       );
     } on ServerException catch (e) {
-      if (e.statusCode == 404) {
-        // Endpoint not built yet
+      if (e.statusCode == 404 && state.conversationId != null) {
+        // The conversation session was not found on backend -> reset conversationId
+        await SecureStorage.deleteConversationId();
         state = state.copyWith(
+          clearConversationId: true,
           isSending: false,
-          isEndpointAvailable: false,
         );
+        _appendErrorMessage('Your previous conversation expired. Please send your message again.');
         return;
       }
       _appendErrorMessage();
@@ -232,6 +235,10 @@ class ChatNotifier extends StateNotifier<ChatState> {
       _appendErrorMessage();
     } catch (_) {
       _appendErrorMessage();
+    } finally {
+      if (mounted && state.isSending) {
+        state = state.copyWith(isSending: false);
+      }
     }
   }
 
@@ -250,10 +257,10 @@ class ChatNotifier extends StateNotifier<ChatState> {
 
   /// Appends an inline error message to the chat so the user sees the failure
   /// in context rather than via a toast/snackbar that could be missed.
-  void _appendErrorMessage() {
+  void _appendErrorMessage([String? customMessage]) {
     final errorMessage = ChatMessage(
       role: 'assistant',
-      content: "Sorry, I couldn't process that — please try again.",
+      content: customMessage ?? "Sorry, I couldn't process that — please try again.",
       timestamp: DateTime.now(),
     );
 

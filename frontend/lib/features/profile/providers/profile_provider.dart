@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/providers/financial_data_provider.dart';
 import '../../monthly_report/models/monthly_report_model.dart';
 
 // ── Models ───────────────────────────────────────────────────────────────────
@@ -24,7 +25,8 @@ class HistoryItem {
       jobId: json['job_id'] as String? ?? json['id'] as String? ?? '',
       status: json['status'] as String? ?? 'processing',
       filename: json['filename'] as String? ?? 'statement.csv',
-      createdAt: DateTime.tryParse(json['created_at'] as String? ?? '') ?? DateTime.now(),
+      createdAt: DateTime.tryParse(json['created_at'] as String? ?? '') ??
+          DateTime.now(),
       error: json['error'] as String?,
     );
   }
@@ -35,128 +37,97 @@ class HistoryItem {
 class ProfileState {
   final bool isLoading;
   final bool isAggregating;
+  final bool hasFetched;
   final List<HistoryItem> history;
   final String? errorMessage;
   final List<MonthlyIncomeExpense> cumulativeMonthly;
-  final int overlappingMonthsCount;
 
   ProfileState({
     this.isLoading = false,
     this.isAggregating = false,
+    this.hasFetched = false,
     this.history = const [],
     this.errorMessage,
     this.cumulativeMonthly = const [],
-    this.overlappingMonthsCount = 0,
   });
 
   ProfileState copyWith({
     bool? isLoading,
     bool? isAggregating,
+    bool? hasFetched,
     List<HistoryItem>? history,
     String? errorMessage,
     List<MonthlyIncomeExpense>? cumulativeMonthly,
-    int? overlappingMonthsCount,
+    bool clearError = false,
   }) {
     return ProfileState(
       isLoading: isLoading ?? this.isLoading,
       isAggregating: isAggregating ?? this.isAggregating,
+      hasFetched: hasFetched ?? this.hasFetched,
       history: history ?? this.history,
-      errorMessage: errorMessage ?? this.errorMessage,
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       cumulativeMonthly: cumulativeMonthly ?? this.cumulativeMonthly,
-      overlappingMonthsCount: overlappingMonthsCount ?? this.overlappingMonthsCount,
     );
   }
 }
 
 // ── Provider ─────────────────────────────────────────────────────────────────
 
-final profileProvider = StateNotifierProvider<ProfileNotifier, ProfileState>((ref) {
-  return ProfileNotifier(ApiClient.instance);
+final profileProvider =
+    StateNotifierProvider<ProfileNotifier, ProfileState>((ref) {
+  final version = ref.watch(financialDataVersionProvider);
+  final notifier = ProfileNotifier(ref.watch(apiClientProvider).get);
+  if (version.token != null) {
+    Future.microtask(() {
+      if (notifier.mounted) notifier.refresh();
+    });
+  }
+  return notifier;
 });
 
 class ProfileNotifier extends StateNotifier<ProfileState> {
-  final ApiClient _apiClient;
+  final Future<Map<String, dynamic>> Function(String) _get;
 
-  ProfileNotifier(this._apiClient) : super(ProfileState());
+  ProfileNotifier(this._get) : super(ProfileState());
 
   Future<void> refresh() async {
     try {
-      state = state.copyWith(isLoading: true, errorMessage: null);
-      
-      final historyResponse = await _apiClient.get('/statements/history?limit=50');
+      state = state.copyWith(
+        isLoading: true,
+        isAggregating: true,
+        clearError: true,
+        cumulativeMonthly: [],
+      );
+
+      final historyResponse = await _get('/statements/history?limit=50');
+      if (!mounted) return;
       final items = (historyResponse['items'] as List<dynamic>? ?? [])
           .map((e) => HistoryItem.fromJson(e as Map<String, dynamic>))
           .toList();
-          
-      state = state.copyWith(isLoading: false, history: items, isAggregating: true);
-      
-      // Fetch results for completed jobs to build cumulative analysis
-      await _aggregateResults(items);
-      
-    } catch (e) {
+
       state = state.copyWith(
-        isLoading: false, 
+          isLoading: false,
+          hasFetched: true,
+          history: items,
+          isAggregating: true);
+
+      // Totals come from the shared transaction store, independently of this
+      // paginated upload list. Never add per-statement totals together.
+      final response = await _get('/statements/summary');
+      if (!mounted) return;
+      final report = MonthlyReport.fromJson(response);
+      state = state.copyWith(
         isAggregating: false,
+        cumulativeMonthly: report.monthly,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      state = state.copyWith(
+        isLoading: false,
+        isAggregating: false,
+        hasFetched: true,
         errorMessage: 'Failed to load profile data: $e',
       );
-    }
-  }
-
-  Future<void> _aggregateResults(List<HistoryItem> items) async {
-    try {
-      final doneItems = items.where((i) => i.status == 'done').toList();
-      
-      final Map<String, MonthlyIncomeExpense> mergedMonths = {};
-      int overlaps = 0;
-      
-      for (final item in doneItems) {
-        try {
-          final result = await _apiClient.get('/statements/result/${item.jobId}');
-          
-          if (result['monthly_report'] != null) {
-            final report = MonthlyReport.fromJson(result['monthly_report'] as Map<String, dynamic>);
-            
-            for (final monthData in report.monthly) {
-              if (mergedMonths.containsKey(monthData.month)) {
-                overlaps++;
-                final existing = mergedMonths[monthData.month]!;
-                
-                // Simple merge for the fallback logic
-                final mergedCats = Map<String, double>.from(existing.expenditureByCategory);
-                monthData.expenditureByCategory.forEach((k, v) {
-                  mergedCats[k] = (mergedCats[k] ?? 0) + v;
-                });
-                
-                mergedMonths[monthData.month] = MonthlyIncomeExpense(
-                  month: monthData.month,
-                  isPartialMonth: existing.isPartialMonth && monthData.isPartialMonth,
-                  totalIncome: existing.totalIncome + monthData.totalIncome,
-                  salaryIncome: existing.salaryIncome + monthData.salaryIncome,
-                  otherIncome: existing.otherIncome + monthData.otherIncome,
-                  totalExpenditure: existing.totalExpenditure + monthData.totalExpenditure,
-                  expenditureByCategory: mergedCats,
-                  net: existing.net + monthData.net,
-                );
-              } else {
-                mergedMonths[monthData.month] = monthData;
-              }
-            }
-          }
-        } catch (_) {
-          // Ignore individual fetch failures, just skip this job
-        }
-      }
-      
-      final sortedMonthly = mergedMonths.values.toList()
-        ..sort((a, b) => a.month.compareTo(b.month)); // Sort chronologically e.g. "2026-04"
-        
-      state = state.copyWith(
-        isAggregating: false,
-        cumulativeMonthly: sortedMonthly,
-        overlappingMonthsCount: overlaps,
-      );
-    } catch (e) {
-      state = state.copyWith(isAggregating: false);
     }
   }
 }

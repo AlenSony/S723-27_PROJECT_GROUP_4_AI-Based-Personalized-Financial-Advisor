@@ -49,8 +49,10 @@ class ExpenseCategorizer:
 
         rule_category = match_rule(normalized)
         if rule_category:
+            from .rules import get_spend_type
             return {
                 "category": rule_category,
+                "spend_type": get_spend_type(rule_category),
                 "source": "rule",
                 "confidence": 1.0,
                 "normalized_text": normalized,
@@ -70,10 +72,14 @@ class ExpenseCategorizer:
         best_idx = probs.argmax()
         confidence = float(probs[best_idx])
         predicted_category = classes[best_idx]
+        
+        from .rules import get_spend_type
+        spend_type = get_spend_type(predicted_category)
 
         if confidence < CONFIDENCE_THRESHOLD:
             return {
                 "category": None,
+                "spend_type": None,
                 "source": "needs_llm_fallback",
                 "confidence": confidence,
                 "normalized_text": normalized,
@@ -82,6 +88,7 @@ class ExpenseCategorizer:
 
         return {
             "category": predicted_category,
+            "spend_type": spend_type,
             "source": "ml",
             "confidence": confidence,
             "normalized_text": normalized,

@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../core/utils/currency_format.dart';
 import '../providers/statement_upload_provider.dart';
 import 'category_bar.dart';
 
@@ -119,7 +119,7 @@ class CategoryBreakdownView extends StatelessWidget {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            '${isNetPositive ? '+' : '−'}₹${NumberFormat.currency(symbol: '', decimalDigits: 0).format(netCashFlow.abs())}',
+                            '${isNetPositive ? '+' : '−'}${formatINR(netCashFlow.abs())}',
                             style: TextStyle(
                               fontSize: 20,
                               fontWeight: FontWeight.w700,
@@ -377,10 +377,7 @@ class _KpiMetricCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
 
-    final formatted = NumberFormat.currency(
-      symbol: '₹',
-      decimalDigits: 0,
-    ).format(amount);
+    final formatted = formatINR(amount);
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -446,10 +443,7 @@ class _SegmentedTransactionTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final amountStr = NumberFormat.currency(
-      symbol: '₹',
-      decimalDigits: 0,
-    ).format(transaction.amount);
+    final amountStr = formatINR(transaction.amount);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),

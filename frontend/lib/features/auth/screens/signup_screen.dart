@@ -21,7 +21,6 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
 
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
-  bool _isSuccess = false;
 
   @override
   void dispose() {
@@ -40,13 +39,6 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
         _passwordController.text,
         _nameController.text.trim(),
       );
-
-      final authState = ref.read(authProvider);
-      if (authState is! AuthError && mounted) {
-        setState(() {
-          _isSuccess = true;
-        });
-      }
     }
   }
 
@@ -59,125 +51,23 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
     // Shared input decoration for modern, clean text fields
     final inputDecoration = InputDecoration(
       filled: true,
-      fillColor: Colors.grey.shade50,
+      fillColor: AppColors.backgroundLight,
       contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
       // ... your borders ...
-      
+
       // Default color when NOT active
-      labelStyle: TextStyle(color: Colors.grey.shade600, fontSize: 14),
-      
+      labelStyle: TextStyle(color: AppColors.textSecondaryLight, fontSize: 14),
+
       // ADD THIS: Color when ACTIVE (focused)
       floatingLabelStyle: const TextStyle(
-        color: AppColors.primary, // <--- Change this to your desired active color
+        color:
+            AppColors.primary, // <--- Change this to your desired active color
         fontSize: 14,
         fontWeight: FontWeight.w600,
       ),
-      
-      hintStyle: TextStyle(color: Colors.grey.shade400, fontSize: 14),
-    );
 
-    // --- SUCCESS STATE UI ---
-    if (_isSuccess) {
-      return Scaffold(
-        backgroundColor: AppColors.backgroundLight,
-        body: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 40),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 400),
-                child: Container(
-                  padding: const EdgeInsets.all(40),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(24),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.03),
-                        blurRadius: 20,
-                        offset: const Offset(0, 10),
-                      ),
-                    ],
-                    border: Border.all(color: Colors.grey.shade100, width: 1),
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Modern Success Icon
-                      Container(
-                        width: 72,
-                        height: 72,
-                        decoration: BoxDecoration(
-                          color: AppColors.success.withOpacity(0.1),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Center(
-                          child: Container(
-                            width: 52,
-                            height: 52,
-                            decoration: const BoxDecoration(
-                              color: AppColors.success,
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(
-                              Icons.check_rounded,
-                              size: 32,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 32),
-                      Text(
-                        'Account Created',
-                        style: textTheme.headlineMedium?.copyWith(
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.textPrimaryLight,
-                          letterSpacing: -0.5,
-                        ),
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        'Your financial advisor profile has been set up successfully. Log in to start analyzing statements.',
-                        style: textTheme.bodyMedium?.copyWith(
-                          color: AppColors.textSecondaryLight,
-                          height: 1.5,
-                          fontSize: 15,
-                        ),
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 40),
-                      SizedBox(
-                        height: 56,
-                        width: double.infinity,
-                        child: FilledButton(
-                          onPressed: () => context.go('/login'),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: AppColors.primary,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                          ),
-                          child: const Text(
-                            'Continue to Login',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.3,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
+      hintStyle: TextStyle(color: AppColors.textMuted, fontSize: 14),
+    );
 
     // --- SIGN UP FORM UI ---
     return Scaffold(
@@ -200,7 +90,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                         width: 64,
                         height: 64,
                         decoration: BoxDecoration(
-                          color: AppColors.primary.withOpacity(0.1),
+                          color: AppColors.primary.withValues(alpha: 0.1),
                           shape: BoxShape.circle,
                         ),
                         child: Center(
@@ -251,7 +141,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                           color: AppColors.errorSubtle,
                           borderRadius: BorderRadius.circular(16),
                           border: Border.all(
-                            color: AppColors.error.withOpacity(0.1),
+                            color: AppColors.error.withValues(alpha: 0.1),
                           ),
                         ),
                         child: Row(
@@ -268,7 +158,9 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    authState.message.toLowerCase().contains('already exists')
+                                    authState.message
+                                            .toLowerCase()
+                                            .contains('already exists')
                                         ? 'This email is already registered. Try logging in instead.'
                                         : authState.message,
                                     style: const TextStyle(
@@ -277,7 +169,9 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                                       fontWeight: FontWeight.w500,
                                     ),
                                   ),
-                                  if (authState.message.toLowerCase().contains('already exists')) ...[
+                                  if (authState.message
+                                      .toLowerCase()
+                                      .contains('already exists')) ...[
                                     const SizedBox(height: 8),
                                     InkWell(
                                       onTap: () => context.go('/login'),
@@ -316,7 +210,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                         prefixIcon: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           child: Icon(Icons.person_outline_rounded,
-                              size: 22, color: Colors.grey.shade500),
+                              size: 22, color: AppColors.textMuted),
                         ),
                       ),
                       validator: (value) {
@@ -338,20 +232,23 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                         fontSize: 15,
                         fontWeight: FontWeight.w500,
                         // ADD THIS: Dynamic color based on focus
-                        color: WidgetStateColor.resolveWith((Set<WidgetState> states) {
+                        color: WidgetStateColor.resolveWith(
+                            (Set<WidgetState> states) {
                           if (states.contains(WidgetState.focused)) {
-                            return Colors.blue; // <--- Color when field is ACTIVE
+                            return Colors
+                                .blue; // <--- Color when field is ACTIVE
                           }
-                          return AppColors.textPrimaryLight; // <--- Color when field is INACTIVE
+                          return AppColors
+                              .textPrimaryLight; // <--- Color when field is INACTIVE
                         }),
-                        ),
+                      ),
                       decoration: inputDecoration.copyWith(
                         labelText: 'Email Address',
                         hintText: 'name@example.com',
                         prefixIcon: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           child: Icon(Icons.mail_outline_rounded,
-                              size: 22, color: Colors.grey.shade500),
+                              size: 22, color: AppColors.textMuted),
                         ),
                       ),
                       validator: (value) {
@@ -384,7 +281,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                         prefixIcon: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           child: Icon(Icons.lock_outline_rounded,
-                              size: 22, color: Colors.grey.shade500),
+                              size: 22, color: AppColors.textMuted),
                         ),
                         suffixIcon: Padding(
                           padding: const EdgeInsets.only(right: 8),
@@ -394,7 +291,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                                   ? Icons.visibility_outlined
                                   : Icons.visibility_off_outlined,
                               size: 22,
-                              color: Colors.grey.shade500,
+                              color: AppColors.textMuted,
                             ),
                             onPressed: () {
                               setState(() {
@@ -427,11 +324,14 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                         fontSize: 15,
                         fontWeight: FontWeight.w500,
                         // ADD THIS: Dynamic color based on focus
-                        color: WidgetStateColor.resolveWith((Set<WidgetState> states) {
+                        color: WidgetStateColor.resolveWith(
+                            (Set<WidgetState> states) {
                           if (states.contains(WidgetState.focused)) {
-                            return Colors.blue; // <--- Color when field is ACTIVE
+                            return Colors
+                                .blue; // <--- Color when field is ACTIVE
                           }
-                          return AppColors.textPrimaryLight; // <--- Color when field is INACTIVE
+                          return AppColors
+                              .textPrimaryLight; // <--- Color when field is INACTIVE
                         }),
                       ),
                       decoration: inputDecoration.copyWith(
@@ -440,7 +340,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                         prefixIcon: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           child: Icon(Icons.lock_outline_rounded,
-                              size: 22, color: Colors.grey.shade500),
+                              size: 22, color: AppColors.textMuted),
                         ),
                         suffixIcon: Padding(
                           padding: const EdgeInsets.only(right: 8),
@@ -450,11 +350,12 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                                   ? Icons.visibility_outlined
                                   : Icons.visibility_off_outlined,
                               size: 22,
-                              color: Colors.grey.shade500,
+                              color: AppColors.textMuted,
                             ),
                             onPressed: () {
                               setState(() {
-                                _obscureConfirmPassword = !_obscureConfirmPassword;
+                                _obscureConfirmPassword =
+                                    !_obscureConfirmPassword;
                               });
                             },
                           ),
@@ -510,7 +411,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                         Text(
                           'Already have an account?',
                           style: TextStyle(
-                            color: Colors.grey.shade600,
+                            color: AppColors.textSecondaryLight,
                             fontSize: 14,
                           ),
                         ),

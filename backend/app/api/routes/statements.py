@@ -9,6 +9,7 @@ their upload history.
   GET  /statements/status/{job_id} (protected)
   GET  /statements/result/{job_id} (protected)
   GET  /statements/history         (protected)
+  GET  /statements/summary         (protected, cumulative deduplicated report)
 
 All heavy lifting (parsing + categorization) happens in a BackgroundTask so
 the upload response is immediate (HTTP 202).
@@ -47,6 +48,7 @@ from app.db.mongo import get_database
 from app.ml.categorizer import ExpenseCategorizer
 from app.ml.enrichment import enrich_categorized_transactions
 from app.ml.llm_fallback import get_llm_fallback_provider
+from app.ml.upi_review import UPI_MARKER, extract_upi_debit_memo, upi_memo_categories
 from app.ml.payee_temporal_profile import (
     build_payee_profile,
     build_pattern_summary_string,
@@ -60,7 +62,7 @@ from app.ml.rules import RULES
 from app.ml.financial_planning import build_financial_summary
 from app.ml.income_detection import build_monthly_report
 from app.models.user import UserOut
-from app.db.transactions_repository import upsert_transactions, get_transactions_by_job_id
+from app.db.transactions_repository import upsert_transactions, get_transactions_by_job_id, get_user_transactions
 from app.db.payee_profiles_repository import recompute_payee_profiles
 from app.db.monthly_summaries_repository import recompute_monthly_summaries
 
@@ -93,7 +95,7 @@ OPTIONAL_CSV_COLUMNS = [
 ]
 
 # Known categories derived from rules + required extras — built once at import.
-_KNOWN_CATEGORIES = list({cat for _, cat, _ in RULES} | {"Salary/Income", "Transfer", "Uncategorized"})
+_KNOWN_CATEGORIES = list({cat for _, cat, _, _ in RULES} | {"Salary/Income", "Transfer", "Uncategorized"})
 
 
 # ── Sync → Async bridge for BackgroundTasks ────────────────────────────────────
@@ -177,6 +179,7 @@ class TransactionOut(BaseModel):
     description: str
     amount: float
     category: str
+    spend_type: str
     is_expense: bool
 
 
@@ -215,6 +218,10 @@ class MonthlyIncomeExpense(BaseModel):
 class MonthlyReportResponse(BaseModel):
     monthly: list[MonthlyIncomeExpense]
     recurring_income_sources: dict[str, dict]
+
+
+class CumulativeReportResponse(MonthlyReportResponse):
+    transactions_needing_review: int
 
 
 class FinancialSummaryResponse(BaseModel):
@@ -256,6 +263,7 @@ def _process_statement(
     tmp_path: str,
     file_extension: str,
     password: Optional[str],
+    account_id: str = "",
 ) -> None:
     """Parse and categorize a statement file.
 
@@ -297,7 +305,9 @@ def _process_statement(
                 }
             )
 
-        transactions = enrich_categorized_transactions(transactions)
+        transactions = enrich_categorized_transactions(
+            transactions, user_id=user_id, account_id=account_id,
+        )
 
         # ── Step D: Upsert Transactions to MongoDB ────────────────────────────
         upsert_res = _run_async(upsert_transactions(user_id, job_id, transactions))
@@ -310,6 +320,11 @@ def _process_statement(
         affected_months = {t["date"][:7] for t in transactions if len(t.get("date", "")) >= 7}
         if affected_months:
             _run_async(recompute_monthly_summaries(user_id, affected_months))
+            try:
+                from app.api.routes.risk_profile import recompute_profile_from_statements
+                _run_async(recompute_profile_from_statements(user_id))
+            except Exception as e:
+                logger.warning("Failed to trigger risk profile recomputation: %s", e)
 
         # ── Step F: Store Lightweight Metadata ───────────────────────────────
         dates = pd.to_datetime(df["transaction_date"], errors="coerce")
@@ -319,6 +334,8 @@ def _process_statement(
         _run_async(_update_job(job_id, {
             "status": "done",
             "date_range": {"start": min_date, "end": max_date} if min_date else None,
+            "statement_period_end": max_date,
+            "closing_balance": df.attrs.get("closing_balance"),
             "transaction_count": len(transactions),
             "new_transaction_count": upsert_res["new_count"],
             "duplicate_count": upsert_res["duplicate_count"]
@@ -483,6 +500,16 @@ def _categorize(df: pd.DataFrame, job_id: str) -> Optional[pd.DataFrame]:
             state["category"] = "Uncategorized"
             state["source"] = "error"
 
+        if state["category"] in (None, "Transfer", "Uncategorized") and UPI_MARKER.search(desc):
+            # Keep ambiguous credits and opaque debits in review. A structured
+            # debit memo with purpose wording may go directly to the fallback.
+            state["category"] = "Transfer"
+            state["source"] = "transfer_code_default"
+            state["confidence"] = 0.5
+            memo = extract_upi_debit_memo(desc) if is_expense else None
+            if memo:
+                state["upi_memo"] = memo
+
         row_states.append(state)
 
     # Pass 2: Transfer Resolution
@@ -500,6 +527,31 @@ def _categorize(df: pd.DataFrame, job_id: str) -> Optional[pd.DataFrame]:
 
     # Pass 3: LLM Fallback
     for state in row_states:
+        if memo := state.get("upi_memo"):
+            if llm_provider is None:
+                continue
+            cache_key = f"upi-debit:{memo.casefold()}"
+            try:
+                result = llm_cache.get(None, cache_key)
+                if result is None:
+                    result = llm_provider.categorize(
+                        description="Outgoing UPI payment",
+                        memo=memo,
+                        few_shot_examples=[],
+                        known_categories=_KNOWN_CATEGORIES,
+                        upi_debit=True,
+                    )
+                    llm_cache.set(None, cache_key, result)
+                if (result.get("category") in upi_memo_categories(memo)
+                        and result.get("confidence", 0.0) >= 0.8):
+                    state["category"] = result["category"]
+                    state["confidence"] = result["confidence"]
+                    state["source"] = "llm_fallback"
+                    state["expense_pattern"] = "insufficient_data"
+            except Exception:
+                logger.warning("job_id=%s UPI memo classification failed; kept for review", job_id)
+            continue
+
         if state["source"] != "needs_llm_fallback":
             continue
             
@@ -573,16 +625,23 @@ def _build_result(transactions: list[dict]) -> dict:
     spend_by_cat = {}
     spend_by_pattern = {}
 
+    from app.ml.rules import NON_INCOME_CREDIT_TYPES, get_spend_type
+
     for txn in transactions:
+        cat = txn.get("category", "Uncategorized")
+        if "spend_type" not in txn:
+            txn["spend_type"] = get_spend_type(cat)
+            
+        if txn.get('is_internal_transfer') or txn.get('category') == 'Own Account Transfer':
+            continue
         amt = float(txn.get("amount", 0.0))
         if txn.get("is_expense", True):
             total_spend += amt
-            cat = txn.get("category", "Uncategorized")
             spend_by_cat[cat] = spend_by_cat.get(cat, 0.0) + amt
             
             pat = txn.get("expense_pattern", "one_off")
             spend_by_pattern[pat] = spend_by_pattern.get(pat, 0.0) + amt
-        else:
+        elif not txn.get('needs_review') and cat not in NON_INCOME_CREDIT_TYPES:
             total_income += amt
 
     # Category totals — sum debit_amount (spend) by category, sorted descending
@@ -652,6 +711,26 @@ def _fail_job(job_id: str, message: str) -> None:
 # ── Endpoints ─────────────────────────────────────────────────────────────────
 
 
+@router.get(
+    "/summary", response_model=CumulativeReportResponse,
+    summary="Cumulative monthly report from the user's deduplicated transactions",
+)
+async def get_cumulative_summary(
+    current_user: UserOut = Depends(get_current_user),
+) -> CumulativeReportResponse:
+    """Count each stored transaction once, regardless of its statement links.
+
+    Uses the same income/expenditure contract as per-statement reports, with
+    recurring income and partial-month flags calculated across the full history.
+    Upload history pagination does not restrict this report.
+    """
+    transactions = await get_user_transactions(current_user.id)
+    return CumulativeReportResponse(
+        **build_monthly_report(transactions),
+        transactions_needing_review=sum(bool(t.get("needs_review")) for t in transactions),
+    )
+
+
 @router.post(
     "/upload",
     response_model=UploadResponse,
@@ -666,6 +745,7 @@ async def upload_statement(
         default=None,
         description="PDF decryption password (PAN / DOB), if the file is password-protected. Never logged.",
     ),
+    account_id: str = Form(default="", max_length=128, description="Stable account alias; reuse for overlapping statements from the same account."),
 ):
     """Upload a bank statement (.pdf or .csv) for background parsing and categorization.
 
@@ -718,6 +798,7 @@ async def upload_statement(
         tmp_path=tmp_path,
         file_extension=ext,
         password=password,  # Never logged inside _process_statement
+        account_id=account_id.strip(),
     )
 
     logger.info("job_id=%s created for user=%s file='%s' size=%d bytes", job_id, current_user.id, filename, len(contents))

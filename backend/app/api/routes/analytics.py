@@ -1,0 +1,291 @@
+"""
+Spending Analytics API Endpoints.
+
+  GET  /analytics/spending-summary          — Compute/fetch spending analysis for a month
+  GET  /analytics/spending-summary/history  — Recent months of analysis results
+  PUT  /analytics/budget-cap                — Set per-category budget cap
+  GET  /analytics/budget-caps               — List all budget caps
+  DELETE /analytics/budget-cap              — Remove a budget cap
+"""
+
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
+
+from app.core.security import get_current_user
+from app.models.user import UserOut
+from app.db.spending_analysis_repository import (
+    get_spending_analysis_history,
+    get_user_budget_caps,
+    set_user_budget_cap,
+    delete_user_budget_cap,
+)
+from app.services.spending_analysis_service import get_or_compute_spending_analysis
+
+router = APIRouter(prefix="/analytics", tags=["analytics"])
+
+
+# ── Pydantic Models ──────────────────────────────────────────────────────────
+
+class CategoryAnalysis(BaseModel):
+    category: str
+    total_spent: float
+    transaction_count: int
+    avg_transaction_size: float
+    baseline_avg: float
+    baseline_std: float
+    baseline_months_used: int
+    percent_change: float
+    flagged: bool
+    severity: Optional[str] = None
+    reason: str
+    rule_used: str
+    budget_cap: Optional[float] = None
+    excluded_amount: Optional[float] = None
+    effective_spent: Optional[float] = None
+
+
+class SpendingSummaryResponse(BaseModel):
+    user_id: str
+    month: str
+    is_partial: bool
+    categories: List[CategoryAnalysis]
+    summary: str
+
+
+class SpendingHistoryResponse(BaseModel):
+    summaries: List[SpendingSummaryResponse]
+
+
+class BudgetCapRequest(BaseModel):
+    category: str = Field(..., description="Category name, e.g. 'Food & Delivery'")
+    amount: float = Field(..., gt=0, description="Budget cap in INR")
+
+
+class BudgetCapOut(BaseModel):
+    category: str
+    amount: float
+
+
+class BudgetCapsResponse(BaseModel):
+    caps: List[BudgetCapOut]
+
+
+class BudgetCapDeleteRequest(BaseModel):
+    category: str = Field(..., description="Category name to remove cap for")
+
+
+class SankeyNode(BaseModel):
+    id: str
+
+class SankeyLink(BaseModel):
+    source: str
+    target: str
+    value: float
+
+class SankeyResponse(BaseModel):
+    nodes: List[SankeyNode]
+    links: List[SankeyLink]
+
+
+# ── Endpoints ────────────────────────────────────────────────────────────────
+
+@router.get(
+    "/spending-summary",
+    response_model=SpendingSummaryResponse,
+    summary="Get spending analysis for a specific month",
+)
+async def get_spending_summary(
+    month: Optional[str] = Query(
+        None,
+        description="Month to analyze in YYYY-MM format. Defaults to current month.",
+        pattern=r"^\d{4}-\d{2}$",
+    ),
+    force_recompute: bool = Query(
+        False,
+        description="Force recomputation even if a cached result exists.",
+    ),
+    current_user: UserOut = Depends(get_current_user),
+) -> SpendingSummaryResponse:
+    """Compute or retrieve a spending analysis for the authenticated user.
+
+    If a cached result exists and ``force_recompute`` is False, returns
+    the cached version.  Otherwise, fetches all transactions, computes
+    baselines, detects overspending, and caches the result.
+    """
+    from datetime import date as _date
+    if month is None:
+        month = _date.today().strftime("%Y-%m")
+
+    user_id = str(current_user.id)
+
+    payload = await get_or_compute_spending_analysis(user_id, month, force_recompute=force_recompute)
+    return SpendingSummaryResponse(**payload)
+
+
+@router.get(
+    "/spending-summary/history",
+    response_model=SpendingHistoryResponse,
+    summary="Get recent months of spending analysis history",
+)
+async def get_spending_history(
+    months: int = Query(6, ge=1, le=24, description="Number of months to return"),
+    current_user: UserOut = Depends(get_current_user),
+) -> SpendingHistoryResponse:
+    """Return the most recent cached spending analyses for trend display."""
+    user_id = str(current_user.id)
+    docs = await get_spending_analysis_history(user_id, limit=months)
+
+    summaries = []
+    for doc in docs:
+        try:
+            summaries.append(SpendingSummaryResponse(**doc))
+        except Exception:
+            continue  # Skip malformed cached documents
+
+    return SpendingHistoryResponse(summaries=summaries)
+
+
+@router.put(
+    "/budget-cap",
+    response_model=BudgetCapOut,
+    summary="Set or update a per-category budget cap",
+)
+async def put_budget_cap(
+    body: BudgetCapRequest,
+    current_user: UserOut = Depends(get_current_user),
+) -> BudgetCapOut:
+    """Set a budget cap for a specific spending category.
+
+    If a cap already exists for this category, it is updated.
+    """
+    user_id = str(current_user.id)
+    await set_user_budget_cap(user_id, body.category, body.amount)
+    return BudgetCapOut(category=body.category, amount=body.amount)
+
+
+@router.get(
+    "/budget-caps",
+    response_model=BudgetCapsResponse,
+    summary="List all budget caps for the current user",
+)
+async def get_budget_caps(
+    current_user: UserOut = Depends(get_current_user),
+) -> BudgetCapsResponse:
+    """Return all per-category budget caps set by the current user."""
+    user_id = str(current_user.id)
+    caps = await get_user_budget_caps(user_id)
+    return BudgetCapsResponse(
+        caps=[BudgetCapOut(category=cat, amount=amt) for cat, amt in caps.items()],
+    )
+
+
+@router.delete(
+    "/budget-cap",
+    summary="Remove a budget cap for a category",
+)
+async def remove_budget_cap(
+    body: BudgetCapDeleteRequest,
+    current_user: UserOut = Depends(get_current_user),
+) -> dict:
+    """Delete a per-category budget cap."""
+    user_id = str(current_user.id)
+    deleted = await delete_user_budget_cap(user_id, body.category)
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No budget cap found for category '{body.category}'",
+        )
+    return {"detail": f"Budget cap for '{body.category}' removed"}
+@router.get(
+    "/sankey",
+    response_model=SankeyResponse,
+    summary="Get Sankey cashflow data for a specific month",
+)
+async def get_sankey(
+    month: Optional[str] = Query(
+        None,
+        description="Month to analyze in YYYY-MM format. Defaults to current month.",
+        pattern=r"^\d{4}-\d{2}$",
+    ),
+    current_user: UserOut = Depends(get_current_user),
+) -> SankeyResponse:
+    from datetime import date as _date
+    from app.db.transactions_repository import get_sankey_data
+    
+    if month is None:
+        month = _date.today().strftime("%Y-%m")
+
+    user_id = str(current_user.id)
+    raw_data = await get_sankey_data(user_id, month)
+    
+    total_income = 0.0
+    total_expense = 0.0
+    
+    nodes_set = set()
+    links = []
+    
+    # We will aggregate all income into "Total Income" node, or individual source nodes?
+    # The prompt says: "Income sources (from transaction income tags ...) become source nodes."
+    # So each income category becomes a source node, and links directly to expenses? 
+    # Sankey normally flows: Source -> Total Income -> Expenses -> Surplus
+    # Let's link Income Sources -> "Income Pool". Then "Income Pool" -> Expense Categories.
+    # Actually, the prompt says:
+    # "Income sources become source nodes. Spending categories become intermediate nodes.
+    # Whatever is left over becomes a link into a Surplus/Deficit terminal node."
+    
+    # To keep it simple: 
+    # Source Node for all Income: we can just use the income categories, but if we link them 
+    # directly to expenses, we don't know which income pays for which expense. 
+    # Usually, we route all income to a central node, e.g. "Budget" or "Available Funds", 
+    # then from "Available Funds" to Expenses.
+    # Or, the user just wants: "Salary" -> "Rent". But wait, "Salary" to "Rent" means we assume 
+    # Salary pays for Rent. If there are multiple incomes, it's complex.
+    # Let's route all income to a central "Income" node, then from "Income" to all expenses.
+    # Then "Income" -> "Surplus".
+    
+    income_categories = []
+    expense_categories = []
+    
+    for row in raw_data["data"]:
+        cat = row["_id"]["category"]
+        is_expense = row["_id"]["is_expense"]
+        total = float(row["total"])
+        
+        if total <= 0:
+            continue
+            
+        if not is_expense:
+            total_income += total
+            income_categories.append((cat, total))
+        else:
+            total_expense += total
+            expense_categories.append((cat, total))
+            
+    nodes_set.add("Available Funds")
+    
+    for cat, total in income_categories:
+        nodes_set.add(cat)
+        links.append(SankeyLink(source=cat, target="Available Funds", value=total))
+        
+    for cat, total in expense_categories:
+        nodes_set.add(cat)
+        links.append(SankeyLink(source="Available Funds", target=cat, value=total))
+        
+    surplus = total_income - total_expense
+    if surplus > 0:
+        nodes_set.add("Surplus")
+        links.append(SankeyLink(source="Available Funds", target="Surplus", value=surplus))
+    elif surplus < 0:
+        nodes_set.add("Deficit")
+        # Deficit means expenses exceeded income. So funds came from Deficit to Available Funds?
+        # Or Available Funds -> Deficit? Usually, we link "Deficit" -> "Available Funds" to balance.
+        links.append(SankeyLink(source="Deficit", target="Available Funds", value=abs(surplus)))
+        
+    return SankeyResponse(
+        nodes=[SankeyNode(id=n) for n in nodes_set],
+        links=links
+    )
+
+

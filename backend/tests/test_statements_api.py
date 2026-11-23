@@ -30,6 +30,55 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.db.mongo import get_database
 
+
+def test_only_upi_debit_with_purpose_memo_reaches_fallback(monkeypatch, mock_categorizer):
+    import pandas as pd
+    from app.api.routes import statements
+
+    provider = MagicMock()
+    provider.categorize.return_value = {"category": "Food & Delivery", "confidence": 0.95}
+    monkeypatch.setattr(statements, "get_llm_fallback_provider", lambda: provider)
+    mock_categorizer.categorize.return_value = {
+        "category": "Transfer", "source": "rule", "confidence": 1.0,
+    }
+    entries = [
+        ("DR", "lunch contribution order 123456", 100, 0),
+        ("DR", "Paid", 100, 0),
+        ("CR", "lunch contribution", 0, 100),
+    ]
+    df = pd.DataFrame([
+        {"description": f"UPI/{direction}/123456789012/Person/BANK/private@upi/{memo}",
+         "transaction_date": "2026-06-01", "payee_id": "private@upi",
+         "debit_amount": debit, "credit_amount": credit}
+        for direction, memo, debit, credit in entries
+    ])
+    result = statements._categorize(df, "upi-memo")
+    assert result["category"].tolist() == ["Food & Delivery", "Transfer", "Transfer"]
+    provider.categorize.assert_called_once()
+    assert provider.categorize.call_args.kwargs["memo"] == "lunch contribution order"
+    assert provider.categorize.call_args.kwargs["upi_debit"] is True
+
+
+@pytest.mark.parametrize("category", ["Cash Deposit", "UPI Reversal"])
+def test_non_income_credits_stay_visible_without_inflating_income(category):
+    from app.api.routes.statements import _build_result
+
+    transactions = [
+        {"date": f"2026-0{month}-05", "description": category,
+         "category": category, "amount": 1000.0, "is_expense": False, "payee_id": "test-payee"}
+        for month in (4, 5, 6)
+    ]
+    transactions.append(
+        {"date": "2026-06-05", "description": "Interest credit",
+         "category": "Interest & Cashback", "amount": 25.0, "is_expense": False}
+    )
+    result = _build_result(transactions)
+    assert len(result["transactions"]) == 4
+    assert result["total_income"] == 25.0
+    monthly = result["monthly_report"]
+    assert sum(row["total_income"] for row in monthly["monthly"]) == 25.0
+    assert monthly["recurring_income_sources"] == {}
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -204,12 +253,10 @@ def test_upload_too_large_rejected(client, auth_headers):
 # Test 5: GET /result while status == "processing" → 409 Conflict
 # ---------------------------------------------------------------------------
 
-def test_result_while_processing_returns_409(client, auth_headers, registered_user, mongo_db):
-    import asyncio
+@pytest.mark.anyio
+async def test_result_while_processing_returns_409(client, auth_headers, registered_user, mongo_db):
     user_data, _ = registered_user
-    job_id = asyncio.get_event_loop().run_until_complete(
-        _inject_processing_job(user_data["id"])
-    )
+    job_id = await _inject_processing_job(user_data["id"])
     resp = client.get(f"/statements/result/{job_id}", headers=auth_headers)
     assert resp.status_code == 409
     assert "not ready" in resp.json()["detail"].lower() or "still being processed" in resp.json()["detail"].lower()
@@ -256,3 +303,84 @@ def test_upload_missing_columns_csv_sets_failed_status(client, auth_headers):
     # Result endpoint should return 409 (not 500 / unhandled exception)
     result_resp = client.get(f"/statements/result/{job_id}", headers=auth_headers)
     assert result_resp.status_code == 409
+
+
+def test_cumulative_summary_requires_auth(client):
+    assert client.get("/statements/summary").status_code == 401
+
+
+def test_cumulative_summary_empty(client, auth_headers):
+    response = client.get("/statements/summary", headers=auth_headers)
+    assert response.status_code == 200
+    assert response.json() == {
+        "monthly": [], "recurring_income_sources": {}, "transactions_needing_review": 0,
+    }
+
+
+def test_cumulative_summary_deduplicates_overlapping_uploads(client, auth_headers):
+    first = _upload_csv(client, auth_headers)
+    overlapping = VALID_CSV_CONTENT + "2026-04-08,RENT,1200.0,0.0,120851.0,landlord\n"
+    second = _upload_csv(client, auth_headers, content=overlapping, filename="overlap.csv")
+    third = _upload_csv(client, auth_headers, content=overlapping, filename="reupload.csv")
+    for upload in (first, second, third):
+        assert upload.status_code == 202
+        status = client.get(f"/statements/status/{upload.json()['job_id']}", headers=auth_headers)
+        assert status.json()["status"] == "done", status.text
+
+    response = client.get("/statements/summary", headers=auth_headers)
+    assert response.status_code == 200, response.text
+    month = response.json()["monthly"][0]
+    assert month["month"] == "2026-04"
+    assert month["total_income"] == 75000
+    assert month["total_expenditure"] == 4149
+    assert sum(month["expenditure_by_category"].values()) == 4149
+    assert month["net"] == 70851
+
+
+@pytest.mark.anyio
+async def test_cumulative_summary_uses_all_history_and_only_current_user(client, auth_headers, registered_user, mongo_db):
+    from app.db.transactions_repository import upsert_transactions
+
+    owner = registered_user[0]["id"]
+    for month in ("01", "02", "03"):
+        await upsert_transactions(owner, f"job-{month}", [{
+            "date": f"2026-{month}-02", "amount": 100, "is_expense": True,
+            "category": "Shopping", "description": f"Purchase {month}",
+        }])
+    await upsert_transactions(ObjectId(), "other-job", [{
+        "date": "2026-02-02", "amount": 999999, "is_expense": True,
+        "category": "Shopping", "description": "Other user",
+    }])
+    # The cumulative endpoint reads unique transactions, not a page of job results.
+    await mongo_db.statements.insert_many([
+        {"user_id": owner, "created_at": datetime.now(timezone.utc), "status": "done"}
+        for _ in range(55)
+    ])
+    response = client.get("/statements/summary", headers=auth_headers)
+    assert response.status_code == 200, response.text
+    months = response.json()["monthly"]
+    assert [m["month"] for m in months] == ["2026-01", "2026-02", "2026-03"]
+    assert [m["total_expenditure"] for m in months] == [100, 100, 100]
+    assert [m["is_partial_month"] for m in months] == [True, False, True]
+
+
+def test_cumulative_summary_counts_only_pending_reviews(client, auth_headers, monkeypatch):
+    from app.api.routes import statements
+
+    async def ledger(user_id):
+        return [
+            {"date": "2026-10-01", "amount": 100, "category": "Shopping",
+             "is_expense": True, "needs_review": True},
+            {"date": "2026-10-02", "amount": 200, "category": "Own Account Transfer",
+             "is_expense": True, "is_internal_transfer": True, "needs_review": False},
+            {"date": "2026-10-03", "amount": 300, "category": "Shopping",
+             "is_expense": True, "manual_category": "Shopping", "needs_review": False},
+            {"date": "2026-10-04", "amount": 400, "category": "Unverified",
+             "is_expense": False, "needs_review": True},
+        ]
+
+    monkeypatch.setattr(statements, "get_user_transactions", ledger)
+    response = client.get("/statements/summary", headers=auth_headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["transactions_needing_review"] == 2
+    assert response.json()["monthly"][0]["total_expenditure"] == 400

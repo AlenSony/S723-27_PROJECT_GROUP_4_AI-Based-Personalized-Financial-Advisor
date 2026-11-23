@@ -27,6 +27,30 @@ class EvidenceOut {
   }
 }
 
+/// Risk-aware tonal framing for a loan verdict.
+///
+/// Controls HOW a verdict is communicated (tone), never
+/// WHAT the verdict is (numbers/outcome).
+class FramingOut {
+  const FramingOut({
+    required this.framingHint,
+    required this.riskCategoryUsed,
+    required this.riskProfileAvailable,
+  });
+
+  final String framingHint;
+  final String riskCategoryUsed;
+  final bool riskProfileAvailable;
+
+  factory FramingOut.fromJson(Map<String, dynamic> json) {
+    return FramingOut(
+      framingHint: json['framing_hint'] as String? ?? '',
+      riskCategoryUsed: json['risk_category_used'] as String? ?? 'Moderate',
+      riskProfileAvailable: json['risk_profile_available'] as bool? ?? false,
+    );
+  }
+}
+
 class LoanAssessResponse {
   const LoanAssessResponse({
     required this.emi,
@@ -36,6 +60,8 @@ class LoanAssessResponse {
     this.evidence,
     required this.disclaimer,
     required this.isInsufficientData,
+    this.framing,
+    this.message,
   });
 
   final double emi;
@@ -45,6 +71,8 @@ class LoanAssessResponse {
   final EvidenceOut? evidence;
   final String disclaimer;
   final bool isInsufficientData;
+  final FramingOut? framing;
+  final String? message;
 
   factory LoanAssessResponse.fromJson(Map<String, dynamic> json) {
     final verdict = json['verdict'] as String? ?? '';
@@ -58,6 +86,8 @@ class LoanAssessResponse {
       evidence: json['evidence'] != null ? EvidenceOut.fromJson(json['evidence'] as Map<String, dynamic>) : null,
       disclaimer: json['disclaimer'] as String? ?? '',
       isInsufficientData: isInsufficient,
+      message: json['message'] as String?,
+      framing: json['framing'] != null ? FramingOut.fromJson(json['framing'] as Map<String, dynamic>) : null,
     );
   }
 }
@@ -96,11 +126,13 @@ class LoanCapacityResponse {
     this.scenarios = const [],
     required this.disclaimer,
     required this.isInsufficientData,
+    this.message,
   });
 
   final List<CapacityScenario> scenarios;
   final String disclaimer;
   final bool isInsufficientData;
+  final String? message;
 
   factory LoanCapacityResponse.fromJson(Map<String, dynamic> json) {
     final verdict = json['verdict'] as String?;
@@ -113,6 +145,7 @@ class LoanCapacityResponse {
           const [],
       disclaimer: json['disclaimer'] as String? ?? '',
       isInsufficientData: isInsufficient,
+      message: json['message'] as String?,
     );
   }
 }
