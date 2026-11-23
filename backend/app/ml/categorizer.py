@@ -4,11 +4,12 @@ Main expense categorization pipeline.
 Order of operations:
   1. Normalize the raw transaction text
   2. Try rule-based matching (fast, deterministic, high precision)
-  3. If no rule matches, fall back to the ML classifier
+  3. If available, use the ML classifier when no rule matches
   4. If the ML classifier's confidence is below threshold, flag for LLM fallback
      (the LLM call itself is wired in at the LangGraph agent level, not here -
      this module stays a pure, fast, deterministic building block)
 """
+import logging
 import os
 
 import joblib
@@ -16,13 +17,26 @@ import joblib
 from .normalize import normalize_merchant
 from .rules import match_rule
 
+logger = logging.getLogger(__name__)
+
 _ML_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_MODEL_PATH = os.path.join(_ML_DIR, "artifacts", "categorizer_model.joblib")
 CONFIDENCE_THRESHOLD = 0.55
 
 
 class ExpenseCategorizer:
-    def __init__(self, model_path: str = DEFAULT_MODEL_PATH):
+    def __init__(self, model_path: str | None = None):
+        if model_path is None:
+            model_path = DEFAULT_MODEL_PATH
+            if not os.path.isfile(model_path):
+                logger.warning(
+                    "Categorization model not found at %s; unmatched transactions "
+                    "will use the fallback pipeline.",
+                    model_path,
+                )
+                self._pipeline = None
+                return
+
         self._pipeline = joblib.load(model_path)
 
     def categorize(self, raw_description: str) -> dict:
@@ -39,6 +53,15 @@ class ExpenseCategorizer:
                 "category": rule_category,
                 "source": "rule",
                 "confidence": 1.0,
+                "normalized_text": normalized,
+            }
+
+        if self._pipeline is None:
+            return {
+                "category": None,
+                "spend_type": None,
+                "source": "needs_llm_fallback",
+                "confidence": 0.0,
                 "normalized_text": normalized,
             }
 

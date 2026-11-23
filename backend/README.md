@@ -58,3 +58,13 @@ The `user_id` parameter is structurally stripped from all LLM-facing schemas usi
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 ```
+
+The ML categorization model is generated locally and is not included in the repository.
+To enable ML predictions, train it from `backend` before starting the API:
+
+```bash
+python app/ml/train/train_categorizer.py
+```
+
+Without the generated model, the API still starts and applies deterministic merchant
+rules; unmatched transactions continue through the existing fallback pipeline.
