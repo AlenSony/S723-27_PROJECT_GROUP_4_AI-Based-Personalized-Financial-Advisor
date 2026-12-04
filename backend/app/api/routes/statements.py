@@ -33,6 +33,9 @@ import asyncio
 import logging
 import os
 import tempfile
+import time
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Literal, Optional
@@ -71,6 +74,9 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/statements", tags=["statements"])
 
 # ── Constants ──────────────────────────────────────────────────────────────────
+
+# Bound concurrent fallback work across all uploads in this process.
+_CATEGORIZATION_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="categorization")
 
 MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024  # 15 MB
 ALLOWED_EXTENSIONS = {".pdf", ".csv"}
@@ -434,8 +440,6 @@ def _categorize(df: pd.DataFrame, job_id: str) -> Optional[pd.DataFrame]:
         _fail_job(job_id, "Internal error loading the categorization model. Please try again.")
         return None
 
-    llm_cache = PayeeLLMCache()
-
     # Try to build the LLM provider once; if it fails (missing API key etc.)
     # we degrade gracefully to "Uncategorized" for LLM-needed rows.
     try:
@@ -444,14 +448,13 @@ def _categorize(df: pd.DataFrame, job_id: str) -> Optional[pd.DataFrame]:
         logger.warning("job_id=%s LLM provider unavailable (%s); LLM rows will be Uncategorized", job_id, exc)
         llm_provider = None
 
-    categories: list[str] = []
-    is_expenses: list[bool] = []
-    expense_patterns: list[str] = []
+    started = time.perf_counter()
+    description_results = {}
 
     # Build a transaction lookup for temporal profile building.
-    all_transactions_for_profiles: list[dict] = []
+    transactions_by_payee = defaultdict(list)
     for _, r in df.iterrows():
-        all_transactions_for_profiles.append({
+        transactions_by_payee[str(r.get("payee_id", "") or "").strip()].append({
             "payee_id": str(r.get("payee_id", "") or ""),
             "transaction_date": str(r.get("transaction_date", "")),
             "debit_amount": float(r.get("debit_amount", 0)),
@@ -461,7 +464,7 @@ def _categorize(df: pd.DataFrame, job_id: str) -> Optional[pd.DataFrame]:
     row_states = []
 
     # Pass 1: Run deterministic Rules + ML
-    for idx, row in df.iterrows():
+    for idx, (_, row) in enumerate(df.iterrows()):
         desc = str(row["description"])
         debit = float(row["debit_amount"])
         credit = float(row["credit_amount"])
@@ -482,7 +485,9 @@ def _categorize(df: pd.DataFrame, job_id: str) -> Optional[pd.DataFrame]:
         }
 
         try:
-            result = categorizer.categorize(desc)
+            if desc not in description_results:
+                description_results[desc] = categorizer.categorize(desc)
+            result = description_results[desc]
             state["source"] = result.get("source", "error")
             state["confidence"] = result.get("confidence", 0.0)
             state["normalized_text"] = result.get("normalized_text", "")
@@ -525,88 +530,110 @@ def _categorize(df: pd.DataFrame, job_id: str) -> Optional[pd.DataFrame]:
             if resolved["source"] == "recurring_pattern":
                 row_states[idx]["expense_pattern"] = "monthly_recurring" # Assumption for now, or just leave one_off
 
-    # Pass 3: LLM Fallback
+    # Build each required profile once using only that payee's transactions.
+    profiles = {}
+    groups = defaultdict(list)
     for state in row_states:
         if memo := state.get("upi_memo"):
-            if llm_provider is None:
-                continue
-            cache_key = f"upi-debit:{memo.casefold()}"
-            try:
-                result = llm_cache.get(None, cache_key)
-                if result is None:
-                    result = llm_provider.categorize(
-                        description="Outgoing UPI payment",
-                        memo=memo,
-                        few_shot_examples=[],
-                        known_categories=_KNOWN_CATEGORIES,
-                        upi_debit=True,
-                    )
-                    llm_cache.set(None, cache_key, result)
-                if (result.get("category") in upi_memo_categories(memo)
-                        and result.get("confidence", 0.0) >= 0.8):
-                    state["category"] = result["category"]
-                    state["confidence"] = result["confidence"]
-                    state["source"] = "llm_fallback"
-                    state["expense_pattern"] = "insufficient_data"
-            except Exception:
-                logger.warning("job_id=%s UPI memo classification failed; kept for review", job_id)
+            key = PayeeLLMCache.key_for(None, f"upi-debit:{memo.casefold()}")
+        elif state["source"] == "needs_llm_fallback":
+            payee = state["payee_id"].strip()
+            if payee not in profiles:
+                profiles[payee] = build_payee_profile(transactions_by_payee[payee], payee)
+            key = PayeeLLMCache.key_for(state["payee_id"], state["normalized_text"])
+        else:
             continue
+        groups[key].append(state)
 
-        if state["source"] != "needs_llm_fallback":
-            continue
-            
-        desc = state["description"]
-        payee_id = state["payee_id"]
-        normalized = state["normalized_text"]
-        idx = state["index"]
-
-        # --- Stage 2: temporal pattern matching ---
-        pattern_summary = None
-        stage2_resolved = False
-
-        profile = build_payee_profile(all_transactions_for_profiles, payee_id)
-        if profile is not None:
-            det_match = match_deterministic_pattern(profile)
-            if det_match is not None:
-                state["category"] = det_match["category"]
-                state["confidence"] = det_match["confidence"]
-                state["source"] = "temporal_pattern"
-                state["expense_pattern"] = "monthly_recurring" if profile.interval_pattern == "monthly" else "daily_routine" if profile.interval_pattern == "daily" else "one_off"
-                stage2_resolved = True
-                logger.info(
-                    "job_id=%s row %s resolved by Stage 2 pattern: %s (%.2f)",
-                    job_id, idx, state["category"], state["confidence"],
-                )
-            else:
-                pattern_summary = build_pattern_summary_string(profile)
-
-        if not stage2_resolved:
-            cached = llm_cache.get(payee_id, normalized)
-            if cached:
-                state["category"] = cached.get("category", "Uncategorized") or "Uncategorized"
-                state["expense_pattern"] = cached.get("expense_pattern", "one_off")
-                state["source"] = "llm_cache"
-            elif llm_provider is not None:
+    # Repeated cache keys stay sequential, independent keys can run concurrently.
+    def classify_group(states):
+        llm_cache = PayeeLLMCache()
+        for state in states:
+            if memo := state.get("upi_memo"):
+                if llm_provider is None:
+                    continue
+                cache_key = f"upi-debit:{memo.casefold()}"
                 try:
-                    llm_res = llm_provider.categorize(
-                        description=desc,
-                        memo=None,
-                        few_shot_examples=[],
-                        known_categories=_KNOWN_CATEGORIES,
-                        pattern_summary=pattern_summary,
+                    result = llm_cache.get(None, cache_key)
+                    if result is None:
+                        result = llm_provider.categorize(
+                            description="Outgoing UPI payment",
+                            memo=memo,
+                            few_shot_examples=[],
+                            known_categories=_KNOWN_CATEGORIES,
+                            upi_debit=True,
+                        )
+                        llm_cache.set(None, cache_key, result)
+                    if (result.get("category") in upi_memo_categories(memo)
+                            and result.get("confidence", 0.0) >= 0.8):
+                        state["category"] = result["category"]
+                        state["confidence"] = result["confidence"]
+                        state["source"] = "llm_fallback"
+                        state["expense_pattern"] = "insufficient_data"
+                except Exception:
+                    logger.warning("job_id=%s UPI memo classification failed; kept for review", job_id)
+                continue
+
+            if state["source"] != "needs_llm_fallback":
+                continue
+
+            desc = state["description"]
+            payee_id = state["payee_id"]
+            normalized = state["normalized_text"]
+            idx = state["index"]
+
+            # --- Stage 2: temporal pattern matching ---
+            pattern_summary = None
+            stage2_resolved = False
+
+            profile = profiles.get(payee_id.strip())
+            if profile is not None:
+                det_match = match_deterministic_pattern(profile)
+                if det_match is not None:
+                    state["category"] = det_match["category"]
+                    state["confidence"] = det_match["confidence"]
+                    state["source"] = "temporal_pattern"
+                    state["expense_pattern"] = "monthly_recurring" if profile.interval_pattern == "monthly" else "daily_routine" if profile.interval_pattern == "daily" else "one_off"
+                    stage2_resolved = True
+                    logger.info(
+                        "job_id=%s row %s resolved by Stage 2 pattern: %s (%.2f)",
+                        job_id, idx, state["category"], state["confidence"],
                     )
-                    state["category"] = llm_res.get("category", "Uncategorized") or "Uncategorized"
-                    state["expense_pattern"] = llm_res.get("expense_pattern", "one_off")
-                    state["source"] = "llm_fallback"
-                    llm_cache.set(payee_id, normalized, llm_res)
-                except Exception as llm_exc:
-                    logger.warning(
-                        "job_id=%s LLM call failed for row %s ('%s'): %s",
-                        job_id, idx, desc[:40], llm_exc,
-                    )
+                else:
+                    pattern_summary = build_pattern_summary_string(profile)
+
+            if not stage2_resolved:
+                cached = llm_cache.get(payee_id, normalized)
+                if cached:
+                    state["category"] = cached.get("category", "Uncategorized") or "Uncategorized"
+                    state["expense_pattern"] = cached.get("expense_pattern", "one_off")
+                    state["source"] = "llm_cache"
+                elif llm_provider is not None:
+                    try:
+                        llm_res = llm_provider.categorize(
+                            description=desc,
+                            memo=None,
+                            few_shot_examples=[],
+                            known_categories=_KNOWN_CATEGORIES,
+                            pattern_summary=pattern_summary,
+                        )
+                        state["category"] = llm_res.get("category", "Uncategorized") or "Uncategorized"
+                        state["expense_pattern"] = llm_res.get("expense_pattern", "one_off")
+                        state["source"] = "llm_fallback"
+                        llm_cache.set(payee_id, normalized, llm_res)
+                    except Exception as llm_exc:
+                        logger.warning(
+                            "job_id=%s LLM call failed for row %s ('%s'): %s",
+                            job_id, idx, desc[:40], llm_exc,
+                        )
+                        state["category"] = "Uncategorized"
+                else:
                     state["category"] = "Uncategorized"
-            else:
-                state["category"] = "Uncategorized"
+
+    # Await every worker before saving the completed statement.
+    list(_CATEGORIZATION_EXECUTOR.map(classify_group, groups.values()))
+    logger.info("job_id=%s categorized %d rows in %.2fs (%d fallback groups)",
+                job_id, len(row_states), time.perf_counter() - started, len(groups))
 
     result_df = df.copy()
     result_df["category"] = [s["category"] for s in row_states]

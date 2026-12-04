@@ -11,13 +11,14 @@ class PayeeLLMCache:
         self._hits = 0
         self._misses = 0
 
-    def _get_key(self, payee_id: Optional[str], normalized_text: str) -> str:
+    @staticmethod
+    def key_for(payee_id: Optional[str], normalized_text: str) -> str:
         if payee_id and str(payee_id).strip():
             return f"payee:{str(payee_id).strip().lower()}"
         return f"text:{normalized_text}"
 
     def get(self, payee_id: Optional[str], normalized_text: str) -> Optional[Dict[str, Any]]:
-        key = self._get_key(payee_id, normalized_text)
+        key = self.key_for(payee_id, normalized_text)
         result = self._cache.get(key)
         if result is not None:
             self._hits += 1
@@ -26,7 +27,7 @@ class PayeeLLMCache:
         return result
 
     def set(self, payee_id: Optional[str], normalized_text: str, result: Dict[str, Any]) -> None:
-        key = self._get_key(payee_id, normalized_text)
+        key = self.key_for(payee_id, normalized_text)
         self._cache[key] = result
 
     def stats(self) -> Dict[str, Any]:
