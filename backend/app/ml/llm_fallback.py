@@ -2,6 +2,7 @@ import os
 import json
 import time
 import logging
+from threading import Lock
 from math import isfinite
 from typing import Protocol, Any, Dict, List, Optional
 from dotenv import load_dotenv
@@ -241,6 +242,7 @@ class LLMFallbackProvider(Protocol):
 class RateLimiter:
     """Simple in-memory token bucket rate limiter for RPM and RPD."""
     def __init__(self, rpm_limit: int, rpd_limit: int):
+        self._lock = Lock()
         self.rpm_limit = rpm_limit
         self.rpd_limit = rpd_limit
         
@@ -251,23 +253,24 @@ class RateLimiter:
         self.last_day_reset = time.time()
 
     def acquire(self) -> bool:
-        now = time.time()
+        with self._lock:
+            now = time.time()
         
-        # Reset minute tokens if a minute has passed
-        if now - self.last_minute_reset >= 60:
-            self.minute_tokens = self.rpm_limit
-            self.last_minute_reset = now
+            # Reset minute tokens if a minute has passed
+            if now - self.last_minute_reset >= 60:
+                self.minute_tokens = self.rpm_limit
+                self.last_minute_reset = now
             
-        # Reset day tokens if a day has passed (86400 seconds)
-        if now - self.last_day_reset >= 86400:
-            self.day_tokens = self.rpd_limit
-            self.last_day_reset = now
+            # Reset day tokens if a day has passed (86400 seconds)
+            if now - self.last_day_reset >= 86400:
+                self.day_tokens = self.rpd_limit
+                self.last_day_reset = now
             
-        if self.minute_tokens > 0 and self.day_tokens > 0:
-            self.minute_tokens -= 1
-            self.day_tokens -= 1
-            return True
-        return False
+            if self.minute_tokens > 0 and self.day_tokens > 0:
+                self.minute_tokens -= 1
+                self.day_tokens -= 1
+                return True
+            return False
 
 class GroqFallbackProvider:
     def __init__(self):
