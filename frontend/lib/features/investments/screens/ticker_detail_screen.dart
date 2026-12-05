@@ -21,6 +21,7 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/utils/currency_format.dart';
 import '../../../data/models/market_analysis.dart';
 import '../providers/market_analysis_provider.dart';
+import '../utils/groww_stock_links.dart';
 import '../widgets/analysis_widgets.dart';
 
 class TickerDetailScreen extends ConsumerWidget {
@@ -86,6 +87,7 @@ class _TickerDetailBody extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final textTheme = Theme.of(context).textTheme;
+    final growwUrl = growwStockUrl(symbol);
     final isDemo = analysis.dataQualityWarnings
         .any((w) => w.toLowerCase().contains('demo'));
 
@@ -178,6 +180,23 @@ class _TickerDetailBody extends ConsumerWidget {
                     'Source: ${analysis.dataSource}',
                     style: textTheme.bodySmall
                         ?.copyWith(color: AppColors.textMuted, fontSize: 10),
+                  ),
+                ],
+                if (growwUrl != null) ...[
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final opened = await openGrowwStock(growwUrl);
+                      if (!opened && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Could not open the Groww page.'),
+                          ),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                    label: const Text('View on Groww'),
                   ),
                 ],
               ],
