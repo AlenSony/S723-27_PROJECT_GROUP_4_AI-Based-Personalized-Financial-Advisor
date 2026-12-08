@@ -54,6 +54,63 @@ def demo_mode(monkeypatch):
 
 
 class TestRecommendationsAPI:
+    def test_all_profiles_refresh_eligibility_and_allocation(self, client, auth_headers, monkeypatch):
+        from unittest.mock import AsyncMock, Mock
+        from app.services import personalized_recommendations_service as service
+        from app.services import recommendation_engine as engine
+
+        profile = {"final_category": "Conservative", "confidence": "high"}
+        monkeypatch.setattr(service, "get_current_risk_profile",
+                            AsyncMock(side_effect=lambda _: dict(profile)))
+        monkeypatch.setattr(service, "get_monthly_summaries", AsyncMock(return_value=[
+            {"month": f"2026-0{month}", "total_income": 100000,
+             "total_essential": 20000, "total_recurring_obligation": 10000,
+             "total_discretionary": 15000, "total_savings": 30000,
+             "is_partial_month": False}
+            for month in (7, 8, 9)
+        ]))
+        monkeypatch.setattr(service, "get_latest_scan_snapshot", AsyncMock(return_value={
+            "completed_at": "2026-10-01T00:00:00Z",
+            "candidates": [
+                {"symbol": level, "name": level, "risk_level": level,
+                 "opportunity_score": 80, "bucket": "Large-Cap Equity"}
+                for level in ("low", "moderate", "high", "very_high", "unavailable")
+            ],
+        }))
+        provider = Mock()
+        provider.get_history.return_value = ([], None)
+        monkeypatch.setattr(service, "get_market_data_provider", lambda: provider)
+        monkeypatch.setattr(engine, "_generate_narrative", engine._generate_narrative_fallback)
+
+        # Reuse the same authenticated account and scan to exercise cache invalidation.
+        cases = [
+            ("Conservative", ["low", "moderate"], [25, 5, 60, 10]),
+            ("Moderate", ["low", "moderate", "high"], [40, 15, 35, 10]),
+            ("Aggressive", ["low", "moderate", "high", "very_high"], [50, 25, 15, 10]),
+            ("Conservative", ["low", "moderate"], [25, 5, 60, 10]),
+        ]
+        for category, levels, weights in cases:
+            profile["final_category"] = category
+            response = client.get("/market-analysis/recommendations", headers=auth_headers)
+            assert response.status_code == 200
+            data = response.json()
+            assert data["risk_category_used"] == category
+            assert data["has_risk_profile"] is True
+            recs = data["recommendations"]
+            assert [r["symbol"] for r in recs] == levels
+            assert [r["rank"] for r in recs] == list(range(1, len(levels) + 1))
+            assert recs[-1]["suitability_status"] == "caution"
+            assert all(r["suitability_status"] == "suitable" for r in recs[:-1])
+            allocation = data["allocation"]
+            assert allocation["risk_category_used"] == category
+            assert [a["weight_pct"] for a in allocation["allocations"]] == weights
+            assert allocation["total_monthly"] > 0
+            assert sum(a["monthly_amount"] for a in allocation["allocations"]) == pytest.approx(
+                allocation["total_monthly"])
+            cached = client.get("/market-analysis/recommendations", headers=auth_headers).json()
+            assert cached["generated_at"] == data["generated_at"]
+            assert cached["recommendations"] == recs
+
     def test_cached_result_rechecks_verification_flags(self, client, auth_headers, monkeypatch):
         from unittest.mock import AsyncMock
         profile = {"final_category": "Aggressive", "confidence": "high"}
