@@ -47,6 +47,82 @@ def _make_candidate(symbol, name, opp_score, risk_level, sector="financial servi
 
 
 class TestRecommendationEngine:
+    @pytest.mark.parametrize("category,expected", [
+        ("Conservative", ["low", "moderate"]),
+        ("Moderate", ["low", "moderate", "high"]),
+        ("Aggressive", ["low", "moderate", "high", "very_high"]),
+    ])
+    def test_risk_profile_controls_shortlist_eligibility(self, category, expected, monkeypatch):
+        monkeypatch.delenv("GROQ_API_KEY", raising=False)
+        candidates = [
+            {**_make_candidate(level, level, 80, level), "bucket": "Large-Cap Equity"}
+            for level in ("low", "moderate", "high", "very_high", "unavailable")
+        ]
+        result = generate_recommendations(
+            user_id="profile-test", summaries=[],
+            risk_profile={"final_category": category},
+            candidates=candidates, benchmark_closes=[],
+        )
+        recs = result["recommendations"]
+        assert {rec["symbol"] for rec in recs} == set(expected)
+        assert [rec["rank"] for rec in recs] == list(range(1, len(recs) + 1))
+        assert all(rec["suitability_status"] in ("suitable", "caution") for rec in recs)
+        assert result["risk_category_used"] == category
+
+    def test_suitability_priority_survives_score_and_sector_diversification(self, monkeypatch):
+        monkeypatch.delenv("GROQ_API_KEY", raising=False)
+        candidates = [
+            {**_make_candidate(f"SAFE{i}", f"Safe {i}", 20 + i, "low"),
+             "bucket": "Large-Cap Equity"}
+            for i in range(4)
+        ] + [
+            {**_make_candidate("CAUTION", "Caution", 100, "moderate", sector="energy"),
+             "bucket": "Large-Cap Equity"},
+            {**_make_candidate("UNSUITABLE", "Unsuitable", 100, "very_high"),
+             "bucket": "Large-Cap Equity"},
+            _make_candidate("NODATA", "No data", None, "low"),
+        ]
+        result = generate_recommendations(
+            user_id="profile-test", summaries=[],
+            risk_profile={"final_category": "Conservative"},
+            candidates=candidates, benchmark_closes=[],
+        )
+        recs = result["recommendations"]
+        assert [r["suitability_status"] for r in recs] == ["suitable"] * 4 + ["caution"]
+        assert [r["rank"] for r in recs] == [1, 2, 3, 4, 5]
+        assert any("excluded from your shortlist" in w for w in result["warnings"])
+
+    def test_zero_target_bucket_is_excluded_even_if_suitable(self, monkeypatch):
+        monkeypatch.delenv("GROQ_API_KEY", raising=False)
+        monkeypatch.setattr(
+            "app.services.recommendation_engine.classify_market_regime",
+            lambda _: {"regime": "Bear", "confidence": "high", "description": "Bear"},
+        )
+        candidate = {
+            **_make_candidate("MID", "Mid-cap", 100, "low"),
+            "bucket": "Mid/Small-Cap Equity",
+        }
+        result = generate_recommendations(
+            user_id="profile-test", summaries=[],
+            risk_profile={"final_category": "Conservative"},
+            candidates=[candidate], benchmark_closes=[],
+        )
+        assert result["recommendations"] == []
+        assert any("No scored investments currently match" in w for w in result["warnings"])
+
+    def test_unprofiled_ranking_uses_opportunity_only(self, monkeypatch):
+        monkeypatch.delenv("GROQ_API_KEY", raising=False)
+        candidates = [
+            _make_candidate("HIGH", "High", 90, "very_high"),
+            _make_candidate("LOW", "Low", 80, "low"),
+        ]
+        result = generate_recommendations(
+            user_id="profile-test", summaries=[], risk_profile=None,
+            candidates=candidates, benchmark_closes=[],
+        )
+        assert [r["symbol"] for r in result["recommendations"]] == ["HIGH", "LOW"]
+        assert [r["personalized_score"] for r in result["recommendations"]] == [90, 80]
+
     def test_weights_sum_to_one(self):
         total = WEIGHT_OPPORTUNITY + WEIGHT_SUITABILITY + WEIGHT_ALLOCATION_AFFINITY
         assert pytest.approx(total, 1e-6) == 1.0
@@ -94,9 +170,12 @@ class TestRecommendationEngine:
         assert result["risk_category_used"] == expected
         assert result["allocation"]["risk_category_used"] == expected
         assert result["allocation"]["total_monthly"] > 0
-        assert result["recommendations"][0]["suitability_status"] == {
-            "Conservative": "unsuitable", "Moderate": "caution", "Aggressive": "suitable",
-        }[expected]
+        if expected == "Conservative":
+            assert result["recommendations"] == []
+        else:
+            assert result["recommendations"][0]["suitability_status"] == {
+                "Moderate": "caution", "Aggressive": "suitable",
+            }[expected]
         if expected != "Aggressive":
             assert any("Goal risk limit" in w for w in result["warnings"])
             assert "Goal risk limit" in result["narrative"]
@@ -144,12 +223,11 @@ class TestRecommendationEngine:
 
         # Recommendations should be ranked descending by personalized_score
         recs = res["recommendations"]
-        assert len(recs) == 3
+        assert len(recs) == 2
         scores = [r["personalized_score"] for r in recs]
         assert scores == sorted(scores, reverse=True)
         assert recs[0]["rank"] == 1
         assert recs[1]["rank"] == 2
-        assert recs[2]["rank"] == 3
 
         # Non-equity guidance present
         assert len(res["non_equity_guidance"]) > 0

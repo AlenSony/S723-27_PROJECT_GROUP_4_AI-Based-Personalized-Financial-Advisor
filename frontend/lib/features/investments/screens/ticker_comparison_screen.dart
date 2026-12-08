@@ -74,8 +74,7 @@ class TickerComparisonScreen extends ConsumerWidget {
             ),
 
             // ── Run comparison button ───────────────────────────────────────
-            if (state.canCompare &&
-                state.comparison is! AsyncData<CompareResponse?>)
+            if (state.canCompare && !state.hasResult)
               ElevatedButton.icon(
                 onPressed: state.comparison is AsyncLoading
                     ? null
