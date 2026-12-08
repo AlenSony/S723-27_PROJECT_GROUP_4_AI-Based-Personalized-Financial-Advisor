@@ -39,8 +39,8 @@ def risk_profile_cache_key(profile: Optional[Dict[str, Any]]) -> str:
     Includes time-sensitive verification flags, goals and recomputation timestamps.
     An old request finishing after an update cannot make its result valid again.
     """
-    # Revision 3 regenerates entries containing the pre-gateway template fallback.
-    payload = json.dumps({"policy": 3, "profile": profile}, sort_keys=True, default=str)
+    # Revision 4 applies risk eligibility and suitability-first ranking.
+    payload = json.dumps({"policy": 4, "profile": profile}, sort_keys=True, default=str)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
