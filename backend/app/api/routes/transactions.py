@@ -13,7 +13,7 @@ from app.ml.rules import _CATEGORY_TO_ROLE
 from pydantic import BaseModel, Field
 
 from app.ml.categorizer import ExpenseCategorizer
-from app.ml.upi_review import UPI_MARKER, review_upi_payee
+from app.ml.upi_review import UPI_MARKER, review_transfer_label, review_upi_payee
 
 router = APIRouter(prefix="/transactions", tags=["transactions"])
 
@@ -173,6 +173,21 @@ async def review_transactions(current_user: UserOut = Depends(get_current_user),
             entry.update(is_upi=True, review_payee_key=payee_key, review_payee_label=label)
             if payee_key:
                 key = ('upi', payee_key, entry['is_expense'] is not False)
+        else:
+            label = review_transfer_label(description)
+            if label:
+                entry['review_payee_label'] = label
         units.setdefault(key, []).append(entry)
     page = list(units.values())[offset:offset + limit]
+    for group in page:
+        payee = group[0].get('review_payee_key')
+        if payee and len(group) > 1:
+            # The newest row may show only a VPA. Use the most recent name
+            # for that same identity when the statement supplies one.
+            name = next((row['review_payee_label'] for row in group
+                         if row['review_payee_label'].casefold() != payee), None)
+            if name:
+                for row in group:
+                    if row['review_payee_label'].casefold() == payee:
+                        row['review_payee_label'] = name
     return {**result, 'unit_total': len(units), 'transactions': [row for unit in page for row in unit]}

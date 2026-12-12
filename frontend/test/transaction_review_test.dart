@@ -17,6 +17,13 @@ Map<String, dynamic> row(String id) => {
       'needs_review': true
     };
 Future<void> choose(WidgetTester tester, String id, String category) async {
+  if (find.byKey(ValueKey('category-$id')).evaluate().isEmpty) {
+    final summary = find.byKey(ValueKey('review-$id'));
+    await tester.ensureVisible(summary);
+    await tester.pumpAndSettle();
+    await tester.tap(summary);
+    await tester.pumpAndSettle();
+  }
   await tester.ensureVisible(find.byKey(ValueKey('category-$id')));
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(ValueKey('category-$id')));
@@ -33,6 +40,53 @@ Future<void> saveChanges(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('large payee groups open a few rows at a time on a phone',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final items = [
+      for (var i = 0; i < 40; i++)
+        {
+          ...row('$i'),
+          'is_upi': true,
+          'review_payee_label': 'Corner shop',
+          'review_payee_key': 'shop@upi',
+        },
+    ];
+    await tester.pumpWidget(reviewApp(
+        home: TransactionReviewScreen(
+      load: (_) async => {
+        'total': items.length,
+        'unit_total': 1,
+        'transactions': items,
+        'categories': ['Rent', 'Transfer'],
+      },
+    )));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Corner shop'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('review-4')), findsOneWidget);
+    expect(find.byKey(const ValueKey('review-5')), findsNothing);
+    expect(find.byType(DropdownButtonFormField<String>), findsNothing);
+    final more = find.text('Show more (35 remaining)');
+    await tester.ensureVisible(more);
+    await tester.pumpAndSettle();
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('review-5')), findsOneWidget);
+    expect(find.byKey(const ValueKey('review-10')), findsNothing);
+    await tester.scrollUntilVisible(find.byType(TextField), -250,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Transfer 39');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('review-39')), findsOneWidget);
+    expect(find.byKey(const ValueKey('review-5')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('selecting a UPI debit group stages the debits only',
       (tester) async {
     tester.view.physicalSize = const Size(1000, 1000);
@@ -46,7 +100,7 @@ void main() {
           ...row(id),
           'is_upi': true,
           'is_expense': id.startsWith('d'),
-          'review_payee_key': 'same-payee',
+          'review_payee_key': 'sample@upi',
           'review_payee_label': 'Example payee',
         },
     ];
@@ -69,12 +123,13 @@ void main() {
     );
     expect(find.text('UPI debits'), findsOneWidget);
     expect(find.text('UPI credits'), findsOneWidget);
-    final debit = find.widgetWithText(ExpansionTile, '2 transactions');
+    final debit =
+        find.widgetWithText(ExpansionTile, 'sample@upi\n2 transactions');
     await tester
         .tap(find.descendant(of: debit, matching: find.text('Example payee')));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Select all 2 shown'));
-    await tester.tap(find.text('Select all 2 shown'));
+    await tester.ensureVisible(find.text('Select all 2 transactions'));
+    await tester.tap(find.text('Select all 2 transactions'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Set category (2)'));
     await tester.pumpAndSettle();
@@ -113,8 +168,7 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
-        isNull);
+    expect(find.byType(FilledButton), findsNothing);
     await choose(tester, 'a', 'Rent');
     await choose(tester, 'b', 'Rent');
     await choose(tester, 'c', 'Rent');
@@ -130,8 +184,7 @@ void main() {
     expect(calls, ['a', 'b', 'b']);
     expect(find.text('Transfer c'), findsOneWidget);
     expect(saved, {'a', 'b'});
-    expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
-        isNull);
+    expect(find.byType(FilledButton), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -221,11 +274,11 @@ void main() {
       load: (offset) async {
         offsets.add(offset);
         return {
-          'total': saved ? 50 : 51,
+          'total': saved ? 12 : 13,
           'categories': ['Rent'],
-          'transactions': offset == 50
+          'transactions': offset == 12
               ? (saved ? [] : [row('last')])
-              : [for (var i = 0; i < 50; i++) row('$i')]
+              : [for (var i = 0; i < 12; i++) row('$i')]
         };
       },
       save: (_, __) async => saved = true,
@@ -235,8 +288,9 @@ void main() {
     await tester.pumpAndSettle();
     await choose(tester, 'last', 'Rent');
     await saveChanges(tester);
-    expect(offsets, [0, 50, 50, 0]);
+    expect(offsets, [0, 12, 12, 0]);
     expect(find.text('Transfer last'), findsNothing);
-    expect(find.text('1–50 of 50'), findsOneWidget);
+    expect(find.text('12 pending transactions'), findsOneWidget);
+    expect(find.text('Next'), findsNothing);
   });
 }

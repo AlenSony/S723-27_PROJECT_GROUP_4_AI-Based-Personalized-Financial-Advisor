@@ -27,8 +27,12 @@ class _TransactionReviewScreenState
   final _savedIds = <String>{};
   final _rowErrors = <String, String>{};
   String _search = '';
+  final _searchController = TextEditingController();
+  String? _editingId;
+  final _groupLimits = <String, int>{};
   bool get _busy => _loading || _saving;
-  static const _pageSize = 50;
+  static const _pageSize = 12;
+  static const _groupPreviewSize = 5;
   List<Map<String, dynamic>> get _rows =>
       (_data?['transactions'] as List? ?? [])
           .map((row) => Map<String, dynamic>.from(row))
@@ -40,6 +44,21 @@ class _TransactionReviewScreenState
   @override
   void initState() {
     super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _changePage(int step) {
+    _offset += step;
+    _editingId = null;
+    _groupLimits.clear();
+    _searchController.clear();
+    _search = '';
     _load();
   }
 
@@ -91,7 +110,15 @@ class _TransactionReviewScreenState
           for (final category in categories)
             SimpleDialogOption(
               onPressed: () => Navigator.of(context).pop(category),
-              child: Text(category),
+              child: category == 'Own Account Transfer'
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                          Text(category),
+                          Text('Between two accounts you own',
+                              style: Theme.of(context).textTheme.bodySmall),
+                        ])
+                  : Text(category),
             ),
         ],
       ),
@@ -190,7 +217,7 @@ class _TransactionReviewScreenState
     final rows = _rows;
     final visible = rows
         .where((row) =>
-            '${row['description']} ${row['amount']} ${row['account_id']} ${row['review_payee_label'] ?? ''}'
+            '${row['description']} ${row['amount']} ${row['account_id']} ${row['review_payee_label'] ?? ''} ${row['review_payee_key'] ?? ''}'
                 .toLowerCase()
                 .contains(_search.toLowerCase()))
         .toList();
@@ -204,33 +231,17 @@ class _TransactionReviewScreenState
       ..sort();
     return SectionFrame(
       title: 'Review transactions',
-      eyebrow: 'Make every transaction clear',
-      description: 'Select similar UPI transactions or edit them individually.',
+      description: _data == null
+          ? ''
+          : '$total pending ${total == 1 ? 'transaction' : 'transactions'}',
       showBack: true,
       child: Column(children: [
         if (_loading) const LinearProgressIndicator(),
         Expanded(
             child: ListView(
+                key: ValueKey(_offset),
                 padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),
                 children: [
-              DashboardPanel(
-                  tint: true,
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                            '$total pending ${total == 1 ? 'transaction' : 'transactions'}',
-                            style: theme.textTheme.titleLarge),
-                        const SizedBox(height: 8),
-                        Text(
-                            'Saved transactions leave this list and remain in your transaction categories.',
-                            style: theme.textTheme.bodyMedium),
-                        const SizedBox(height: 8),
-                        Text(
-                            'Choose Own Account Transfer only for money moved between accounts you own.',
-                            style: theme.textTheme.bodySmall),
-                      ])),
               if (_error != null) ...[
                 const SizedBox(height: 16),
                 Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
@@ -241,14 +252,14 @@ class _TransactionReviewScreenState
                         child: const Text('Retry'))),
               ],
               if (rows.isNotEmpty) ...[
-                const SizedBox(height: 20),
                 TextField(
+                    controller: _searchController,
                     onChanged: (value) => setState(() => _search = value),
                     decoration: const InputDecoration(
                         labelText: 'Search this page',
                         hintText: 'Payee, description, amount, or account',
                         prefixIcon: Icon(Icons.search_rounded))),
-                const SizedBox(height: 20),
+                const SizedBox(height: 12),
               ],
               if (_data != null && rows.isEmpty && !_loading)
                 DashboardPanel(
@@ -269,74 +280,76 @@ class _TransactionReviewScreenState
               for (final debit in [true, false])
                 ..._upiGroups(visible, categories, debit: debit),
               for (final row in visible.where((row) => row['is_upi'] != true))
-                Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
-                    child: _transactionCard(row, categories)),
+                _transactionRow(row, categories),
             ])),
         if (_saveMessage != null)
           Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
               child: Text(_saveMessage!)),
-        SafeArea(
-            top: false,
-            child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                child: Wrap(
-                    alignment: WrapAlignment.center,
-                    spacing: 12,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      if (_selected.isNotEmpty) ...[
-                        TextButton(
-                          onPressed: _busy || categories.isEmpty
-                              ? null
-                              : () => _stageSelected(categories),
-                          child: Text('Set category (${_selected.length})'),
-                        ),
-                        TextButton(
-                          onPressed:
-                              _busy ? null : () => setState(_selected.clear),
-                          child: const Text('Clear selection'),
-                        ),
-                      ],
-                      FilledButton.icon(
-                          onPressed:
-                              _busy || _drafts.isEmpty ? null : _saveChanges,
-                          icon: Icon(
-                              _saving
-                                  ? Icons.hourglass_top_rounded
-                                  : Icons.check_rounded,
-                              size: 18),
-                          label: Text(_saving
-                              ? 'Saving…'
-                              : _drafts.isEmpty
-                                  ? 'Save changes'
+        if (_selected.isNotEmpty ||
+            _drafts.isNotEmpty ||
+            units > _pageSize ||
+            _offset > 0)
+          SafeArea(
+              top: false,
+              child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                  child: Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 12,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (_selected.isNotEmpty) ...[
+                          TextButton(
+                            onPressed: _busy || categories.isEmpty
+                                ? null
+                                : () => _stageSelected(categories),
+                            child: Text('Set category (${_selected.length})'),
+                          ),
+                          TextButton(
+                            onPressed:
+                                _busy ? null : () => setState(_selected.clear),
+                            child: const Text('Clear selection'),
+                          ),
+                        ],
+                        if (_drafts.isNotEmpty)
+                          FilledButton.icon(
+                              onPressed: _busy || _drafts.isEmpty
+                                  ? null
+                                  : _saveChanges,
+                              icon: Icon(
+                                  _saving
+                                      ? Icons.hourglass_top_rounded
+                                      : Icons.check_rounded,
+                                  size: 18),
+                              label: Text(_saving
+                                  ? 'Saving…'
                                   : 'Save changes (${_drafts.length})')),
-                      TextButton(
-                          onPressed: _busy || _offset == 0
-                              ? null
-                              : () {
-                                  _offset -= _pageSize;
-                                  _load();
-                                },
-                          child: const Text('Previous')),
-                      Text(
-                          total == 0
-                              ? '0 remaining'
-                              : grouped
-                                  ? 'Page ${_offset ~/ _pageSize + 1} of ${(units + _pageSize - 1) ~/ _pageSize}'
-                                  : '${_offset + 1}–${(_offset + rows.length).clamp(0, total)} of $total',
-                          style: theme.textTheme.bodySmall),
-                      TextButton(
-                          onPressed: _busy || _offset + _pageSize >= units
-                              ? null
-                              : () {
-                                  _offset += _pageSize;
-                                  _load();
-                                },
-                          child: const Text('Next')),
-                    ]))),
+                        if (units > _pageSize || _offset > 0) ...[
+                          TextButton(
+                              onPressed: _busy || _offset == 0
+                                  ? null
+                                  : () {
+                                      _changePage(-_pageSize);
+                                    },
+                              child: const Text('Previous')),
+                          Text(
+                              total == 0
+                                  ? '0 remaining'
+                                  : grouped
+                                      ? 'Page ${_offset ~/ _pageSize + 1} of ${(units + _pageSize - 1) ~/ _pageSize}'
+                                      : '${_offset + 1}–${(_offset + rows.length).clamp(0, total)} of $total',
+                              style: theme.textTheme.bodySmall),
+                          TextButton(
+                              onPressed: _busy || _offset + _pageSize >= units
+                                  ? null
+                                  : () {
+                                      _changePage(_pageSize);
+                                    },
+                              child: const Text('Next')),
+                        ],
+                      ]))),
       ]),
     );
   }
@@ -369,22 +382,29 @@ class _TransactionReviewScreenState
       List<String> categories, bool debit) {
     final label =
         rows.first['review_payee_label'] as String? ?? 'Payee unavailable';
+    final payeeKey = rows.first['review_payee_key'] as String? ?? '';
+    final showHandle = payeeKey.contains('@') &&
+        !payeeKey.contains('/') &&
+        payeeKey != label.toLowerCase();
     final selectedCount = rows
         .where((row) => _selected.containsKey(row['transaction_id']))
         .length;
     final stagedCount =
         rows.where((row) => _drafts.containsKey(row['transaction_id'])).length;
+    final groupKey = 'upi-$debit-$key';
+    final limit = _groupLimits[groupKey] ?? _groupPreviewSize;
     return ExpansionTile(
-      key: PageStorageKey('upi-$debit-$key'),
+      key: PageStorageKey(groupKey),
       title: Text(label),
-      subtitle: Text(
+      subtitle: Text('${showHandle ? '$payeeKey\n' : ''}'
           '${rows.length} ${rows.length == 1 ? 'transaction' : 'transactions'}'
           '${selectedCount > 0 ? ' · $selectedCount selected' : ''}'
           '${stagedCount > 0 ? ' · $stagedCount staged' : ''}'),
       children: [
         if (rows.length > 1)
           CheckboxListTile(
-            title: Text('Select all ${rows.length} shown'),
+            title: Text(
+                'Select all ${rows.length} ${_search.isEmpty ? 'transactions' : 'matches'}'),
             tristate: true,
             value: selectedCount == rows.length
                 ? true
@@ -399,17 +419,13 @@ class _TransactionReviewScreenState
                       }
                     }),
           ),
-        for (final row in rows) ...[
-          CheckboxListTile(
-            title: Text('Select ${row['date'] ?? 'transaction'}'),
-            value: _selected.containsKey(row['transaction_id']),
-            onChanged: _busy
-                ? null
-                : (checked) => setState(() => _selectRow(row, checked == true)),
+        for (final row in rows.take(limit)) _transactionRow(row, categories),
+        if (rows.length > limit)
+          TextButton(
+            onPressed: () => setState(
+                () => _groupLimits[groupKey] = limit + _groupPreviewSize),
+            child: Text('Show more (${rows.length - limit} remaining)'),
           ),
-          _transactionCard(row, categories),
-          const SizedBox(height: 12),
-        ],
       ],
     );
   }
@@ -424,62 +440,104 @@ class _TransactionReviewScreenState
     }
   }
 
-  Widget _transactionCard(Map<String, dynamic> row, List<String> categories) {
+  Widget _transactionRow(Map<String, dynamic> row, List<String> categories) {
     final theme = Theme.of(context);
     final id = row['transaction_id'] as String? ?? '';
     final amount = (row['amount'] as num?)?.toDouble();
     final currentCategory = _currentCategory(row);
-    return DashboardPanel(
-        padding: const EdgeInsets.all(20),
-        child:
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              spacing: 16,
-              runSpacing: 8,
-              children: [
-                Text(row['description'] as String? ?? 'Transaction',
-                    style: theme.textTheme.titleMedium),
-                Text(
-                    amount == null || !amount.isFinite
-                        ? 'Amount unavailable'
-                        : '${row['is_expense'] == false ? '+' : '−'}${CurrencyFormatter.formatRupees(amount.abs())}',
-                    style: theme.textTheme.titleLarge),
-              ]),
-          const SizedBox(height: 8),
-          Text(
-              '${row['date'] ?? 'Date unavailable'} · ${row['account_id'] ?? 'Default account'}',
-              style: theme.textTheme.bodySmall),
-          const SizedBox(height: 8),
-          Text(
-              'Current category: ${row['is_internal_transfer'] == true ? 'Own Account Transfer' : row['category'] ?? 'Uncategorized'}',
-              style: theme.textTheme.bodyMedium),
-          const SizedBox(height: 20),
-          DropdownButtonFormField<String>(
-            key: row['is_upi'] == true
-                ? ValueKey((id, _drafts[id]))
-                : ValueKey('category-$id'),
-            initialValue: _drafts[id] ??
-                (categories.contains(currentCategory) ? currentCategory : null),
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Assign category'),
-            items: categories
-                .map((category) => DropdownMenuItem(
-                    value: category,
-                    child: Text(category, overflow: TextOverflow.ellipsis)))
-                .toList(),
-            onChanged: _busy || id.isEmpty
-                ? null
-                : (value) {
-                    if (value == null) return;
-                    setState(() => _stageCategory(id, currentCategory, value));
-                  },
+    final payee = row['review_payee_label'] as String?;
+    final description = row['description'] as String? ?? 'Transaction';
+    final date = row['date'] as String? ?? 'Date unavailable';
+    final draft = _drafts[id];
+    final inGroup = row['is_upi'] == true;
+    final editing = _editingId == id;
+    final amountLabel = amount == null || !amount.isFinite
+        ? 'Amount unavailable'
+        : '${row['is_expense'] == false ? '+' : '−'}${CurrencyFormatter.formatRupees(amount.abs())}';
+    return Column(
+        key: ValueKey(id),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ListTile(
+            key: ValueKey('review-$id'),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+            leading: inGroup
+                ? Checkbox(
+                    value: _selected.containsKey(id),
+                    semanticLabel:
+                        'Select transaction on $date for $amountLabel',
+                    onChanged: _busy
+                        ? null
+                        : (value) =>
+                            setState(() => _selectRow(row, value == true)),
+                  )
+                : null,
+            title: Text(inGroup ? date : payee ?? description,
+                maxLines: editing ? null : 1,
+                overflow:
+                    editing ? TextOverflow.visible : TextOverflow.ellipsis),
+            subtitle: Text([
+              if (!inGroup) date,
+              if (draft != null)
+                'Unsaved · $draft'
+              else
+                currentCategory ?? 'Uncategorized',
+            ].join(' · ')),
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              Text(amountLabel, style: theme.textTheme.labelLarge),
+              Icon(editing ? Icons.expand_less : Icons.expand_more, size: 18),
+            ]),
+            onTap: () => setState(() => _editingId = editing ? null : id),
           ),
-          if (_rowErrors[id] != null) ...[
-            const SizedBox(height: 12),
+          if (editing)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (inGroup || (payee != null && payee != description)) ...[
+                      SelectableText(description,
+                          style: theme.textTheme.bodyMedium),
+                      const SizedBox(height: 4),
+                    ],
+                    Text(row['account_id'] as String? ?? 'Default account',
+                        style: theme.textTheme.bodySmall),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      key: row['is_upi'] == true
+                          ? ValueKey((id, _drafts[id]))
+                          : ValueKey('category-$id'),
+                      initialValue: _drafts[id] ??
+                          (categories.contains(currentCategory)
+                              ? currentCategory
+                              : null),
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                          labelText: 'Assign category',
+                          helperText: (draft ?? currentCategory) ==
+                                  'Own Account Transfer'
+                              ? 'Between two accounts you own'
+                              : null),
+                      items: categories
+                          .map((category) => DropdownMenuItem(
+                              value: category,
+                              child: Text(category,
+                                  overflow: TextOverflow.ellipsis)))
+                          .toList(),
+                      onChanged: _busy || id.isEmpty
+                          ? null
+                          : (value) {
+                              if (value == null) return;
+                              setState(() =>
+                                  _stageCategory(id, currentCategory, value));
+                            },
+                    ),
+                  ]),
+            ),
+          if (_rowErrors[id] != null)
             Text(_rowErrors[id]!,
-                style: TextStyle(color: theme.colorScheme.error))
-          ],
-        ]));
+                style: TextStyle(color: theme.colorScheme.error)),
+          const Divider(height: 1),
+        ]);
   }
 }

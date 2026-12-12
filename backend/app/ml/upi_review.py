@@ -9,11 +9,22 @@ _DEBIT_MEMO = re.compile(
     re.IGNORECASE,
 )
 _BANK_SUFFIX = re.compile(r"\s+\d{5,}\s+at\s+.*$", re.IGNORECASE)
-_STRUCTURED_PAYEE = re.compile(
-    r"\bupi\s*/\s*(?:dr|cr)\s*/\s*\d+\s*/([^/]*)/([^/]*)/([^/]+)",
-    re.IGNORECASE,
+_SLASH_PAYEE = re.compile(
+    r"\bupi\s*/\s*(?:dr|cr|p2[apm])\s*/\s*\d+\s*/(?P<fields>.*)", re.I | re.S
 )
-_UPI_HANDLE = re.compile(r"[\w.+-]+@[\w.-]+")
+_HANDLE = r"[a-z0-9][a-z0-9._+\-]*@[a-z][a-z0-9]{1,}"
+_UPI_HANDLE = re.compile(_HANDLE, re.I | re.ASCII)
+_INLINE_HANDLE = re.compile(rf"(?<![\w@.+-])({_HANDLE})(?![\w@.-])", re.I | re.ASCII)
+_DASH_PAYEE = re.compile(
+    rf"\bupi\s*-\s*(?:\d+\s*-\s*)?([^-@/]+?)\s*-\s*({_HANDLE})(?=\s*(?:-|/|$))",
+    re.I | re.ASCII,
+)
+_MISSING = {"na", "n a", "nil", "null", "none", "upi", "paid", "payment", "transfer", "unknown"}
+_BANK_CODE = re.compile(r"[a-z]{3,4}", re.I | re.ASCII)
+_HANDLE_FRAGMENT = re.compile(r"[\w.-]+(?:@[a-z])?", re.I | re.ASCII)
+_OTHER_PAYEE = re.compile(
+    r"^\s*(?:POS/|(?:NEFT|IMPS|RTGS)/[a-z0-9]*\d[a-z0-9]*/)([^/]+)", re.I
+)
 _IDENTIFIER = re.compile(r"[\w.+-]+@[\w.-]*|\b\w*\d\w*\b")
 _PURPOSE_MARKERS = {
     "Food & Delivery": re.compile(r"\b(?:breakfast|lunch|dinner|tiffin|meal)\b", re.I),
@@ -39,14 +50,61 @@ def extract_upi_debit_memo(description: str) -> str | None:
     return memo if upi_memo_categories(memo) else None
 
 
+def _display_name(value: str) -> str:
+    name = " ".join(value.split())
+    if name.casefold() in _MISSING or not any(c.isalpha() for c in name) or "@" in name:
+        return ""
+    return name
+
+
 def review_upi_payee(description: str, stored_payee_id: str) -> tuple[str | None, str]:
-    """Group by a handle or structured payee fields, never by a name alone."""
-    structured = _STRUCTURED_PAYEE.search(description)
-    label = " ".join(structured[1].split()) if structured else ""
-    if _UPI_HANDLE.fullmatch(stored_payee_id):
-        return stored_payee_id.casefold(), label or stored_payee_id
-    if structured and label:
-        bank, handle = ("".join(part.split()).casefold() for part in structured.groups()[1:])
-        if bank and handle and handle not in {"-", "upi", "na", "null", "none"}:
-            return f"{label.casefold()}/{bank}/{handle}", label
+    """Resolve an identity for bulk review only when the narration supports it."""
+    label = ""
+    stored = stored_payee_id.strip()
+    stored_handle = stored if "@" not in description and _UPI_HANDLE.fullmatch(stored) else ""
+    structured = _SLASH_PAYEE.search(description)
+    if structured:
+        # Read only the counterparty fields. A later memo may mention another VPA.
+        fields = [part.strip() for part in structured["fields"].split("/", 3)]
+        label = _display_name(fields[0])
+        candidates = fields[:2]
+        bank = fields[1].casefold() if len(fields) >= 3 else ""
+        has_bank = bool(_BANK_CODE.fullmatch(bank)) and bank not in _MISSING
+        if has_bank:
+            candidates.append(fields[2])
+        for field in candidates:
+            if _UPI_HANDLE.fullmatch(field):
+                return field.casefold(), label or field
+        if has_bank and label and not stored_handle:
+            fragment = fields[2].casefold()
+            if (_HANDLE_FRAGMENT.fullmatch(fragment) and fragment not in _MISSING
+                    and not re.fullmatch(r"x+\d*", fragment) and any(c.isalpha() for c in fragment)):
+                return f"{label.casefold()}/{bank}/{fragment}", label
+    else:
+        dashed = _DASH_PAYEE.search(description)
+        if dashed:
+            return dashed[2].casefold(), _display_name(dashed[1]) or dashed[2]
+        payment_text = re.sub(r"\bUPI\s*-\s*", " ", description, count=1, flags=re.I)
+        handles = {match[1].casefold() for match in _INLINE_HANDLE.finditer(payment_text)}
+        if len(handles) == 1:
+            handle = handles.pop()
+            return handle, handle
+
+    # Older imports may only have the ID in the stored field. When the text
+    # contains an address, a legacy ID can be a truncated email or a memo VPA.
+    if stored_handle:
+        return stored_handle.casefold(), label or stored_handle
     return None, label or "Payee unavailable"
+
+
+def review_transfer_label(description: str) -> str | None:
+    """Display an explicit merchant or transfer name on an individual review row."""
+    match = _OTHER_PAYEE.match(description)
+    if not match:
+        return None
+    name = _display_name(match[1])
+    if re.fullmatch(r"[^\W\d_][\w &'’.-]*", name) and not re.match(
+        r"(?:from|to|a/c|acct|ref|salary|card|payment|transfer)\b", name, re.I
+    ):
+        return name
+    return None

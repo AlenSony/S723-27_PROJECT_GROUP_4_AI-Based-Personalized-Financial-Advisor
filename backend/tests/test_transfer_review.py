@@ -2,6 +2,37 @@ import pytest
 from bson import ObjectId
 from unittest.mock import AsyncMock
 from app.ml.transfer_review import detect_own_transfers, apply_review_fields
+from app.ml.upi_review import review_transfer_label, review_upi_payee
+
+
+@pytest.mark.parametrize('description,stored,expected', [
+    ('UPI/412345678901/Payment to Ravi.Kumar@okicici', 'UPI/412345678901',
+     ('ravi.kumar@okicici', 'ravi.kumar@okicici')),
+    ('UPI-Sample Store-sample.shop@paytm-ORDER ID 42', '', ('sample.shop@paytm', 'Sample Store')),
+    ('UPI/sample-one@bank2', 'one@bank', ('sample-one@bank2', 'sample-one@bank2')),
+    ('UPI/P2M/1234/Sample Store/sample@upi/Paid', '', ('sample@upi', 'Sample Store')),
+    ('UPI/CR/1234/Sample  Person/SBIN/sample123/Paid', '', ('sample person/sbin/sample123', 'Sample Person')),
+    ('UPI/DR/1234/Sample Person/SBIN/-/ask other@ybl', 'other@ybl', (None, 'Sample Person')),
+    ('UPI/DR/1234/Sample Person', '', (None, 'Sample Person')),
+    ('UPI/DR/1234/Sample Person/SBIN/UPI', '', (None, 'Sample Person')),
+    ('UPI/DR/1234/Sample Person/SBIN/12345678', '', (None, 'Sample Person')),
+    ('UPI Transfer', ' sample@upi ', ('sample@upi', 'sample@upi')),
+    ('UPI/from a@ybl to b@ybl', 'a@ybl', (None, 'Payee unavailable')),
+    ('UPI payment contact help@example.com', 'help@example', (None, 'Payee unavailable')),
+    ('UPI/12345678', 'UPI/12345678', (None, 'Payee unavailable')),
+])
+def test_review_payee_identity(description, stored, expected):
+    assert review_upi_payee(description, stored) == expected
+
+
+@pytest.mark.parametrize('description,expected', [
+    ('POS/AMAZON RETAIL/Card ending 4471', 'AMAZON RETAIL'),
+    ('NEFT/N123456789/Ravi Kumar', 'Ravi Kumar'),
+    ('IMPS/123456/FROM A/C XX5678', None),
+    ('ATM WDL', None),
+])
+def test_individual_review_label(description, expected):
+    assert review_transfer_label(description) == expected
 
 
 @pytest.fixture
@@ -126,7 +157,8 @@ async def test_grouped_review_pages_and_batch_correction(client, auth_headers, r
         'is_expense': True,
     }
     await mongo_db.transactions.insert_many([
-        {**base, '_id': 'new-debit', 'date': '2026-10-05'},
+        {**base, '_id': 'new-debit', 'date': '2026-10-05',
+         'description': 'UPI/412345678901/Payment to SAMPLE@upi', 'payee_id': 'UPI/412345678901'},
         {**base, '_id': 'credit', 'date': '2026-10-04', 'is_expense': False,
          'description': base['description'].replace('/DR/', '/CR/')},
         {**base, '_id': 'old-debit', 'date': '2026-09-01'},
