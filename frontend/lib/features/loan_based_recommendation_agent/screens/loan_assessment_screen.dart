@@ -5,8 +5,10 @@ import 'package:go_router/go_router.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/utils/currency_format.dart';
 import '../models/loan_assessment.dart';
+import '../models/loan_repayment.dart';
 import '../providers/loan_recommendation_provider.dart';
 import '../widgets/loan_scenario_card.dart';
+import '../widgets/loan_tenure_comparison.dart';
 
 class LoanAssessmentScreen extends ConsumerStatefulWidget {
   const LoanAssessmentScreen({super.key});
@@ -80,6 +82,10 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
                 onTermsChanged: _updateTerms,
                 showInstallmentBreakdown: true,
               ),
+              if (_terms case final terms?) ...[
+                const SizedBox(height: 12),
+                LoanTenureComparison(repayment: LoanRepayment(terms)),
+              ],
               const SizedBox(height: 16),
               FilledButton(
                 onPressed: _terms == null ? null : _assessAffordability,

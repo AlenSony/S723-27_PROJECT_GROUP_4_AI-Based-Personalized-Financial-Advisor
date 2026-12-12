@@ -7,6 +7,51 @@ import 'package:frontend/features/loan_based_recommendation_agent/providers/loan
 import 'package:frontend/features/loan_based_recommendation_agent/screens/loan_assessment_screen.dart';
 
 void main() {
+  testWidgets('compares the selected tenure with a term five years shorter',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 850));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const ProviderScope(
+      child: MaterialApp(home: LoanAssessmentScreen()),
+    ));
+
+    final hint = find.text(
+        'Enter a tenure over 60 months to compare it with a term five years shorter.');
+    expect(hint, findsOneWidget);
+    expect(find.byType(Table), findsNothing);
+
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(2), '360');
+    await tester.pumpAndSettle();
+    final table = find.byType(Table);
+    expect(table, findsOneWidget);
+    Finder cell(String text) =>
+        find.descendant(of: table, matching: find.text(text));
+    expect(cell('Selected tenure\n360 months'), findsOneWidget);
+    expect(cell('5 years shorter\n300 months'), findsOneWidget);
+    for (final (selected, shorter) in [
+      ('₹7,898.14', '₹8,178.31'),
+      ('₹19,43,331.89', '₹15,53,492.01'),
+      ('₹8,18,442.17', '₹7,61,052.28'),
+    ]) {
+      expect(cell(selected), findsOneWidget);
+      expect(cell(shorter), findsOneWidget);
+      expect(tester.getTopLeft(cell(selected)).dx,
+          lessThan(tester.getTopLeft(cell(shorter)).dx));
+    }
+
+    await tester.enterText(fields.at(0), '8,00,000');
+    await tester.enterText(fields.at(1), '8');
+    await tester.enterText(fields.at(2), '180');
+    await tester.pumpAndSettle();
+    expect(cell('5 years shorter\n120 months'), findsOneWidget);
+    expect(cell('₹7,645.22'), findsOneWidget);
+    expect(cell('₹9,706.21'), findsOneWidget);
+    expect(cell('₹3,77,050.11'), findsOneWidget);
+    expect(cell('₹0.00'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('warns when a long tenure leaves most of the principal unpaid',
       (tester) async {
     await tester.pumpWidget(const ProviderScope(
