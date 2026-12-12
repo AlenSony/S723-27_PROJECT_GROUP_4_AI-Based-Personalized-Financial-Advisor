@@ -149,3 +149,50 @@ class LoanCapacityResponse {
     );
   }
 }
+
+/// Editable terms shared by the loan simulator and affordability request.
+class LoanTerms {
+  const LoanTerms({
+    required this.amount,
+    required this.annualRate,
+    required this.months,
+  });
+
+  static const maxAmount = 10000000000.0;
+  static const maxRate = 100.0;
+  static const maxMonths = 480;
+
+  final double amount;
+  final double annualRate;
+  final int months;
+
+  static LoanTerms? fromJson(Map<dynamic, dynamic> json) {
+    final amount = json['loan_amount'];
+    final rate = json['annual_interest_rate'];
+    final months = json['tenure_months'];
+    if (amount is! num ||
+        !amount.isFinite ||
+        amount < 1 ||
+        amount > maxAmount ||
+        rate is! num ||
+        !rate.isFinite ||
+        rate < 0 ||
+        rate > maxRate ||
+        months is! int ||
+        months < 1 ||
+        months > maxMonths) {
+      return null;
+    }
+    return LoanTerms(
+      amount: amount.toDouble(),
+      annualRate: rate.toDouble(),
+      months: months,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'loan_amount': amount,
+        'annual_interest_rate': annualRate,
+        'tenure_months': months,
+      };
+}

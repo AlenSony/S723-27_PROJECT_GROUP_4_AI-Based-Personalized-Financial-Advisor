@@ -105,12 +105,14 @@ class RecommendedScheme {
 
 class SchemeRecommendationResponse {
   final List<RecommendedScheme> schemes;
+  final List<RecommendedScheme>? availableSchemes;
   final String synthesis;
   final String disclaimer;
   final String verdict;
 
   SchemeRecommendationResponse({
     required this.schemes,
+    this.availableSchemes,
     required this.synthesis,
     required this.disclaimer,
     this.verdict = 'recommended',
@@ -123,6 +125,9 @@ class SchemeRecommendationResponse {
                   (e) => RecommendedScheme.fromJson(e as Map<String, dynamic>))
               .toList() ??
           const [],
+      availableSchemes: (json['available_schemes'] as List<dynamic>?)
+          ?.map((e) => RecommendedScheme.fromJson(e as Map<String, dynamic>))
+          .toList(),
       synthesis: json['synthesis'] as String? ?? '',
       disclaimer: json['disclaimer'] as String? ?? '',
       verdict: json['verdict'] as String? ?? 'recommended',

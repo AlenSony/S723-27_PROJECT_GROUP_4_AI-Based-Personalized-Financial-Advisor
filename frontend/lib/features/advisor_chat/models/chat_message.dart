@@ -1,3 +1,5 @@
+import '../../loan_based_recommendation_agent/models/loan_assessment.dart';
+
 /// Data model for a single chat message in the advisor conversation.
 class ChatMessage {
   const ChatMessage({
@@ -31,6 +33,12 @@ class ChatMessage {
       StockComparisonAttachment.fromJson(
           structuredResponse?['stock_comparison']);
 
+  LoanScenarioAttachment? get loanScenario =>
+      LoanScenarioAttachment.fromJson(structuredResponse?['loan_scenario']);
+
+  LoanOptionsAttachment? get loanOptions =>
+      LoanOptionsAttachment.fromJson(structuredResponse?['loan_options']);
+
   factory ChatMessage.fromJson(Map<String, dynamic> json) {
     final rawStructured = json['structured_response'] as Map<String, dynamic>?;
 
@@ -59,6 +67,64 @@ class ChatMessage {
       followUpQuestions: followUps,
       suggestedActions: actions,
       structuredResponse: rawStructured,
+    );
+  }
+}
+
+class LoanOptionsAttachment {
+  const LoanOptionsAttachment({
+    required this.availableSchemes,
+    this.amount,
+    this.months,
+    required this.verdict,
+    required this.message,
+    required this.disclaimer,
+  });
+
+  final List<Map<String, dynamic>> availableSchemes;
+  final double? amount;
+  final int? months;
+  final String verdict;
+  final String message;
+  final String disclaimer;
+
+  static LoanOptionsAttachment? fromJson(Object? value) {
+    if (value is! Map || value['verdict'] is! String) return null;
+    final schemes = value['available_schemes'];
+    final amount = value['loan_amount'];
+    final months = value['tenure_months'];
+    return LoanOptionsAttachment(
+      availableSchemes: schemes is List
+          ? schemes.whereType<Map<String, dynamic>>().toList(growable: false)
+          : const [],
+      amount: amount is num ? amount.toDouble() : null,
+      months: months is int ? months : null,
+      verdict: value['verdict'] as String,
+      message: value['message']?.toString() ?? '',
+      disclaimer: value['disclaimer']?.toString() ?? '',
+    );
+  }
+}
+
+class LoanScenarioAttachment {
+  const LoanScenarioAttachment({
+    required this.terms,
+    required this.catalogue,
+  });
+
+  final LoanTerms terms;
+  final List<Map<String, dynamic>> catalogue;
+
+  static LoanScenarioAttachment? fromJson(Object? value) {
+    if (value is! Map) return null;
+    final terms = LoanTerms.fromJson(value);
+    if (terms == null) return null;
+    final catalogue = value['catalogue'];
+    return LoanScenarioAttachment(
+      terms: terms,
+      catalogue: catalogue is List
+          ? catalogue.whereType<Map<String, dynamic>>().toList(growable: false)
+          : const [],
     );
   }
 }

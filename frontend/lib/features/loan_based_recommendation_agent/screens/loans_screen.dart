@@ -8,6 +8,8 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/utils/currency_format.dart';
 import '../providers/loan_recommendation_provider.dart';
 import '../widgets/loan_capacity_summary.dart';
+import '../widgets/loan_recommendation_footer.dart';
+import '../widgets/loan_tenure_warning.dart';
 
 class LoansScreen extends ConsumerStatefulWidget {
   const LoansScreen({super.key});
@@ -35,7 +37,7 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
+            const Text(
               'Browse and compare loan products across verified banks and financial institutions.',
               style: TextStyle(
                   fontSize: 14,
@@ -303,45 +305,9 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
         ),
       ),
       data: (response) {
-        if (response == null || response.schemes.isEmpty) {
-          return Container(
-            padding: const EdgeInsets.all(32),
-            decoration: BoxDecoration(
-              color: AppColors.surfaceLight,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppColors.borderLight),
-            ),
-            child: Column(
-              children: [
-                Icon(Icons.search_off_rounded,
-                    size: 48, color: AppColors.textMuted),
-                const SizedBox(height: 12),
-                Text(
-                  response?.verdict == 'parameters_required'
-                      ? 'Choose loan details'
-                      : _showRecommendations
-                          ? 'No affordable schemes to recommend'
-                          : 'No loan schemes available',
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimaryLight,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  response?.synthesis.isNotEmpty == true
-                      ? response!.synthesis
-                      : 'Choose an amount and tenure to check affordability.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: AppColors.textMuted, fontSize: 13),
-                ),
-              ],
-            ),
-          );
-        }
-
-        final sortedSchemes = List<RecommendedScheme>.from(response.schemes);
+        final sortedSchemes = [
+          ...?(response?.availableSchemes ?? response?.schemes),
+        ];
         // The server's default order compares known totals and places offers
         // with missing fees afterward. Rate and EMI are optional user sorts.
         if (_selectedSort != 'cost') {
@@ -354,31 +320,81 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(response.verdict == 'catalogue'
-                  ? '${sortedSchemes.length} published loan products'
-                  : '${sortedSchemes.length} affordable loan comparisons'),
-            ),
-            if (response.verdict == 'catalogue')
+            if (sortedSchemes.isEmpty)
+              _buildEmptyLoans()
+            else ...[
               Padding(
-                padding: const EdgeInsets.only(bottom: 16),
-                child: Text(response.synthesis),
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text('${sortedSchemes.length} published loan products'),
               ),
-            ...sortedSchemes.map((scheme) => _buildSchemeCard(scheme)),
-            const SizedBox(height: 8),
-            Text(
-              response.disclaimer,
-              style: TextStyle(
-                fontSize: 11,
-                color: AppColors.textMuted,
-                fontStyle: FontStyle.italic,
+              ...sortedSchemes.map(_buildSchemeCard),
+            ],
+            if (_showRecommendations)
+              LoanTenureWarning.forOffers(
+                amount: _selectedAmount,
+                months: _selectedTenure,
+                offers: [
+                  for (final scheme in sortedSchemes)
+                    if (scheme.emi != null)
+                      (
+                        label: '${scheme.institution} · ${scheme.productName}',
+                        rate: scheme.interestRate,
+                      ),
+                ],
               ),
-              textAlign: TextAlign.center,
-            ),
+            if (response != null) ...[
+              const SizedBox(height: 8),
+              if (_showRecommendations)
+                LoanRecommendationFooter(
+                  verdict: response.verdict,
+                  message: response.synthesis,
+                  disclaimer: response.disclaimer,
+                  availableCount: sortedSchemes.length,
+                  recommendedProducts: [
+                    for (final scheme in response.schemes)
+                      '${scheme.institution} · ${scheme.productName}',
+                  ],
+                )
+              else ...[
+                Text(response.synthesis),
+                const SizedBox(height: 8),
+                Text(
+                  response.disclaimer,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ],
           ],
         );
       },
+    );
+  }
+
+  Widget _buildEmptyLoans() {
+    return Container(
+      padding: const EdgeInsets.all(32),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceLight,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.borderLight),
+      ),
+      child: Column(
+        children: [
+          const Icon(Icons.search_off_rounded,
+              size: 48, color: AppColors.textMuted),
+          const SizedBox(height: 12),
+          Text(
+            _showRecommendations
+                ? 'No matching loan products'
+                : 'No loan schemes available',
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: AppColors.textPrimaryLight,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -401,7 +417,7 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
                   Text(
                       scheme.interestRate == null
                           ? 'Rate not published'
-                          : scheme.interestRate.toString() + '% p.a.',
+                          : '${scheme.interestRate}% p.a.',
                       style: theme.textTheme.titleMedium),
                   if (scheme.emi != null && repayment != null) ...[
                     const SizedBox(height: 24),

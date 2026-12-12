@@ -7,14 +7,19 @@ class LoanSchemeCard extends StatelessWidget {
   const LoanSchemeCard({
     super.key,
     required this.scheme,
+    this.isCatalogue = false,
   });
 
   final Map<String, dynamic> scheme;
+  final bool isCatalogue;
 
   void _launchUrl(BuildContext context, String urlString) async {
     final messenger = ScaffoldMessenger.of(context);
     final url = Uri.tryParse(urlString);
-    if (url != null && await canLaunchUrl(url)) {
+    if (url != null &&
+        (url.scheme == 'https' || url.scheme == 'http') &&
+        url.host.isNotEmpty &&
+        await canLaunchUrl(url)) {
       await launchUrl(url, mode: LaunchMode.externalApplication);
     } else {
       if (!context.mounted) return;
@@ -26,6 +31,8 @@ class LoanSchemeCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (isCatalogue) return _buildCatalogue(context);
+
     final institution =
         scheme['institution']?.toString() ?? 'Unknown Institution';
     final productName = scheme['product_name']?.toString() ?? 'Loan Scheme';
@@ -243,6 +250,47 @@ class LoanSchemeCard extends StatelessWidget {
               ],
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCatalogue(BuildContext context) {
+    final lower = scheme['interest_rate_min'] as num?;
+    final upper = scheme['interest_rate_max'] as num?;
+    final published = (scheme['interest_rate'] as num?) ?? lower ?? upper;
+    final rate = lower != null && upper != null && lower < upper
+        ? '$lower–$upper% p.a.'
+        : published == null
+            ? 'Rate not published'
+            : '$published% p.a.';
+    final verified = scheme['last_verified_date'] as String?;
+    final link = scheme['source_url'] as String?;
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceLight,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.borderLight),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(scheme['institution']?.toString() ?? 'Lender',
+              style: Theme.of(context).textTheme.titleSmall),
+          Text(scheme['product_name']?.toString() ?? 'Loan product'),
+          const SizedBox(height: 4),
+          Text(rate, style: const TextStyle(color: AppColors.textSecondary)),
+          if (verified != null && verified.isNotEmpty)
+            Text('Verified $verified',
+                style: Theme.of(context).textTheme.bodySmall),
+          if (link != null && link.isNotEmpty)
+            TextButton(
+              onPressed: () => _launchUrl(context, link),
+              child: const Text('View official page'),
+            ),
         ],
       ),
     );

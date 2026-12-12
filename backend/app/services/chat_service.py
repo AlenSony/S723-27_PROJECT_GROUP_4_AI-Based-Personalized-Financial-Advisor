@@ -37,6 +37,7 @@ from app.ml.intent_router import (
 from app.services.llm_gateway import call_llm_with_fallback, LLMGatewayError
 from app.services.chat_followups import get_followup_explanation, topic_followups
 from app.services.investment_chat import build_investment_chat_response
+from app.services.loan_chat import build_loan_chat_response, build_loan_options_attachment, parse_loan_request
 from app.services.market_research_chat import build_market_research_response
 from app.services.spending_chat import (
     MONTHLY_SPENDING_REQUEST,
@@ -121,10 +122,9 @@ SPENDING ANALYSIS RULES:
 LOAN INTENT AND ROUTING RULES:
 - Distinguish between affordability and scheme discovery:
   a) Affordability queries ("can I afford X", "should I take this loan", "what's my max safe loan") -> Call `assess_loan_affordability_tool` (or `get_max_safe_loan`). This evaluates if the user can afford it based on FOIR.
-  b) Scheme discovery queries ("which banks offer X", "show me loan schemes", "compare rates", "what are my options") -> Call `get_loan_schemes_tool`. It returns only schemes that pass the recommended affordability threshold.
-  c) Combined queries -> Call BOTH tools. Explain the affordability verdict; show scheme data only when the scheme tool's verdict is recommended.
-- When presenting scheme results, you MUST list each matched scheme with its real institution name, interest rate, EMI, and fees pulled directly from the tool's structured output. Rank them by lowest effective cost as provided. DO NOT just vaguely mention institution names.
-- If the scheme tool returns no recommendations or an insufficient/caution/negative verdict, explain its reason. Never invent schemes, soften the verdict, or use old conversation schemes as current recommendations.
+  b) Scheme discovery queries ("which banks offer X", "show me loan schemes", "compare rates", "what are my options") -> Call `get_loan_schemes_tool`. Its available offers come from the lender catalogue. Only its recommended schemes passed the affordability check.
+  c) Combined queries -> Call BOTH tools. The published offers and personal affordability outcome are displayed separately.
+- Use only current tool results for loan products, published pricing and recommendations. Keep the tool's affordability verdict, including warnings.
 
 When you reply directly to the user (not making a tool call), you MUST respond with STRICT JSON only. Schema:
 {
@@ -194,12 +194,14 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
     drilldown_request = TOP_SPENDING_TRANSACTIONS_REQUEST.fullmatch(request)
     monthly_spending_request = overview_request or drilldown_request
     explanation = get_followup_explanation(request)
+    loan_request = parse_loan_request(request) if not monthly_spending_request and not explanation else None
     investment_intent = (
-        None if monthly_spending_request or explanation else classify_investment_intent(message)
+        None if monthly_spending_request or explanation or loan_request else classify_investment_intent(message)
     )
     if (
         not monthly_spending_request
         and not explanation
+        and not loan_request
         and investment_intent != Intent.MARKET_RESEARCH
         and not os.environ.get("GROQ_API_KEY")
     ):
@@ -265,7 +267,7 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
     # 5. Intent Routing and Slot Extraction
     transactions_unavailable = False
     all_txns = []
-    if investment_intent is None and not explanation:
+    if investment_intent is None and not explanation and not loan_request:
         try:
             all_txns = await get_user_transactions(user_id)
         except Exception as e:
@@ -287,9 +289,10 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
                     slots.months = prev_slots.months[:1]
                     break
 
+    direct_intent = Intent.LOAN_AFFORDABILITY if loan_request else investment_intent
     intent_res = (
-        IntentResult(intent=investment_intent, confidence=0.92, slots=slots)
-        if investment_intent is not None
+        IntentResult(intent=direct_intent, confidence=0.92, slots=slots)
+        if direct_intent is not None
         else classify_intent(message, slots)
     )
 
@@ -370,9 +373,18 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
             {"role": "user", "content": message},
         ]
 
+    loan_reply = None
+    loan_scenario = None
+    loan_options = None
+    if loan_request:
+        loan_reply, loan_scenario, loan_options = await build_loan_chat_response(user_id, loan_request)
+        if loan_request.tenure is not None:
+            tool_calls_used.append("get_loan_schemes_tool")
+
     needs_tools = (
         monthly_reply is None
         and market_reply is None
+        and loan_reply is None
         and not explanation
         and investment_intent != Intent.INVESTMENT_EDUCATION
         and bool(TOOL_SCHEMAS)
@@ -469,6 +481,8 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
                                         s for s in result["recommended_schemes"]
                                         if result.get("verdict") == "recommended" and s.get("affordability", {}).get("verdict") == "recommended"
                                     ]
+                                    if "available_schemes" in result:
+                                        loan_options = build_loan_options_attachment(result)
                             except Exception as e:
                                 logger.error(f"Error executing tool {function_name}: {e}")
                                 result = {"error": str(e)}
@@ -488,7 +502,7 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
                         conv_messages.append(tool_result_msg)
                         
                     # Continue loop after providing tool results
-                    if investment_result_for_ui is not None:
+                    if investment_result_for_ui is not None or loan_options is not None:
                         break
                     continue
                     
@@ -510,9 +524,15 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
             return _fallback_reply("I'm having trouble answering that - could you rephrase?", conversation_id)
 
     # --- Final Structured Answer Generation ---
-    direct_reply = monthly_reply if monthly_reply is not None else market_reply
+    direct_reply = monthly_reply or market_reply or loan_reply
     if explanation:
         direct_reply = get_minimal_safe_structure(explanation)
+    if direct_reply is None and loan_options is not None:
+        direct_reply = get_minimal_safe_structure(
+            "Here are the published loan products and the affordability result."
+            if loan_options.available_schemes else "Here is the result of the loan comparison."
+        )
+        direct_reply["disclaimer_required"] = True
     final_reply_content = json.dumps(direct_reply) if direct_reply is not None else None
     if final_reply_content is None and (
         investment_result_for_ui is not None or intent_res.intent == Intent.INVESTMENT_RECOMMENDATIONS
@@ -561,22 +581,30 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
     except (json.JSONDecodeError, TypeError):
         parsed = get_minimal_safe_structure()
             
-    invented_schemes = bool(parsed.get("schemes")) and scheme_result_for_ui is None
-    # Product cards always come from this turn's gated server tool, never JSON
-    # generated by the model or a previous conversation turn.
-    parsed["schemes"] = matched_schemes_for_ui
-    if invented_schemes or (scheme_result_for_ui is not None and scheme_result_for_ui.get("verdict") != "recommended"):
-        parsed["summary"] = (
-            scheme_result_for_ui.get("reason", "No schemes passed the affordability check.")
-            if scheme_result_for_ui else "I need to check your loan amount, tenure and financial history before recommending schemes."
-        )
-        parsed["key_figures"] = []
-        parsed["suggested_actions"] = []
-        parsed["disclaimer_required"] = True
+    if loan_reply is None:
+        invented_schemes = bool(parsed.get("schemes")) and scheme_result_for_ui is None
+        # Product cards always come from this turn's gated server tool.
+        parsed["schemes"] = matched_schemes_for_ui
+        if invented_schemes or (
+            loan_options is None
+            and scheme_result_for_ui is not None
+            and scheme_result_for_ui.get("verdict") != "recommended"
+        ):
+            parsed["summary"] = (
+                scheme_result_for_ui.get("reason", "No schemes passed the affordability check.")
+                if scheme_result_for_ui else "I need to check your loan amount, tenure and financial history before recommending schemes."
+            )
+            parsed["key_figures"] = []
+            parsed["suggested_actions"] = []
+            parsed["disclaimer_required"] = True
         
     structured_response = validate_chat_response(parsed, tool_calls_used)
     if market_reply is not None and market_reply.get("stock_comparison"):
         structured_response["stock_comparison"] = market_reply["stock_comparison"]
+    if loan_scenario is not None:
+        structured_response["loan_scenario"] = loan_scenario.model_dump()
+    if loan_options is not None:
+        structured_response["loan_options"] = loan_options.model_dump()
     
     # The model's prompts are never promoted to clickable follow-up questions.
     if monthly_reply is not None:
