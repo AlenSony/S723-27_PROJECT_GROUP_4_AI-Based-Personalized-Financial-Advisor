@@ -13,6 +13,7 @@ class PlanProjectionChart extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final points = projection.points;
+    final months = points.last.month;
     final ceiling = math.max(
         1.0,
         points.fold(
@@ -70,10 +71,17 @@ class PlanProjectionChart extends StatelessWidget {
                       sideTitles: SideTitles(
                     showTitles: true,
                     reservedSize: 30,
-                    interval: math.max(1, points.last.month / 2),
+                    interval: months >= 24
+                        ? (months / 24).ceil() * 12.0
+                        : math.max(1, (months / 2).floorToDouble()),
                     getTitlesWidget: (value, meta) => Padding(
                       padding: const EdgeInsets.only(top: 8),
-                      child: Text(value == 0 ? 'Now' : '${value.round()} mo',
+                      child: Text(
+                          value == 0
+                              ? 'Now'
+                              : value % 12 == 0
+                                  ? '${(value / 12).round()} yr'
+                                  : '${value.round()} mo',
                           style: Theme.of(context).textTheme.labelSmall),
                     ),
                   )),

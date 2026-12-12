@@ -4,6 +4,22 @@ import 'package:frontend/features/investments/models/investment_plan.dart';
 import 'support/investment_plan_fixtures.dart';
 
 void main() {
+  test('income growth steps up both contributions and starting SIP needed', () {
+    final projection = SipProjection(
+      initial: 0,
+      monthly: 5000,
+      months: 25,
+      annualReturnPct: 0,
+      annualIncomeGrowthPct: 5,
+      target: 128512.50,
+    );
+    expect(projection.points.map((point) => point.month), [0, 12, 24, 25]);
+    expect(projection.points[1].contributed, 60000);
+    expect(projection.points[2].contributed, 123000);
+    expect(projection.contributed, closeTo(128512.50, 1e-8));
+    expect(projection.requiredMonthly, closeTo(5000, 1e-8));
+  });
+
   test('zero return supports a goal, contributions and reverse SIP', () {
     final p = SipProjection(
         initial: 20000,

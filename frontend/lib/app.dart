@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/theme/app_theme.dart';
+import 'features/auth/providers/auth_provider.dart';
+import 'features/investments/services/sip_reminder.dart';
 import 'features/investments/widgets/price_alert_notifications.dart';
 import 'routes/app_router.dart';
 
@@ -20,6 +22,9 @@ class _FinancialAdvisorAppState extends ConsumerState<FinancialAdvisorApp> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(authSessionTokenProvider, (previous, next) {
+      if (previous != null && next == null) updateSipReminder(null);
+    });
     final router = ref.watch(routerProvider);
 
     return MaterialApp.router(
