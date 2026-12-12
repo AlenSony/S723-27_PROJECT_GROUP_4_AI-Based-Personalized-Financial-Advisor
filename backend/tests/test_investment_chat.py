@@ -193,6 +193,15 @@ def test_chat_api_persists_comparison_attachment_and_checks_tickers(client, auth
     history = client.get(f"/chat/conversations/{body['conversation_id']}", headers=auth_headers)
     assert history.status_code == 200
     assert history.json()["messages"][-1]["structured_response"]["stock_comparison"] == attachment
+    questions = body["structured_response"]["follow_up_questions"]
+    assert questions == ["What does the stock comparison chart measure?"]
+    explanation = client.post(
+        "/chat/messages", headers=auth_headers,
+        json={"message": questions[0], "conversation_id": body["conversation_id"]},
+    )
+    assert explanation.status_code == 200
+    assert "first trading date" in explanation.json()["reply"]
+    assert explanation.json()["structured_response"]["follow_up_questions"] == []
 
     unknown = client.post(
         "/chat/messages", headers=auth_headers,

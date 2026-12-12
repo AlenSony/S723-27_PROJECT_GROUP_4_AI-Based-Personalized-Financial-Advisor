@@ -199,17 +199,18 @@ def test_suggestion_chips_are_grounded_in_available_data(seeded_txns):
     slots = extract_slots("How does June compare to May?", "2026-06")
     chips = generate_suggestion_chips(Intent.COMPARE_MONTHS, slots, available_months=avail)
     assert len(chips) <= 3
-    # Chips should reference real months
-    for chip in chips:
-        assert "October" not in chip  # No future/empty months
-        assert "None" not in chip
+    assert chips == ["Show my spending pattern in 2026-05"]
 
     # For overspending query
     slots_os = extract_slots("Am I overspending right now?", "2026-06")
     chips_os = generate_suggestion_chips(Intent.OVERSPENDING_CHECK, slots_os, available_months=avail)
-    # Check that chip suggests top category transactions in June
-    assert any("top spending category in June" in c for c in chips_os)
-    assert any("compare" in c for c in chips_os)
+    assert chips_os == ["Show my spending pattern in 2026-06"]
+    assert generate_suggestion_chips(Intent.OVERSPENDING_CHECK, slots_os, []) == []
+
+    missing = extract_slots("Analyze my spending pattern in October", "2026-06")
+    assert generate_suggestion_chips(Intent.SPENDING_ANALYSIS, missing, avail) == [
+        "Show my spending pattern in 2026-06",
+    ]
 
 
 # ── 7. "Analyze my spending pattern in June" Preserved ─────────────────────────

@@ -121,7 +121,7 @@ async def test_direct_reply(mock_chat_deps):
         "summary": "Hello there!",
         "key_figures": [],
         "suggested_actions": [],
-        "follow_up_questions": [],
+        "follow_up_questions": ["Can you place a stock order for me?"],
         "disclaimer_required": False,
         "insufficient_data_note": None,
     })
@@ -139,6 +139,28 @@ async def test_direct_reply(mock_chat_deps):
     assert result["reply"] == "Hello there!"
     assert result["tool_calls_used"] is None
     assert result["conversation_id"] == "new_conv_id"
+    assert result["structured_response"]["follow_up_questions"] == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("question, expected", [
+    ("What does the stock comparison chart measure?", "first trading date"),
+    ("How do stock price gains differ from company profits?", "after expenses"),
+    ("How does the app use my investment risk profile?", "goal horizon"),
+    ("What does EMI mean?", "equated monthly instalment"),
+])
+async def test_supported_explanations_answer_without_tools_or_groq(
+    mock_chat_deps, monkeypatch, question, expected,
+):
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    transactions = AsyncMock()
+    monkeypatch.setattr("app.services.chat_service.get_user_transactions", transactions)
+    response = await handle_chat_message("user123", question, None, None)
+    assert expected in response["reply"]
+    assert response["structured_response"]["follow_up_questions"] == []
+    assert response["tool_calls_used"] is None
+    transactions.assert_not_awaited()
+    mock_chat_deps["llm_call"].assert_not_called()
 
 
 @pytest.mark.anyio

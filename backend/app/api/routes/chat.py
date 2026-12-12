@@ -117,6 +117,9 @@ async def get_conversation_history(
     out_messages = []
     for m in conv.get("messages", []):
         ts = m.get("timestamp")
+        structured = m.get("structured_response")
+        if structured and m.get("follow_ups_verified") is not True:
+            structured = {**structured, "follow_up_questions": []}
         # Ensure timestamp is ISO formatted string if it's a datetime
         if ts and hasattr(ts, "isoformat"):
             ts = ts.isoformat()
@@ -125,7 +128,7 @@ async def get_conversation_history(
             role=m.get("role", "user"),
             content=m.get("content", ""),
             timestamp=ts,
-            structured_response=m.get("structured_response")
+            structured_response=structured
         ))
 
     return ConversationResponse(

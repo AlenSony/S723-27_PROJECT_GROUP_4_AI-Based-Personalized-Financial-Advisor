@@ -6,16 +6,15 @@ import 'package:frontend/features/advisor_chat/widgets/chat_input_bar.dart';
 
 void main() {
   testWidgets(
-      'ChatBubble displays followUpQuestions and triggers onSuggestionTap',
+      'ChatBubble sends server follow-ups and leaves insight text as display only',
       (WidgetTester tester) async {
     String? tappedPrompt;
     final assistantMsg = ChatMessage(
       role: 'assistant',
-      content: 'Here is your monthly summary.',
+      content: 'Recommendation: Review your recent spending.',
       timestamp: DateTime.now(),
       followUpQuestions: [
-        'How can I reduce dining expenses?',
-        'Show my emergency fund status',
+        'Show my spending pattern in 2026-06',
       ],
     );
 
@@ -32,15 +31,13 @@ void main() {
       ),
     );
 
-    // Both follow-up questions should be rendered
-    expect(find.text('How can I reduce dining expenses?'), findsOneWidget);
-    expect(find.text('Show my emergency fund status'), findsOneWidget);
+    expect(find.text('Review your recent spending.'), findsOneWidget);
+    expect(find.text('Explore step'), findsNothing);
 
-    // Tap on the first follow-up question
-    await tester.tap(find.text('How can I reduce dining expenses?'));
+    await tester.tap(find.text('Show my spending pattern in 2026-06'));
     await tester.pumpAndSettle();
 
-    expect(tappedPrompt, 'How can I reduce dining expenses?');
+    expect(tappedPrompt, 'Show my spending pattern in 2026-06');
   });
 
   testWidgets('ChatInputBar allows typing, sends prompt, clears, and refocuses',

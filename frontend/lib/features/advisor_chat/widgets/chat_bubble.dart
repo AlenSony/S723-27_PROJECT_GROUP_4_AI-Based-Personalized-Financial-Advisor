@@ -170,12 +170,6 @@ class ChatBubble extends StatelessWidget {
                 _FinancialInsightCard(
                   title: insight.title,
                   body: insight.body,
-                  actionLabel: send == null ? null : insight.actionLabel,
-                  onAction: send != null &&
-                          suggestionsEnabled &&
-                          insight.followUpPrompt != null
-                      ? () => send(insight.followUpPrompt!)
-                      : null,
                 ),
               ],
               if (schemes is List)
@@ -261,8 +255,6 @@ class ChatBubble extends StatelessWidget {
           return _InsightData(
             title: title.toUpperCase(),
             body: body,
-            actionLabel: 'Explore step',
-            followUpPrompt: 'How do I implement this $title?',
           );
         }
       }
@@ -280,9 +272,6 @@ class ChatBubble extends StatelessWidget {
           return _InsightData(
             title: 'POTENTIAL SAVINGS',
             body: line.trim().replaceAll(RegExp(r'^[-*•]\s*'), ''),
-            actionLabel: 'Ask follow-up',
-            followUpPrompt:
-                'Can you break down how this savings is calculated?',
           );
         }
       }
@@ -342,14 +331,10 @@ class _FinancialInsightCard extends StatelessWidget {
   const _FinancialInsightCard({
     required this.title,
     required this.body,
-    this.actionLabel,
-    this.onAction,
   });
 
   final String title;
   final String body;
-  final String? actionLabel;
-  final VoidCallback? onAction;
 
   @override
   Widget build(BuildContext context) {
@@ -401,16 +386,6 @@ class _FinancialInsightCard extends StatelessWidget {
               height: 1.45,
             ),
           ),
-          if (actionLabel case final label?)
-            TextButton(
-              onPressed: onAction,
-              style: TextButton.styleFrom(
-                foregroundColor: AppColors.primary,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                textStyle: Theme.of(context).textTheme.labelLarge,
-              ),
-              child: Text(label),
-            ),
         ],
       ),
     );
@@ -423,14 +398,10 @@ class _InsightData {
   const _InsightData({
     required this.title,
     required this.body,
-    this.actionLabel,
-    this.followUpPrompt,
   });
 
   final String title;
   final String body;
-  final String? actionLabel;
-  final String? followUpPrompt;
 }
 
 class ChatAdvisorMark extends StatelessWidget {

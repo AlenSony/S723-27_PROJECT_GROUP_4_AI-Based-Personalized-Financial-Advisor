@@ -35,11 +35,14 @@ from app.ml.intent_router import (
     format_month_label,
 )
 from app.services.llm_gateway import call_llm_with_fallback, LLMGatewayError
+from app.services.chat_followups import get_followup_explanation, topic_followups
 from app.services.investment_chat import build_investment_chat_response
 from app.services.market_research_chat import build_market_research_response
 from app.services.spending_chat import (
     MONTHLY_SPENDING_REQUEST,
+    TOP_SPENDING_TRANSACTIONS_REQUEST,
     build_spending_chat_response,
+    build_top_spending_response,
     resolve_spending_month,
 )
 
@@ -128,7 +131,7 @@ When you reply directly to the user (not making a tool call), you MUST respond w
   "summary": "1-3 sentences, the direct answer to the user's question",
   "key_figures": [{"label": "string", "value": "string", "source_tool": "string"}],
   "suggested_actions": ["string (0-3 short, directional next steps)"],
-  "follow_up_questions": ["string (0-3 natural next questions)"],
+  "follow_up_questions": [],
   "disclaimer_required": boolean (true if reply touches loan affordability, investment behavior, or any topic where the 'not a loan offer / not licensed advice' framing applies),
   "insufficient_data_note": "string or null (populate ONLY when a called tool returned 'insufficient_data': true)"
 }
@@ -186,12 +189,17 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
     Process a chat message with tool-calling loops and persist it.
     Uses the LLM gateway for automatic multi-model fallback.
     """
-    monthly_spending_request = MONTHLY_SPENDING_REQUEST.fullmatch(message.strip())
+    request = message.strip()
+    overview_request = MONTHLY_SPENDING_REQUEST.fullmatch(request)
+    drilldown_request = TOP_SPENDING_TRANSACTIONS_REQUEST.fullmatch(request)
+    monthly_spending_request = overview_request or drilldown_request
+    explanation = get_followup_explanation(request)
     investment_intent = (
-        None if monthly_spending_request else classify_investment_intent(message)
+        None if monthly_spending_request or explanation else classify_investment_intent(message)
     )
     if (
         not monthly_spending_request
+        and not explanation
         and investment_intent != Intent.MARKET_RESEARCH
         and not os.environ.get("GROQ_API_KEY")
     ):
@@ -257,7 +265,7 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
     # 5. Intent Routing and Slot Extraction
     transactions_unavailable = False
     all_txns = []
-    if investment_intent is None:
+    if investment_intent is None and not explanation:
         try:
             all_txns = await get_user_transactions(user_id)
         except Exception as e:
@@ -329,13 +337,19 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
             monthly_reply = build_no_data_response(month, latest_data_month, follow_ups=follow_ups)
         else:
             try:
-                analysis = await TOOL_FUNCTIONS["get_spending_analysis"](user_id=user_id, month=month)
-                tool_calls_used.append("get_spending_analysis")
-                monthly_reply = (
-                    build_no_data_response(month, latest_data_month)
-                    if analysis.get("insufficient_data")
-                    else build_spending_chat_response(analysis, month)
-                )
+                if drilldown_request:
+                    tool = "get_top_category_transactions"
+                    result = await TOOL_FUNCTIONS[tool](user_id=user_id, month=month)
+                    monthly_reply = build_top_spending_response(result, month)
+                else:
+                    tool = "get_spending_analysis"
+                    analysis = await TOOL_FUNCTIONS[tool](user_id=user_id, month=month)
+                    monthly_reply = (
+                        build_no_data_response(month, latest_data_month)
+                        if analysis.get("insufficient_data")
+                        else build_spending_chat_response(analysis, month)
+                    )
+                tool_calls_used.append(tool)
             except Exception:
                 logger.exception("Could not analyze the requested spending month.")
                 monthly_reply = get_minimal_safe_structure(
@@ -359,6 +373,7 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
     needs_tools = (
         monthly_reply is None
         and market_reply is None
+        and not explanation
         and investment_intent != Intent.INVESTMENT_EDUCATION
         and bool(TOOL_SCHEMAS)
     )
@@ -496,6 +511,8 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
 
     # --- Final Structured Answer Generation ---
     direct_reply = monthly_reply if monthly_reply is not None else market_reply
+    if explanation:
+        direct_reply = get_minimal_safe_structure(explanation)
     final_reply_content = json.dumps(direct_reply) if direct_reply is not None else None
     if final_reply_content is None and (
         investment_result_for_ui is not None or intent_res.intent == Intent.INVESTMENT_RECOMMENDATIONS
@@ -561,15 +578,16 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
     if market_reply is not None and market_reply.get("stock_comparison"):
         structured_response["stock_comparison"] = market_reply["stock_comparison"]
     
-    # Populate capability-aligned, data-grounded suggestion chips
-    if monthly_reply is None:
-        chips = generate_suggestion_chips(
-            intent=intent_res.intent,
-            slots=slots,
-            available_months=available_months,
-        )
-        if chips:
-            structured_response["follow_up_questions"] = chips
+    # The model's prompts are never promoted to clickable follow-up questions.
+    if monthly_reply is not None:
+        chips = monthly_reply["follow_up_questions"]
+    elif explanation:
+        chips = []
+    else:
+        chips = topic_followups(
+            intent_res.intent, has_chart=bool(structured_response.get("stock_comparison")),
+        ) or generate_suggestion_chips(intent_res.intent, slots, available_months)
+    structured_response["follow_up_questions"] = chips
 
     final_reply = structured_response["summary"]
     if structured_response["suggested_actions"]:
@@ -579,6 +597,7 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
         "role": "assistant", 
         "content": final_reply,
         "structured_response": structured_response,
+        "follow_ups_verified": True,
         "timestamp": datetime.now(timezone.utc).isoformat()
     }
     conv_messages.append(assistant_msg)

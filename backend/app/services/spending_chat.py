@@ -6,14 +6,23 @@ from app.ml.chat_response_schema import ChatResponseStructure, get_minimal_safe_
 from app.ml.intent_router import MONTH_NAMES, format_month_label, resolve_month_name
 from app.utils.currency import format_inr
 
+_MONTH_SELECTOR = (
+    r"(?:(?P<iso>\d{4}-(?:0[1-9]|1[0-2]))|"
+    rf"(?P<name>{'|'.join(MONTH_NAMES)})(?:\s+(?P<year>\d{{4}}))?)"
+)
+
 MONTHLY_SPENDING_REQUEST = re.compile(
     r"(?:please\s+)?(?:(?:find|show|analy[sz]e|summari[sz]e|give)\s+"
     r"(?:me\s+)?(?:my\s+|a\s+)?spending"
     r"(?:\s+(?:patterns?|summary|overview|analysis|breakdown|report))?"
     r"|how\s+did\s+i\s+spend)"
-    r"\s+(?:in|for)\s+(?:(?P<iso>\d{4}-(?:0[1-9]|1[0-2]))|"
-    rf"(?P<name>{'|'.join(MONTH_NAMES)})(?:\s+(?P<year>\d{{4}}))?)"
+    rf"\s+(?:in|for)\s+{_MONTH_SELECTOR}"
     r"[.!?]*",
+    re.IGNORECASE,
+)
+TOP_SPENDING_TRANSACTIONS_REQUEST = re.compile(
+    rf"(?:please\s+)?show\s+me\s+the\s+transactions\s+behind\s+my\s+top\s+"
+    rf"spending\s+category\s+in\s+{_MONTH_SELECTOR}[.!?]*",
     re.IGNORECASE,
 )
 
@@ -66,3 +75,22 @@ def build_spending_chat_response(analysis: dict, month: str) -> ChatResponseStru
         f"Show me the transactions behind my top spending category in {month}",
     ]
     return reply
+
+
+def build_top_spending_response(result: dict, month: str) -> ChatResponseStructure:
+    if result.get("insufficient_data") or not result.get("transactions"):
+        return get_minimal_safe_structure(
+            result.get("reason") or f"No spending transactions were found for {format_month_label(month)}."
+        )
+
+    category = result["top_category"]
+    amount = format_inr(result["top_category_total"])
+    parts = [f"{category} was your largest spending category in {format_month_label(month)}, at ₹{amount}."]
+    if result["truncated"]:
+        parts.append(f"Showing {result['showing']} of {result['transaction_count']} transactions by amount.")
+    parts.append("\n".join(
+        f"• {entry['date'][:10]} · {' '.join(entry['description'].split()) or category} · "
+        f"{'Refund or credit ' if not entry['is_expense'] else ''}₹{format_inr(entry['amount'])}"
+        for entry in result["transactions"]
+    ))
+    return get_minimal_safe_structure("\n\n".join(parts))

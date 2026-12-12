@@ -885,6 +885,11 @@ async def get_top_category_transactions(
     # Find top spending category
     top_cat = max(cats.keys(), key=lambda c: cats[c]["total_spent"])
     top_spent = cats[top_cat]["total_spent"]
+    if top_spent <= 0:
+        return {
+            "insufficient_data": True,
+            "reason": f"No categories had positive net spending in {format_month_label(target_month)}.",
+        }
 
     # Fetch individual transactions for that category
     cat_lower = top_cat.lower()
@@ -897,11 +902,13 @@ async def get_top_category_transactions(
             and len(d) >= 7
             and d[:7] == target_month
             and cat.lower() == cat_lower
+            and not txn.get("is_internal_transfer")
+            and not (txn.get("needs_review") and txn.get("is_expense") is False)
         ):
             matched.append({
                 "date": d,
-                "description": txn.get("description", ""),
-                "amount": float(txn.get("amount", 0)),
+                "description": txn.get("description") or "",
+                "amount": abs(float(txn.get("amount", 0))),
                 "is_expense": txn.get("is_expense", True),
             })
 
