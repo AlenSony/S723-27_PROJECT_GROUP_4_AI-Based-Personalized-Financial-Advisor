@@ -27,27 +27,70 @@ class ChatMessage {
   bool get isAssistant => role == 'assistant';
   bool get isSystem => role == 'system';
 
+  StockComparisonAttachment? get stockComparison =>
+      StockComparisonAttachment.fromJson(
+          structuredResponse?['stock_comparison']);
+
   factory ChatMessage.fromJson(Map<String, dynamic> json) {
     final rawStructured = json['structured_response'] as Map<String, dynamic>?;
 
-    final rawFollowUps = rawStructured?['follow_up_questions'] as List<dynamic>?;
+    final rawFollowUps =
+        rawStructured?['follow_up_questions'] as List<dynamic>?;
     final followUps = rawFollowUps != null
-        ? rawFollowUps.map((e) => e.toString().trim()).where((s) => s.isNotEmpty).toList()
+        ? rawFollowUps
+            .map((e) => e.toString().trim())
+            .where((s) => s.isNotEmpty)
+            .toList()
         : const <String>[];
 
     final rawActions = rawStructured?['suggested_actions'] as List<dynamic>?;
     final actions = rawActions != null
-        ? rawActions.map((e) => e.toString().trim()).where((s) => s.isNotEmpty).toList()
+        ? rawActions
+            .map((e) => e.toString().trim())
+            .where((s) => s.isNotEmpty)
+            .toList()
         : const <String>[];
 
     return ChatMessage(
       role: json['role'] as String? ?? 'assistant',
       content: json['content'] as String? ?? '',
-      timestamp:
-          DateTime.tryParse(json['timestamp'] as String? ?? '') ?? DateTime.now(),
+      timestamp: DateTime.tryParse(json['timestamp'] as String? ?? '') ??
+          DateTime.now(),
       followUpQuestions: followUps,
       suggestedActions: actions,
       structuredResponse: rawStructured,
+    );
+  }
+}
+
+class StockComparisonAttachment {
+  const StockComparisonAttachment(
+      {required this.symbols, required this.period});
+
+  static const periods = {
+    '1mo': '1M',
+    '3mo': '3M',
+    '6mo': '6M',
+    '1y': '1Y',
+    '5y': '5Y',
+  };
+  static final _ticker = RegExp(r'^[A-Z0-9][A-Z0-9&-]*\.(NS|BO)$');
+
+  final List<String> symbols;
+  final String period;
+
+  static StockComparisonAttachment? fromJson(Object? value) {
+    if (value is! Map || value['symbols'] is! List) return null;
+    final symbols = (value['symbols'] as List).whereType<String>().toSet();
+    if (symbols.length < 2 ||
+        symbols.length > 3 ||
+        !symbols.every(_ticker.hasMatch)) {
+      return null;
+    }
+    final period = value['period'];
+    return StockComparisonAttachment(
+      symbols: symbols.toList(growable: false),
+      period: period is String && periods.containsKey(period) ? period : '3mo',
     );
   }
 }

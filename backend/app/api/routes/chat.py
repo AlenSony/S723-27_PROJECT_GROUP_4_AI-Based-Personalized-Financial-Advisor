@@ -33,20 +33,20 @@ class ChatMessageRequest(BaseModel):
     message: str
     context: Optional[ChatMessageContext] = None
 
-from app.ml.chat_response_schema import StructuredResponseModel, KeyFigureModel
+from app.ml.chat_response_schema import ChatStructuredResponseModel
 
 class ChatMessageResponse(BaseModel):
     conversation_id: str
     reply: str
     tool_calls_used: Optional[List[str]] = None
-    structured_response: Optional[StructuredResponseModel] = None
+    structured_response: Optional[ChatStructuredResponseModel] = None
 
 
 class ChatMessageItem(BaseModel):
     role: str
     content: str
     timestamp: Optional[str] = None # Some DB messages might not have timestamp
-    structured_response: Optional[StructuredResponseModel] = None
+    structured_response: Optional[ChatStructuredResponseModel] = None
 
 
 class ConversationResponse(BaseModel):

@@ -13,6 +13,7 @@ back to the LLM-based tool-calling loop.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 import logging
 from datetime import date
 from typing import Optional, List, Dict, Any
@@ -32,6 +33,8 @@ class Intent(str, Enum):
     AVERAGE_SPEND = "average_spend"
     LOAN_AFFORDABILITY = "loan_affordability"
     INVESTMENT_RECOMMENDATIONS = "investment_recommendations"
+    MARKET_RESEARCH = "market_research"
+    INVESTMENT_EDUCATION = "investment_education"
     UNKNOWN = "unknown"
 
 
@@ -148,13 +151,75 @@ _LOAN_PATTERNS = [
     ]
 ]
 
-_INVESTMENT_PATTERNS = [re.compile(p, re.IGNORECASE) for p in [
-    r"\b(?:recommend|suggest|show|find|which|what|compare)\b.*\b(?:stocks?|shares?|equities|etfs?|investments?|portfolio)\b",
-    r"\b(?:stocks?|shares?|etfs?|investments?|portfolio)\b.*\b(?:recommendations?|picks?|suited|suitable|invest|allocate|allocation)\b",
-    r"\b(?:how|where|should|can)\b.*\binvest\b",
-    r"\b(?:invest|allocate)\b.*\b(?:surplus|savings|money|portfolio)\b",
-    r"\b(?:is|should|recommend|analyse|analyze)\b.*\b[A-Z][A-Z0-9&-]*\.(?:NS|BO)\b",
-]]
+_INVESTMENT_SUBJECT = re.compile(
+    r"\b(?:stocks?|shares?|equities|etfs?|mutual funds?|invest(?:ments?|ing)?|"
+    r"portfolios?|sips?|asset allocation|nifty(?:\s*50)?|sensex|nse|bse)\b"
+    r"|\b[a-z][a-z0-9&-]*\.(?:ns|bo)\b"
+)
+_INVESTMENT_ADVICE = re.compile(
+    r"\b(?:recommend(?:ations?|ed)?|stock picks?|suitable|suited|"
+    r"for my (?:portfolio|goals?)|(?:good|best|right) for me|"
+    r"my risk (?:profile|tolerance)|"
+    r"based on my (?:income|savings|budget|finances)|"
+    r"(?:should|could|can) (?:i|we) (?:buy|sell|hold|invest|allocate|pick)|"
+    r"(?:where|what) (?:can|do|should) (?:i|we) invest|"
+    r"(?:stocks?|shares?|etfs?|funds?) to (?:buy|sell|invest in)|"
+    r"is .* (?:a good buy|a good investment|worth buying|worth investing in))\b"
+)
+_ALLOCATION_ADVICE = re.compile(
+    r"\b(?:how (?:should|can) i allocate|allocate my)\b.*"
+    r"\b(?:surplus|savings|money|portfolio)\b"
+)
+_INVESTMENT_EDUCATION = re.compile(
+    r"^\s*(?:what (?:is|are)|what does|how (?:do|does|to|can)|"
+    r"define|explain|teach me|what'?s the difference)\b"
+)
+_MARKET_DATA_LANGUAGE = re.compile(
+    r"\b(?:price|quotes?|gainers?|losers?|highest|lowest|top|best|worst|"
+    r"performed|perform(?:ance|ing)|profitable|profitability|market cap|"
+    r"net profit|profit margins?|earnings|dividend yield|returns?|opportunity score|"
+    r"trading|volume|today|right now)\b"
+)
+MARKET_COMPARISON_LANGUAGE = re.compile(
+    r"\b(?:compar(?:e|ing|ison)|vs|versus|side[- ]by[- ]side|stack up against)\b"
+)
+_TICKER_QUESTION = re.compile(r"\b(?:buy|sell|hold|dividend|valuation|quote|price)\b")
+
+
+@lru_cache(maxsize=1)
+def _listed_company_pattern() -> re.Pattern:
+    from app.services.investment_analysis_service import get_universe_metadata
+
+    names = set()
+    for symbol, metadata in get_universe_metadata().items():
+        names.add(symbol.split(".")[0].casefold())
+        names.add(re.sub(r"\s+(?:ltd\.?|limited)$", "", metadata["name"].casefold()))
+    return re.compile(r"(?<![\w&.-])(?:" + "|".join(map(re.escape, sorted(names))) + r")(?![\w&.-])")
+
+
+def classify_investment_intent(text: str) -> Optional[Intent]:
+    """Resolve market facts, education and advice before personal spending rules."""
+    lower = text.casefold()
+    has_subject = bool(
+        _INVESTMENT_SUBJECT.search(lower)
+        or (
+            (_TICKER_QUESTION.search(lower) or MARKET_COMPARISON_LANGUAGE.search(lower))
+            and _listed_company_pattern().search(lower)
+        )
+    )
+    if _ALLOCATION_ADVICE.search(lower) or (
+        _INVESTMENT_ADVICE.search(lower)
+        and (has_subject or re.search(r"\bwhich (?:one|of (?:these|those))\b", lower))
+    ):
+        return Intent.INVESTMENT_RECOMMENDATIONS
+    if not has_subject and not re.search(r"\b(?:top|biggest) (?:gainers|losers)\b", lower):
+        return None
+    if _INVESTMENT_EDUCATION.search(lower) and (
+        not _MARKET_DATA_LANGUAGE.search(lower)
+        or re.search(r"\b(?:differ from|the difference between|what does .+ mean|way to invest)\b", lower)
+    ):
+        return Intent.INVESTMENT_EDUCATION
+    return Intent.MARKET_RESEARCH
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
@@ -365,12 +430,10 @@ def classify_intent(text: str, slots: ExtractedSlots) -> IntentResult:
     """
     lower = text.lower()
 
-    if re.fullmatch(r"\s*what (?:is|are) (?:an? |the )?(?:stocks?|shares?|etfs?|equities|a portfolio|portfolio)\s*\??\s*", lower):
-        return IntentResult(intent=Intent.UNKNOWN, confidence=0.0, slots=slots)
-
     # Stock comparisons must not be mistaken for comparisons of spending months.
-    if any(pattern.search(text) for pattern in _INVESTMENT_PATTERNS):
-        return IntentResult(intent=Intent.INVESTMENT_RECOMMENDATIONS, confidence=0.92, slots=slots)
+    investment_intent = classify_investment_intent(text)
+    if investment_intent is not None:
+        return IntentResult(intent=investment_intent, confidence=0.92, slots=slots)
 
     # ── 1. Compare months ──
     has_compare_kw = any(p.search(lower) for p in _COMPARE_PATTERNS)

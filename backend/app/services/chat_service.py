@@ -24,8 +24,10 @@ from app.ml.chat_response_schema import (
 )
 from app.ml.intent_router import (
     classify_intent,
+    classify_investment_intent,
     extract_slots,
     Intent,
+    IntentResult,
     ExtractedSlots,
     get_latest_data_month,
     get_available_months,
@@ -34,6 +36,7 @@ from app.ml.intent_router import (
 )
 from app.services.llm_gateway import call_llm_with_fallback, LLMGatewayError
 from app.services.investment_chat import build_investment_chat_response
+from app.services.market_research_chat import build_market_research_response
 from app.services.spending_chat import (
     MONTHLY_SPENDING_REQUEST,
     build_spending_chat_response,
@@ -89,7 +92,7 @@ CRITICAL RULES:
 - Only answer directly (no tool call) for general financial literacy questions with no personal-data dependency (e.g. "what is an emergency fund").
 - For specific loan recommendations, DO NOT invent lenders or rates. ONLY recommend schemes returned by the get_loan_schemes_tool. Include the tool's disclaimer exactly as provided when surfacing these schemes.
 - For planning and goal questions, use get_risk_profile. Follow its guidance status and message. If financial details need verification, ask for an update and avoid suggesting contribution amounts or treating a risk score as current financial capacity. Goal funding needs are simple target-over-time estimates, not projected returns or recommended allocations.
-- For personalised investment, stock, sector or asset-allocation requests, call get_investment_recommendations using only filters the user requested. The tool uses the same risk-aware engine as the investment page.
+- Call get_investment_recommendations for investment advice or requests for suitable picks and personal allocations. Use only filters the user requested. Market rankings, factual comparisons, and investment definitions do not require this tool or the user's financial profile.
 - Fetch investment recommendations again for each new investment request; earlier picks may predate profile or market changes. For a pure explanation of the previous result, use its context.
 - Only discuss specific investment candidates returned by this turn's tool. Never invent tickers, prices, scores, returns, or suitability, or relax risk limits to satisfy a request. Preserve warnings, demo/stale labels, snapshot date, and disclaimer.
 - If recommendation_status is blocked, unavailable, invalid_request or no_matches, explain its reason and do not substitute old conversation picks or suggested purchases.
@@ -184,7 +187,14 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
     Uses the LLM gateway for automatic multi-model fallback.
     """
     monthly_spending_request = MONTHLY_SPENDING_REQUEST.fullmatch(message.strip())
-    if not monthly_spending_request and not os.environ.get("GROQ_API_KEY"):
+    investment_intent = (
+        None if monthly_spending_request else classify_investment_intent(message)
+    )
+    if (
+        not monthly_spending_request
+        and investment_intent != Intent.MARKET_RESEARCH
+        and not os.environ.get("GROQ_API_KEY")
+    ):
         # Graceful fallback if no API key
         return _fallback_reply("LLM is currently unavailable (no API key).", conversation_id)
 
@@ -246,12 +256,13 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
 
     # 5. Intent Routing and Slot Extraction
     transactions_unavailable = False
-    try:
-        all_txns = await get_user_transactions(user_id)
-    except Exception as e:
-        logger.warning(f"Could not load transactions for intent routing: {e}")
-        all_txns = []
-        transactions_unavailable = True
+    all_txns = []
+    if investment_intent is None:
+        try:
+            all_txns = await get_user_transactions(user_id)
+        except Exception as e:
+            logger.warning(f"Could not load transactions for intent routing: {e}")
+            transactions_unavailable = True
 
     latest_data_month = get_latest_data_month(all_txns)
     available_months = get_available_months(all_txns)
@@ -259,7 +270,7 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
     slots = extract_slots(message, latest_data_month=latest_data_month)
 
     # Session context: if slots had no month and this is a follow-up, check conversation history
-    if not slots.months and not is_new:
+    if investment_intent is None and not slots.months and not is_new:
         for prev_m in reversed(conv_messages[:-1]):
             if prev_m.get("role") == "assistant" and prev_m.get("structured_response"):
                 prev_text = prev_m.get("content", "")
@@ -268,7 +279,11 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
                     slots.months = prev_slots.months[:1]
                     break
 
-    intent_res = classify_intent(message, slots)
+    intent_res = (
+        IntentResult(intent=investment_intent, confidence=0.92, slots=slots)
+        if investment_intent is not None
+        else classify_intent(message, slots)
+    )
 
     rounds = 0
     final_reply = ""
@@ -290,7 +305,7 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
         clean_ephemeral.append(clean_msg)
     
     # Provide router guidance to the assistant context
-    if intent_res.intent != Intent.UNKNOWN:
+    if investment_intent is None and intent_res.intent != Intent.UNKNOWN:
         router_guidance = (
             f"[System Routing]: Identified user intent as '{intent_res.intent.value}' "
             f"with months={slots.months}, category={slots.category}. "
@@ -327,7 +342,26 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
                     "I couldn't analyze your spending right now. Please try again shortly."
                 )
 
-    needs_tools = monthly_reply is None and bool(TOOL_SCHEMAS)
+    market_reply = None
+    if investment_intent == Intent.MARKET_RESEARCH:
+        market_reply = await build_market_research_response(message)
+    elif investment_intent == Intent.INVESTMENT_EDUCATION:
+        clean_ephemeral = [
+            {"role": "system", "content": (
+                "Answer the investment education question in plain language. Use hypothetical "
+                "examples where helpful. Do not provide personal recommendations, name current "
+                "picks or claim to know current prices or returns. "
+                "Return a JSON object matching the requested schema."
+            )},
+            {"role": "user", "content": message},
+        ]
+
+    needs_tools = (
+        monthly_reply is None
+        and market_reply is None
+        and investment_intent != Intent.INVESTMENT_EDUCATION
+        and bool(TOOL_SCHEMAS)
+    )
     
     # --- Tool Calling Loop ---
     if needs_tools:
@@ -461,8 +495,11 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
             return _fallback_reply("I'm having trouble answering that - could you rephrase?", conversation_id)
 
     # --- Final Structured Answer Generation ---
-    final_reply_content = json.dumps(monthly_reply) if monthly_reply is not None else None
-    if investment_result_for_ui is not None or intent_res.intent == Intent.INVESTMENT_RECOMMENDATIONS:
+    direct_reply = monthly_reply if monthly_reply is not None else market_reply
+    final_reply_content = json.dumps(direct_reply) if direct_reply is not None else None
+    if final_reply_content is None and (
+        investment_result_for_ui is not None or intent_res.intent == Intent.INVESTMENT_RECOMMENDATIONS
+    ):
         final_reply_content = json.dumps(build_investment_chat_response(investment_result_for_ui or {}))
     if final_reply_content is None and rounds > 0 and 'response_message' in locals() and response_message.content:
         try:
@@ -521,6 +558,8 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
         parsed["disclaimer_required"] = True
         
     structured_response = validate_chat_response(parsed, tool_calls_used)
+    if market_reply is not None and market_reply.get("stock_comparison"):
+        structured_response["stock_comparison"] = market_reply["stock_comparison"]
     
     # Populate capability-aligned, data-grounded suggestion chips
     if monthly_reply is None:

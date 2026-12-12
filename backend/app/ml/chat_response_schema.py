@@ -1,5 +1,5 @@
 import logging
-from typing import TypedDict, List, Optional, Any, Dict
+from typing import TypedDict, List, Optional, Any, Dict, Literal
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
@@ -17,6 +17,17 @@ class StructuredResponseModel(BaseModel):
     disclaimer_required: bool = True
     insufficient_data_note: Optional[str] = None
     schemes: Optional[List[Dict[str, Any]]] = None
+
+
+class StockComparisonAttachment(BaseModel):
+    symbols: List[str] = Field(min_length=2, max_length=3)
+    period: Literal["1mo", "3mo", "6mo", "1y", "5y"] = "3mo"
+
+
+class ChatStructuredResponseModel(StructuredResponseModel):
+    """API response, including attachments supplied by server-side workflows."""
+
+    stock_comparison: Optional[StockComparisonAttachment] = None
 
 class KeyFigure(TypedDict):
     label: str

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../../core/constants/app_colors.dart';
 import '../models/chat_message.dart';
 import 'loan_scheme_card.dart';
+import 'stock_comparison_card.dart';
 
 class ChatBubble extends StatelessWidget {
   const ChatBubble({
@@ -123,6 +124,7 @@ class ChatBubble extends StatelessWidget {
   Widget _buildAssistantMessage(BuildContext context, String time) {
     final insight = _detectInsightEmbed(message.content);
     final schemes = message.structuredResponse?['schemes'];
+    final comparison = message.stockComparison;
     final send = onSuggestionTap;
     final compact = MediaQuery.sizeOf(context).width < 440;
 
@@ -156,6 +158,13 @@ class ChatBubble extends StatelessWidget {
                   child: _RichAssistantText(text: message.content),
                 ),
               ),
+              if (comparison != null) ...[
+                const SizedBox(height: 16),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 620),
+                  child: StockComparisonCard(comparison: comparison),
+                ),
+              ],
               if (insight != null) ...[
                 const SizedBox(height: 14),
                 _FinancialInsightCard(
