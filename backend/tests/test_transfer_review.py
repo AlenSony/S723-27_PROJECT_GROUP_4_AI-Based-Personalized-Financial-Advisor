@@ -3,6 +3,23 @@ from bson import ObjectId
 from unittest.mock import AsyncMock
 from app.ml.transfer_review import detect_own_transfers, apply_review_fields
 from app.ml.upi_review import review_transfer_label, review_upi_payee
+from app.ml.category_suggestions import suggest_expense_categories
+
+
+@pytest.mark.parametrize('original,description,category,expected', [
+    ('POS/Corner Shop/Card ending 4471', 'POS/CORNER SHOP/Card ending 9921', 'Groceries', 'Groceries'),
+    ('POS/Corner Shop/Card ending 4471', 'NEFT/N12345678/Corner Shop', 'Groceries', None),
+    ('UPI/DR/1234/Person/SBIN/sample123/Paid', 'UPI/DR/5678/Person/SBIN/sample123/Paid', 'Rent', None),
+    ('UPI/DR/1234/Person/SBIN/sample@upi/Paid', 'UPI/sample@upi', 'Salary/Income', None),
+    ('UPI/DR/1234/Person/SBIN/sample@upi/Paid', 'UPI/sample@upi', 'Own Account Transfer', None),
+])
+def test_personalized_suggestions_require_a_stable_identity_and_expense_category(
+    original, description, category, expected
+):
+    history = [{'is_expense': True, 'description': original, 'manual_category': category}]
+    pending = {'is_expense': True, 'description': description, 'category': 'Transfer', 'needs_review': True}
+    suggest_expense_categories(history, [pending])
+    assert pending.get('suggested_category') == expected
 
 
 @pytest.mark.parametrize('description,stored,expected', [

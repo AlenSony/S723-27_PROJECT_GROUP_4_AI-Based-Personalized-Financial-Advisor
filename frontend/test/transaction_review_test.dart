@@ -42,6 +42,36 @@ Future<void> saveChanges(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('a learned category is saved only after the user chooses it',
+      (tester) async {
+    final saved = <String, String>{};
+    await tester.pumpWidget(reviewApp(
+        home: TransactionReviewScreen(
+      load: (_, __) async => {
+        'total': saved.isEmpty ? 1 : 0,
+        'categories': ['Rent', 'Transfer'],
+        'transactions': [
+          if (saved.isEmpty) {...row('new'), 'suggested_category': 'Rent'},
+        ],
+      },
+      save: (id, category) async => saved[id] = category,
+    )));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Suggested · Rent'), findsOneWidget);
+    expect(find.text('Save changes (1)'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('review-new')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Use Rent'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Use Rent'));
+    await tester.pumpAndSettle();
+    expect(saved, isEmpty);
+    expect(find.textContaining('Unsaved · Rent'), findsOneWidget);
+    await saveChanges(tester);
+    expect(saved, {'new': 'Rent'});
+    expect(find.text('No transactions to review'), findsOneWidget);
+  });
+
   testWidgets('search resets the page and stays active across result pages',
       (tester) async {
     final requests = <(int, String)>[];

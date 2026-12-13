@@ -450,6 +450,9 @@ class _TransactionReviewScreenState
         .length;
     final stagedCount =
         rows.where((row) => _drafts.containsKey(row['transaction_id'])).length;
+    final hasSuggestion = rows.any((row) =>
+        row['suggested_category'] != null &&
+        !_drafts.containsKey(row['transaction_id']));
     final groupKey = 'upi-$debit-$key';
     final limit = _groupLimits[groupKey] ?? _groupPreviewSize;
     return ExpansionTile(
@@ -458,7 +461,8 @@ class _TransactionReviewScreenState
       subtitle: Text('${showHandle ? '$payeeKey\n' : ''}'
           '${rows.length} ${rows.length == 1 ? 'transaction' : 'transactions'}'
           '${selectedCount > 0 ? ' · $selectedCount selected' : ''}'
-          '${stagedCount > 0 ? ' · $stagedCount staged' : ''}'),
+          '${stagedCount > 0 ? ' · $stagedCount staged' : ''}'
+          '${hasSuggestion ? ' · Suggestions available' : ''}'),
       children: [
         if (rows.length > 1)
           CheckboxListTile(
@@ -508,6 +512,10 @@ class _TransactionReviewScreenState
     final description = row['description'] as String? ?? 'Transaction';
     final date = row['date'] as String? ?? 'Date unavailable';
     final draft = _drafts[id];
+    final suggestedCategory = row['suggested_category'] as String?;
+    final canUseSuggestion = suggestedCategory != null &&
+        suggestedCategory != currentCategory &&
+        categories.contains(suggestedCategory);
     final inGroup = row['is_upi'] == true;
     final editing = _editingId == id;
     final amountLabel = amount == null || !amount.isFinite
@@ -539,8 +547,10 @@ class _TransactionReviewScreenState
               if (!inGroup) date,
               if (draft != null)
                 'Unsaved · $draft'
-              else
+              else ...[
                 currentCategory ?? 'Uncategorized',
+                if (canUseSuggestion) 'Suggested · $suggestedCategory',
+              ],
             ].join(' · ')),
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
               Text(amountLabel, style: theme.textTheme.labelLarge),
@@ -561,6 +571,20 @@ class _TransactionReviewScreenState
                     ],
                     Text(row['account_id'] as String? ?? 'Default account',
                         style: theme.textTheme.bodySmall),
+                    if (canUseSuggestion && draft != suggestedCategory)
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: TextButton(
+                          onPressed: _busy || id.isEmpty
+                              ? null
+                              : () => setState(() {
+                                    _stageCategory(
+                                        id, currentCategory, suggestedCategory);
+                                    _editingId = null;
+                                  }),
+                          child: Text('Use $suggestedCategory'),
+                        ),
+                      ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
                       key: row['is_upi'] == true
