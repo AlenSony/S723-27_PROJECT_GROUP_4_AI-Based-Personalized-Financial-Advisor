@@ -139,6 +139,8 @@ void main() {
       child: const MaterialApp(home: TransactionReviewScreen()),
     ));
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('review-credit')));
+    await tester.pumpAndSettle();
     final picker = find.byKey(const ValueKey('category-credit'));
     await tester.ensureVisible(picker);
     await tester.pumpAndSettle();

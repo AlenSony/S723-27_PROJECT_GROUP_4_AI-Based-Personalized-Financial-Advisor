@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -40,6 +42,78 @@ Future<void> saveChanges(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('search resets the page and stays active across result pages',
+      (tester) async {
+    final requests = <(int, String)>[];
+    await tester.pumpWidget(reviewApp(home: TransactionReviewScreen(
+      load: (offset, search) async {
+        requests.add((offset, search));
+        return {
+          'total': search == 'Missing' ? 0 : 24,
+          'unit_total': search == 'Missing' ? 0 : 24,
+          'categories': ['Transfer'],
+          'transactions': search == 'Missing'
+              ? []
+              : [row(search.isEmpty ? '$offset' : '$search $offset')],
+        };
+      },
+    )));
+    final search = find.byType(TextField);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+    await tester.enterText(search, ' Rent & bills ');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(find.text('Transfer Rent & bills 0'), findsOneWidget);
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+    expect(find.text('Transfer Rent & bills 12'), findsOneWidget);
+    expect(tester.widget<TextField>(search).controller!.text, ' Rent & bills ');
+    await tester.enterText(search, 'Missing');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(find.text('No matching transactions'), findsOneWidget);
+    await tester.tap(find.byTooltip('Clear search'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(find.text('Transfer 0'), findsOneWidget);
+    expect(requests, [
+      (0, ''),
+      (12, ''),
+      (0, 'Rent & bills'),
+      (12, 'Rent & bills'),
+      (0, 'Missing'),
+      (0, '')
+    ]);
+  });
+
+  testWidgets('an older search response cannot replace newer results',
+      (tester) async {
+    final oldResult = Completer<Map<String, dynamic>>();
+    Map<String, dynamic> results(String id) => {
+          'total': 1,
+          'unit_total': 1,
+          'transactions': [row(id)],
+        };
+    await tester.pumpWidget(reviewApp(
+        home: TransactionReviewScreen(
+      load: (_, search) =>
+          search == 'old' ? oldResult.future : Future.value(results(search)),
+    )));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'old');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.enterText(find.byType(TextField), 'new');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(find.text('Transfer new'), findsOneWidget);
+    oldResult.complete(results('old'));
+    await tester.pumpAndSettle();
+    expect(find.text('Transfer new'), findsOneWidget);
+    expect(find.text('Transfer old'), findsNothing);
+  });
+
   testWidgets('large payee groups open a few rows at a time on a phone',
       (tester) async {
     tester.view.physicalSize = const Size(390, 844);
@@ -57,10 +131,12 @@ void main() {
     ];
     await tester.pumpWidget(reviewApp(
         home: TransactionReviewScreen(
-      load: (_) async => {
-        'total': items.length,
+      load: (_, search) async => {
+        'total': search.isEmpty ? items.length : 1,
         'unit_total': 1,
-        'transactions': items,
+        'transactions': items
+            .where((row) => (row['description'] as String).contains(search))
+            .toList(),
         'categories': ['Rent', 'Transfer'],
       },
     )));
@@ -77,10 +153,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('review-5')), findsOneWidget);
     expect(find.byKey(const ValueKey('review-10')), findsNothing);
-    await tester.scrollUntilVisible(find.byType(TextField), -250,
-        scrollable: find.byType(Scrollable).first);
-    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Transfer 39');
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('review-39')), findsOneWidget);
     expect(find.byKey(const ValueKey('review-5')), findsNothing);
@@ -106,7 +180,7 @@ void main() {
     ];
     await tester.pumpWidget(reviewApp(
       home: TransactionReviewScreen(
-        load: (_) async => {
+        load: (_, __) async => {
           'total': items.length - saved.length,
           'unit_total': saved.isEmpty ? 2 : 1,
           'categories': ['Rent', 'Transfer'],
@@ -151,7 +225,7 @@ void main() {
     var failB = true;
     await tester.pumpWidget(reviewApp(
       home: TransactionReviewScreen(
-        load: (_) async => {
+        load: (_, __) async => {
           'total': 3 - saved.length,
           'categories': ['Rent', 'Transfer'],
           'transactions': [
@@ -197,7 +271,7 @@ void main() {
       await tester.pumpWidget(reviewApp(
           theme: AppTheme.light,
           home: TransactionReviewScreen(
-            load: (_) async => {
+            load: (_, __) async => {
               'total': saved ? 0 : 1,
               'categories': ['Rent', 'Own Account Transfer'],
               'transactions': saved ? [] : [row('a')]
@@ -224,7 +298,7 @@ void main() {
     var attempts = 0;
     await tester.pumpWidget(reviewApp(
         home: TransactionReviewScreen(
-      load: (_) async => {
+      load: (_, __) async => {
         'total': attempts > 1 ? 0 : 1,
         'categories': ['Rent'],
         'transactions': attempts > 1 ? [] : [row('a')]
@@ -248,7 +322,7 @@ void main() {
     var saved = false;
     await tester.pumpWidget(reviewApp(
         home: TransactionReviewScreen(
-      load: (_) async {
+      load: (_, __) async {
         if (saved) throw Exception('offline');
         return {
           'total': 1,
@@ -271,7 +345,7 @@ void main() {
     final offsets = <int>[];
     await tester.pumpWidget(reviewApp(
         home: TransactionReviewScreen(
-      load: (offset) async {
+      load: (offset, _) async {
         offsets.add(offset);
         return {
           'total': saved ? 12 : 13,

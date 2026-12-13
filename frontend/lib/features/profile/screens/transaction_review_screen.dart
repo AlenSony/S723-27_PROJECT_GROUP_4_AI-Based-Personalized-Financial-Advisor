@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/api_client.dart';
@@ -8,7 +10,7 @@ import '../../dashboard/widgets/dashboard_panel.dart';
 
 class TransactionReviewScreen extends ConsumerStatefulWidget {
   const TransactionReviewScreen({super.key, this.load, this.save});
-  final Future<Map<String, dynamic>> Function(int offset)? load;
+  final Future<Map<String, dynamic>> Function(int offset, String search)? load;
   final Future<void> Function(String id, String category)? save;
   @override
   ConsumerState<TransactionReviewScreen> createState() =>
@@ -22,11 +24,14 @@ class _TransactionReviewScreenState
   bool _saving = false;
   bool _loading = false;
   int _offset = 0;
+  int _requestedOffset = 0;
+  int _requestId = 0;
   final _drafts = <String, String>{};
   final _selected = <String, String?>{};
   final _savedIds = <String>{};
   final _rowErrors = <String, String>{};
   String _search = '';
+  Timer? _searchDebounce;
   final _searchController = TextEditingController();
   String? _editingId;
   final _groupLimits = <String, int>{};
@@ -49,49 +54,84 @@ class _TransactionReviewScreenState
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
   }
 
   void _changePage(int step) {
-    _offset += step;
     _editingId = null;
     _groupLimits.clear();
-    _searchController.clear();
-    _search = '';
-    _load();
+    _load(offset: _offset + step);
   }
 
-  Future<void> _load() async {
+  void _changeSearch(String value) {
+    final search = value.trim();
+    if (search == _search) {
+      setState(() {});
+      return;
+    }
+    _searchDebounce?.cancel();
+    _requestId++;
+    setState(() {
+      _search = search;
+      _offset = _requestedOffset = 0;
+      _data = null;
+      _error = null;
+      _loading = true;
+      _editingId = null;
+      _groupLimits.clear();
+      _selected.clear();
+    });
+    _searchDebounce = Timer(const Duration(milliseconds: 300), _load);
+  }
+
+  Future<void> _load({int? offset}) async {
+    final requestId = ++_requestId;
+    final search = _search;
+    var pageOffset = offset ?? _requestedOffset;
+    _requestedOffset = pageOffset;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      var result = await _fetchPage();
-      if (!mounted) return;
+      var result = await _fetchPage(pageOffset, search);
+      if (!mounted || requestId != _requestId) return;
       // A shrinking queue can remove the last page. Return to its new last page.
       final total = _pageUnits(result);
-      if (_offset > 0 && _offset >= total) {
-        _offset = total > 0 ? ((total - 1) ~/ _pageSize) * _pageSize : 0;
-        result = await _fetchPage();
+      if (pageOffset > 0 && pageOffset >= total) {
+        pageOffset = total > 0 ? ((total - 1) ~/ _pageSize) * _pageSize : 0;
+        result = await _fetchPage(pageOffset, search);
       }
-      if (mounted) setState(() => _data = result);
+      if (mounted && requestId == _requestId) {
+        setState(() {
+          _data = result;
+          _offset = _requestedOffset = pageOffset;
+        });
+      }
     } catch (_) {
-      if (mounted) {
+      if (mounted && requestId == _requestId) {
         setState(() => _error = _savedIds.isEmpty
             ? 'Could not load transactions. Please retry.'
             : 'Could not refresh the review list. Your saved changes are kept.');
       }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && requestId == _requestId) setState(() => _loading = false);
     }
   }
 
-  Future<Map<String, dynamic>> _fetchPage() =>
-      widget.load?.call(_offset) ??
-      ref.read(apiClientProvider).get(
-          '/transactions/review?group_upi=true&offset=$_offset&limit=$_pageSize');
+  Future<Map<String, dynamic>> _fetchPage(int offset, String search) {
+    final load = widget.load;
+    if (load != null) return load(offset, search);
+    final api = ref.read(apiClientProvider);
+    if (search.isEmpty) {
+      return api.get(
+          '/transactions/review?group_upi=true&offset=$offset&limit=$_pageSize');
+    }
+    return api.post('/transactions/review/search',
+        data: {'search': search, 'offset': offset, 'limit': _pageSize});
+  }
 
   int _pageUnits(Map<String, dynamic>? data) =>
       ((data?['unit_total'] ?? data?['total']) as num? ?? 0).toInt();
@@ -182,8 +222,9 @@ class _TransactionReviewScreenState
             }
             _data = {
               ...?_data,
-              'total': ((_data?['total'] as num? ?? 1).toInt() - batch.length)
-                  .clamp(0, 1 << 31)
+              if (_search.isEmpty)
+                'total': ((_data?['total'] as num? ?? 1).toInt() - batch.length)
+                    .clamp(0, 1 << 31)
             };
           });
         } catch (_) {
@@ -215,13 +256,8 @@ class _TransactionReviewScreenState
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final rows = _rows;
-    final visible = rows
-        .where((row) =>
-            '${row['description']} ${row['amount']} ${row['account_id']} ${row['review_payee_label'] ?? ''} ${row['review_payee_key'] ?? ''}'
-                .toLowerCase()
-                .contains(_search.toLowerCase()))
-        .toList();
     final total = (_data?['total'] as num? ?? 0).toInt();
+    final searching = _search.isNotEmpty;
     final units = _pageUnits(_data);
     final grouped = _data?.containsKey('unit_total') == true;
     final categories = (_data?['categories'] as List? ?? [])
@@ -233,13 +269,42 @@ class _TransactionReviewScreenState
       title: 'Review transactions',
       description: _data == null
           ? ''
-          : '$total pending ${total == 1 ? 'transaction' : 'transactions'}',
+          : searching
+              ? '$total matching ${total == 1 ? 'transaction' : 'transactions'}'
+              : '$total pending ${total == 1 ? 'transaction' : 'transactions'}',
       showBack: true,
       child: Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 4, 24, 12),
+          child: TextField(
+            controller: _searchController,
+            enabled: !_saving,
+            maxLength: 200,
+            onChanged: _changeSearch,
+            decoration: InputDecoration(
+              labelText: 'Search all pending transactions',
+              hintText: 'Payee, description, amount, or account',
+              prefixIcon: const Icon(Icons.search_rounded),
+              counterText: '',
+              suffixIcon: _searchController.text.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: 'Clear search',
+                      onPressed: _saving
+                          ? null
+                          : () {
+                              _searchController.clear();
+                              _changeSearch('');
+                            },
+                      icon: const Icon(Icons.clear),
+                    ),
+            ),
+          ),
+        ),
         if (_loading) const LinearProgressIndicator(),
         Expanded(
             child: ListView(
-                key: ValueKey(_offset),
+                key: ValueKey((_search, _offset)),
                 padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),
                 children: [
               if (_error != null) ...[
@@ -251,35 +316,29 @@ class _TransactionReviewScreenState
                         onPressed: _busy ? null : _load,
                         child: const Text('Retry'))),
               ],
-              if (rows.isNotEmpty) ...[
-                TextField(
-                    controller: _searchController,
-                    onChanged: (value) => setState(() => _search = value),
-                    decoration: const InputDecoration(
-                        labelText: 'Search this page',
-                        hintText: 'Payee, description, amount, or account',
-                        prefixIcon: Icon(Icons.search_rounded))),
-                const SizedBox(height: 12),
-              ],
-              if (_data != null && rows.isEmpty && !_loading)
+              if (_data != null && rows.isEmpty && !_loading && _error == null)
                 DashboardPanel(
                     child: Column(children: [
-                  Icon(Icons.check_circle_outline_rounded,
-                      size: 40, color: theme.colorScheme.primary),
+                  Icon(
+                      searching
+                          ? Icons.search_rounded
+                          : Icons.check_circle_outline_rounded,
+                      size: 40,
+                      color: theme.colorScheme.primary),
                   const SizedBox(height: 16),
-                  Text('No transactions to review',
+                  Text(
+                      searching
+                          ? 'No matching transactions'
+                          : 'No transactions to review',
                       style: theme.textTheme.titleLarge),
                   const SizedBox(height: 8),
-                  const Text('You’re all caught up on this page.')
+                  Text(searching
+                      ? 'Try a different search or clear it.'
+                      : 'You’re all caught up.')
                 ])),
-              if (rows.isNotEmpty && visible.isEmpty)
-                const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Text(
-                        'No matches on this page. Try a different search.')),
               for (final debit in [true, false])
-                ..._upiGroups(visible, categories, debit: debit),
-              for (final row in visible.where((row) => row['is_upi'] != true))
+                ..._upiGroups(rows, categories, debit: debit),
+              for (final row in rows.where((row) => row['is_upi'] != true))
                 _transactionRow(row, categories),
             ])),
         if (_saveMessage != null)
