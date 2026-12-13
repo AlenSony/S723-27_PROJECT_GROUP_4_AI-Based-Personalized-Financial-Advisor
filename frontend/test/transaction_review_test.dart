@@ -3,12 +3,29 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/core/network/api_client.dart';
 import 'package:frontend/core/providers/financial_data_provider.dart';
 import 'package:frontend/core/theme/app_theme.dart';
 import 'package:frontend/features/profile/screens/transaction_review_screen.dart';
 
 Widget reviewApp({required Widget home, ThemeData? theme}) =>
     ProviderScope(child: MaterialApp(home: home, theme: theme));
+
+class _ReviewBatchApi implements ApiClient {
+  final batches = <List<Map<String, String>>>[];
+
+  @override
+  Future<Map<String, dynamic>> post(String path,
+      {Map<String, dynamic>? data, Duration? receiveTimeout}) async {
+    expect(path, '/transactions/categorize/correct-batch');
+    final changes = (data!['changes'] as List).cast<Map<String, String>>();
+    batches.add(changes);
+    return {'status': 'recorded', 'count': changes.length};
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 Map<String, dynamic> row(String id) => {
       'transaction_id': id,
@@ -42,6 +59,97 @@ Future<void> saveChanges(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('group suggestion stages all matching rows for one batch save',
+      (tester) async {
+    tester.view.physicalSize = const Size(1000, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    Map<String, dynamic> payment(String id,
+            {bool matches = true,
+            bool hasSuggestion = true,
+            bool debit = true,
+            String payee = 'sample'}) =>
+        {
+          ...row(id),
+          'description': matches ? 'Monthly payment $id' : 'Other payment $id',
+          'is_upi': true,
+          'is_expense': debit,
+          'review_payee_key': '$payee@upi',
+          'review_payee_label': 'Payee $payee',
+          if (hasSuggestion) 'suggested_category': 'Rent',
+        };
+    final items = [
+      for (var i = 0; i < 7; i++) payment('d$i'),
+      payment('without-suggestion', hasSuggestion: false),
+      payment('outside-filter', matches: false),
+      payment('credit', hasSuggestion: false, debit: false),
+      payment('other-payee', payee: 'other'),
+    ];
+    final api = _ReviewBatchApi();
+    await tester.pumpWidget(ProviderScope(
+      overrides: [apiClientProvider.overrideWithValue(api)],
+      child: MaterialApp(
+        home: TransactionReviewScreen(load: (_, search) async {
+          final savedIds = {
+            for (final batch in api.batches)
+              for (final change in batch) change['transaction_id'],
+          };
+          final pending = items
+              .where((item) =>
+                  !savedIds.contains(item['transaction_id']) &&
+                  (item['description'] as String).contains(search))
+              .toList();
+          return {
+            'total': pending.length,
+            'unit_total': 3,
+            'categories': ['Rent', 'Shopping', 'Transfer'],
+            'transactions': pending,
+          };
+        }),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Monthly');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    final debits = find.widgetWithText(
+        ExpansionTile, 'sample@upi\n8 transactions · Suggestions available');
+    await tester
+        .tap(find.descendant(of: debits, matching: find.text('Payee sample')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('review-d6')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('review-d0')));
+    await tester.pumpAndSettle();
+    final picker = find.byType(DropdownButtonFormField<String>);
+    await tester.ensureVisible(picker);
+    await tester.pumpAndSettle();
+    await tester.tap(picker);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Shopping').last);
+    await tester.pumpAndSettle();
+
+    final apply = find.text('Apply suggestion to 6 matching transactions');
+    await tester.ensureVisible(apply);
+    await tester.pumpAndSettle();
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+    expect(api.batches, isEmpty);
+    await tester.tap(find.text('Save changes (7)'));
+    await tester.pumpAndSettle();
+
+    expect(api.batches, [
+      [
+        {'transaction_id': 'd0', 'corrected_category': 'Shopping'},
+        for (var i = 1; i < 7; i++)
+          {'transaction_id': 'd$i', 'corrected_category': 'Rent'},
+      ],
+    ]);
+    expect(find.text('3 matching transactions'), findsOneWidget);
+  });
+
   testWidgets('a learned category is saved only after the user chooses it',
       (tester) async {
     final saved = <String, String>{};

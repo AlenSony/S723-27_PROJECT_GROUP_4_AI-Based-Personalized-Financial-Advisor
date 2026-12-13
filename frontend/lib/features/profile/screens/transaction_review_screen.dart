@@ -141,6 +141,16 @@ class _TransactionReviewScreenState
           ? 'Own Account Transfer'
           : row['category'] as String?;
 
+  String? _suggestedCategory(
+      Map<String, dynamic> row, List<String> categories) {
+    final suggestion = row['suggested_category'] as String?;
+    return suggestion != null &&
+            suggestion != _currentCategory(row) &&
+            categories.contains(suggestion)
+        ? suggestion
+        : null;
+  }
+
   Future<void> _stageSelected(List<String> categories) async {
     final category = await showDialog<String>(
       context: context,
@@ -450,9 +460,17 @@ class _TransactionReviewScreenState
         .length;
     final stagedCount =
         rows.where((row) => _drafts.containsKey(row['transaction_id'])).length;
-    final hasSuggestion = rows.any((row) =>
-        row['suggested_category'] != null &&
-        !_drafts.containsKey(row['transaction_id']));
+    final suggestions = <({String id, String? current, String category})>[];
+    for (final row in rows) {
+      final id = row['transaction_id'] as String?;
+      if (id == null || id.isEmpty || _drafts.containsKey(id)) continue;
+      final suggestion = _suggestedCategory(row, categories);
+      if (suggestion != null) {
+        suggestions.add(
+            (id: id, current: _currentCategory(row), category: suggestion));
+      }
+    }
+    final suggestionCount = suggestions.length;
     final groupKey = 'upi-$debit-$key';
     final limit = _groupLimits[groupKey] ?? _groupPreviewSize;
     return ExpansionTile(
@@ -462,8 +480,24 @@ class _TransactionReviewScreenState
           '${rows.length} ${rows.length == 1 ? 'transaction' : 'transactions'}'
           '${selectedCount > 0 ? ' · $selectedCount selected' : ''}'
           '${stagedCount > 0 ? ' · $stagedCount staged' : ''}'
-          '${hasSuggestion ? ' · Suggestions available' : ''}'),
+          '${suggestionCount > 0 ? ' · Suggestions available' : ''}'),
       children: [
+        if (rows.length > 1 && suggestionCount > 0)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton(
+              onPressed: _busy
+                  ? null
+                  : () => setState(() {
+                        for (final suggestion in suggestions) {
+                          _stageCategory(suggestion.id, suggestion.current,
+                              suggestion.category);
+                        }
+                      }),
+              child: Text(
+                  'Apply suggestion to $suggestionCount ${suggestionCount == 1 ? 'matching transaction' : 'matching transactions'}'),
+            ),
+          ),
         if (rows.length > 1)
           CheckboxListTile(
             title: Text(
@@ -512,10 +546,7 @@ class _TransactionReviewScreenState
     final description = row['description'] as String? ?? 'Transaction';
     final date = row['date'] as String? ?? 'Date unavailable';
     final draft = _drafts[id];
-    final suggestedCategory = row['suggested_category'] as String?;
-    final canUseSuggestion = suggestedCategory != null &&
-        suggestedCategory != currentCategory &&
-        categories.contains(suggestedCategory);
+    final suggestedCategory = _suggestedCategory(row, categories);
     final inGroup = row['is_upi'] == true;
     final editing = _editingId == id;
     final amountLabel = amount == null || !amount.isFinite
@@ -549,7 +580,7 @@ class _TransactionReviewScreenState
                 'Unsaved · $draft'
               else ...[
                 currentCategory ?? 'Uncategorized',
-                if (canUseSuggestion) 'Suggested · $suggestedCategory',
+                if (suggestedCategory != null) 'Suggested · $suggestedCategory',
               ],
             ].join(' · ')),
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -566,12 +597,13 @@ class _TransactionReviewScreenState
                   children: [
                     if (inGroup || (payee != null && payee != description)) ...[
                       SelectableText(description,
+                          key: PageStorageKey('review-description-$id'),
                           style: theme.textTheme.bodyMedium),
                       const SizedBox(height: 4),
                     ],
                     Text(row['account_id'] as String? ?? 'Default account',
                         style: theme.textTheme.bodySmall),
-                    if (canUseSuggestion && draft != suggestedCategory)
+                    if (suggestedCategory != null && draft != suggestedCategory)
                       Align(
                         alignment: AlignmentDirectional.centerStart,
                         child: TextButton(
