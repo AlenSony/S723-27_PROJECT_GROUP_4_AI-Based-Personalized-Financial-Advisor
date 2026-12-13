@@ -2,6 +2,54 @@ import pytest
 from bson import ObjectId
 from unittest.mock import AsyncMock
 from app.ml.transfer_review import detect_own_transfers, apply_review_fields
+from app.ml.upi_review import review_transfer_label, review_upi_payee
+from app.ml.category_suggestions import suggest_expense_categories
+
+
+@pytest.mark.parametrize('original,description,category,expected', [
+    ('POS/Corner Shop/Card ending 4471', 'POS/CORNER SHOP/Card ending 9921', 'Groceries', 'Groceries'),
+    ('POS/Corner Shop/Card ending 4471', 'NEFT/N12345678/Corner Shop', 'Groceries', None),
+    ('UPI/DR/1234/Person/SBIN/sample123/Paid', 'UPI/DR/5678/Person/SBIN/sample123/Paid', 'Rent', None),
+    ('UPI/DR/1234/Person/SBIN/sample@upi/Paid', 'UPI/sample@upi', 'Salary/Income', None),
+    ('UPI/DR/1234/Person/SBIN/sample@upi/Paid', 'UPI/sample@upi', 'Own Account Transfer', None),
+])
+def test_personalized_suggestions_require_a_stable_identity_and_expense_category(
+    original, description, category, expected
+):
+    history = [{'is_expense': True, 'description': original, 'manual_category': category}]
+    pending = {'is_expense': True, 'description': description, 'category': 'Transfer', 'needs_review': True}
+    suggest_expense_categories(history, [pending])
+    assert pending.get('suggested_category') == expected
+
+
+@pytest.mark.parametrize('description,stored,expected', [
+    ('UPI/412345678901/Payment to Ravi.Kumar@okicici', 'UPI/412345678901',
+     ('ravi.kumar@okicici', 'ravi.kumar@okicici')),
+    ('UPI-Sample Store-sample.shop@paytm-ORDER ID 42', '', ('sample.shop@paytm', 'Sample Store')),
+    ('UPI/sample-one@bank2', 'one@bank', ('sample-one@bank2', 'sample-one@bank2')),
+    ('UPI/P2M/1234/Sample Store/sample@upi/Paid', '', ('sample@upi', 'Sample Store')),
+    ('UPI/CR/1234/Sample  Person/SBIN/sample123/Paid', '', ('sample person/sbin/sample123', 'Sample Person')),
+    ('UPI/DR/1234/Sample Person/SBIN/-/ask other@ybl', 'other@ybl', (None, 'Sample Person')),
+    ('UPI/DR/1234/Sample Person', '', (None, 'Sample Person')),
+    ('UPI/DR/1234/Sample Person/SBIN/UPI', '', (None, 'Sample Person')),
+    ('UPI/DR/1234/Sample Person/SBIN/12345678', '', (None, 'Sample Person')),
+    ('UPI Transfer', ' sample@upi ', ('sample@upi', 'sample@upi')),
+    ('UPI/from a@ybl to b@ybl', 'a@ybl', (None, 'Payee unavailable')),
+    ('UPI payment contact help@example.com', 'help@example', (None, 'Payee unavailable')),
+    ('UPI/12345678', 'UPI/12345678', (None, 'Payee unavailable')),
+])
+def test_review_payee_identity(description, stored, expected):
+    assert review_upi_payee(description, stored) == expected
+
+
+@pytest.mark.parametrize('description,expected', [
+    ('POS/AMAZON RETAIL/Card ending 4471', 'AMAZON RETAIL'),
+    ('NEFT/N123456789/Ravi Kumar', 'Ravi Kumar'),
+    ('IMPS/123456/FROM A/C XX5678', None),
+    ('ATM WDL', None),
+])
+def test_individual_review_label(description, expected):
+    assert review_transfer_label(description) == expected
 
 
 @pytest.fixture
@@ -118,6 +166,53 @@ async def test_upload_matches_existing_counterpart_and_preserves_corrections(mon
 
 
 @pytest.mark.anyio
+async def test_review_search_filters_pending_rows_before_pagination(
+    client, auth_headers, registered_user, mongo_db
+):
+    owner = ObjectId(registered_user[0]['id'])
+    base = {'user_id': owner, 'category': 'Transfer', 'amount': 750.25, 'is_expense': True}
+    await mongo_db.transactions.insert_many([
+        *[{**base, '_id': f'recent-{i}', 'description': 'Generic transfer', 'date': '2026-12-01'}
+          for i in range(12)],
+        {**base, '_id': 'handle-only', 'date': '2026-11-04',
+         'description': 'UPI/412345678901/Payment to sample@upi'},
+        {**base, '_id': 'named', 'date': '2026-11-03', 'account_id': 'Monthly savings',
+         'description': 'UPI/DR/123456789012/Sample Shop/SBIN/sample@upi/Rent & bills'},
+        {**base, '_id': 'credit', 'date': '2026-11-02', 'is_expense': False,
+         'description': 'UPI/CR/123456789012/Sample Shop/SBIN/sample@upi/Refund'},
+        {**base, '_id': 'foreign', 'user_id': ObjectId(),
+         'description': 'UPI/412345678901/Payment to sample@upi'},
+        {**base, '_id': 'corrected', 'manual_category': 'Rent',
+         'description': 'UPI/412345678901/Payment to sample@upi'},
+        {**base, '_id': 'categorized', 'category': 'Rent',
+         'description': 'UPI/412345678901/Payment to sample@upi'},
+    ])
+
+    path = '/transactions/review/search'
+    assert client.post(path, json={'search': 'sample@upi'}).status_code == 401
+    unfiltered = client.get('/transactions/review?group_upi=true&limit=12', headers=auth_headers).json()
+    assert all(row['transaction_id'].startswith('recent-') for row in unfiltered['transactions'])
+
+    def search(query, offset=0):
+        response = client.post(path, headers=auth_headers, json={'search': query, 'offset': offset, 'limit': 1})
+        assert response.status_code == 200
+        return response.json()
+
+    first = search('  SAMPLE   SHOP  ')
+    assert (first['total'], first['unit_total']) == (3, 2)
+    assert [row['transaction_id'] for row in first['transactions']] == ['handle-only', 'named']
+    second = search('sample@upi', offset=1)
+    assert [row['transaction_id'] for row in second['transactions']] == ['credit']
+    for query in ['Rent & bills', 'Monthly savings']:
+        matched = search(query)
+        assert (matched['total'], matched['unit_total']) == (1, 1)
+        assert [row['transaction_id'] for row in matched['transactions']] == ['named']
+    assert search('750.25')['total'] == 15
+    no_matches = search('unknown payee')
+    assert (no_matches['total'], no_matches['unit_total'], no_matches['transactions']) == (0, 0, [])
+
+
+@pytest.mark.anyio
 async def test_grouped_review_pages_and_batch_correction(client, auth_headers, registered_user, mongo_db, monkeypatch):
     uid = ObjectId(registered_user[0]['id'])
     base = {
@@ -126,7 +221,8 @@ async def test_grouped_review_pages_and_batch_correction(client, auth_headers, r
         'is_expense': True,
     }
     await mongo_db.transactions.insert_many([
-        {**base, '_id': 'new-debit', 'date': '2026-10-05'},
+        {**base, '_id': 'new-debit', 'date': '2026-10-05',
+         'description': 'UPI/412345678901/Payment to SAMPLE@upi', 'payee_id': 'UPI/412345678901'},
         {**base, '_id': 'credit', 'date': '2026-10-04', 'is_expense': False,
          'description': base['description'].replace('/DR/', '/CR/')},
         {**base, '_id': 'old-debit', 'date': '2026-09-01'},

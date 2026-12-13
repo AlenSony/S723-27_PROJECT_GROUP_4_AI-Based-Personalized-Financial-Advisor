@@ -13,7 +13,8 @@ from app.ml.rules import _CATEGORY_TO_ROLE
 from pydantic import BaseModel, Field
 
 from app.ml.categorizer import ExpenseCategorizer
-from app.ml.upi_review import UPI_MARKER, review_upi_payee
+from app.ml.category_suggestions import suggest_expense_categories
+from app.ml.upi_review import UPI_MARKER, review_transfer_label, review_upi_payee
 
 router = APIRouter(prefix="/transactions", tags=["transactions"])
 
@@ -42,6 +43,12 @@ class CorrectionRequest(BaseModel):
 
 class BatchCorrectionRequest(BaseModel):
     changes: list[CorrectionRequest] = Field(min_length=1, max_length=200)
+
+
+class ReviewSearchRequest(BaseModel):
+    search: str = Field(max_length=200)
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=50, ge=1, le=100)
 
 
 def _transaction_category(row: dict) -> str:
@@ -149,20 +156,34 @@ async def submit_batch_correction(payload: BatchCorrectionRequest,
 async def review_transactions(current_user: UserOut = Depends(get_current_user),
                               group_upi: bool = False,
                               offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100)):
-    rows = await get_user_transactions(current_user.id)
+    return await _review_page(current_user.id, group_upi, offset, limit)
+
+
+@router.post('/review/search')
+async def search_review_transactions(payload: ReviewSearchRequest,
+                                     current_user: UserOut = Depends(get_current_user)):
+    # Search text can contain account or payee details. Keep it out of the URL.
+    query = ' '.join(payload.search.casefold().split())
+    return await _review_page(current_user.id, True, payload.offset, payload.limit, query)
+
+
+async def _review_page(user_id: str, group_upi: bool, offset: int, limit: int, query: str = '') -> dict:
+    history = await get_user_transactions(user_id)
     # A manual decision completes review, including confirmed own-account
     # transfers. Keep it in the ledger/category views, not the pending queue.
-    rows = [t for t in rows if not t.get('manual_category')
+    rows = [t for t in history if not t.get('manual_category')
             and (t.get('needs_review') or t.get('is_internal_transfer'))]
     rows.sort(key=lambda t: (str(t.get('date') or ''), str(t.get('transaction_id') or '')), reverse=True)
     fields = ('transaction_id', 'date', 'description', 'amount', 'is_expense', 'account_id', 'category',
               'needs_review', 'is_internal_transfer', 'matched_transfer_id', 'manual_category')
-    result = {'total': len(rows), 'categories': sorted(_CATEGORY_TO_ROLE)}
+    categories = sorted(_CATEGORY_TO_ROLE)
     if not group_upi:
-        return {**result, 'transactions': [{k: t.get(k) for k in fields} for t in rows[offset:offset+limit]]}
+        page = [{k: t.get(k) for k in fields} for t in rows[offset:offset + limit]]
+        suggest_expense_categories(history, page)
+        return {'total': len(rows), 'categories': categories, 'transactions': page}
 
     # Page whole groups in newest-first order so selecting a payee covers
-    # all of its pending transactions in that direction.
+    # all matching pending transactions in that direction.
     units: dict[tuple, list[dict]] = {}
     for row in rows:
         entry = {k: row.get(k) for k in fields}
@@ -173,6 +194,46 @@ async def review_transactions(current_user: UserOut = Depends(get_current_user),
             entry.update(is_upi=True, review_payee_key=payee_key, review_payee_label=label)
             if payee_key:
                 key = ('upi', payee_key, entry['is_expense'] is not False)
+        else:
+            label = review_transfer_label(description)
+            if label:
+                entry['review_payee_label'] = label
         units.setdefault(key, []).append(entry)
-    page = list(units.values())[offset:offset + limit]
-    return {**result, 'unit_total': len(units), 'transactions': [row for unit in page for row in unit]}
+
+    groups = list(units.values())
+    total = len(rows)
+    if query:
+        # Resolve shared names before filtering so a VPA-only row can also
+        # be found by the payee name shown elsewhere in its group.
+        for group in groups:
+            _label_review_group(group)
+        groups = [[entry for entry in group if _matches_review_search(entry, query)] for group in groups]
+        groups = [group for group in groups if group]
+        total = sum(map(len, groups))
+        groups.sort(key=lambda group: (str(group[0]['date'] or ''), str(group[0]['transaction_id'] or '')),
+                    reverse=True)
+    else:
+        for group in groups[offset:offset + limit]:
+            _label_review_group(group)
+
+    page = [row for group in groups[offset:offset + limit] for row in group]
+    suggest_expense_categories(history, page)
+    return {'total': total, 'categories': categories, 'unit_total': len(groups), 'transactions': page}
+
+
+def _label_review_group(group: list[dict]) -> None:
+    payee = group[0].get('review_payee_key')
+    if not payee or len(group) < 2:
+        return
+    name = next((row['review_payee_label'] for row in group
+                 if row['review_payee_label'].casefold() != payee), None)
+    if name:
+        for row in group:
+            if row['review_payee_label'].casefold() == payee:
+                row['review_payee_label'] = name
+
+
+def _matches_review_search(entry: dict, query: str) -> bool:
+    fields = ('description', 'amount', 'account_id', 'review_payee_label', 'review_payee_key')
+    return any(query in ' '.join(str(entry[key]).casefold().split())
+               for key in fields if entry.get(key) is not None)

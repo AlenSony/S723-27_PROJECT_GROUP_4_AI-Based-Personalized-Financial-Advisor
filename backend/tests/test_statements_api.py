@@ -167,6 +167,65 @@ def test_upload_valid_csv_returns_202_and_job_id(client, auth_headers):
     assert ObjectId.is_valid(body["job_id"])
 
 
+def test_review_suggests_categories_from_previous_upload_corrections(client, auth_headers, mock_categorizer):
+    mock_categorizer.categorize.return_value = {
+        "category": "Transfer", "source": "rule", "confidence": 1.0,
+    }
+    header = "transaction_date,description,debit_amount,credit_amount\n"
+    original = "2026-04-01,UPI/DR/123456789012/Example Person/SBIN/person@upi/Paid,5000,0\n"
+    later = (
+        "2026-05-01,UPI/DR/223456789012/Example Person/SBIN/PERSON@UPI/Paid,5200,0\n"
+        "2026-05-02,UPI/CR/323456789012/Example Person/SBIN/person@upi/Paid,0,100\n"
+        "2026-05-03,UPI/DR/423456789012/Example Person/SBIN/other@upi/Paid,100,0\n"
+    )
+    review_path = "/transactions/review?group_upi=true"
+
+    def correct(transaction_id, category):
+        response = client.post("/transactions/categorize/correct-batch", headers=auth_headers, json={
+            "changes": [{"transaction_id": transaction_id, "corrected_category": category}],
+        })
+        assert response.status_code == 200, response.text
+
+    assert _upload_csv(client, auth_headers, header + original).status_code == 202
+    review = client.get(review_path, headers=auth_headers).json()
+    assert len(review["transactions"]) == 1
+    correct(review["transactions"][0]["transaction_id"], "Rent")
+
+    response = _upload_csv(client, auth_headers, header + later)
+    assert response.status_code == 202
+    job_id = response.json()["job_id"]
+    report = client.get(f"/statements/result/{job_id}", headers=auth_headers).json()
+    assert {row["category"] for row in report["transactions"]} == {"Transfer"}
+
+    review = client.get(review_path, headers=auth_headers).json()
+    by_date = {row["date"]: row for row in review["transactions"]}
+    matching = by_date["2026-05-01"]
+    assert matching["suggested_category"] == "Rent"
+    assert matching["category"] == "Transfer"
+    assert matching["manual_category"] is None
+    assert "suggested_category" not in by_date["2026-05-02"]
+    assert "suggested_category" not in by_date["2026-05-03"]
+    search = client.post("/transactions/review/search", headers=auth_headers, json={"search": "person@upi"}).json()
+    assert [row["date"] for row in search["transactions"] if row.get("suggested_category")] == ["2026-05-01"]
+
+    password = "securepassword123"
+    credentials = {"email": "other-review@example.com", "password": password}
+    assert client.post("/auth/register", json={**credentials, "name": "Other User"}).status_code == 201
+    token = client.post("/auth/login", json=credentials).json()["access_token"]
+    other_headers = {"Authorization": f"Bearer {token}"}
+    assert _upload_csv(client, other_headers, header + later).status_code == 202
+    other_review = client.get(review_path, headers=other_headers).json()
+    assert len(other_review["transactions"]) == 3
+    assert all("suggested_category" not in row for row in other_review["transactions"])
+
+    correct(matching["transaction_id"], "Shopping")
+    third = "2026-06-01,UPI/DR/523456789012/Example Person/SBIN/person@upi/Paid,5300,0\n"
+    assert _upload_csv(client, auth_headers, header + third).status_code == 202
+    review = client.get(review_path, headers=auth_headers).json()
+    june = next(row for row in review["transactions"] if row["date"] == "2026-06-01")
+    assert "suggested_category" not in june
+
+
 # ---------------------------------------------------------------------------
 # Test 2: Upload valid CSV → result has correct shape after background task
 # ---------------------------------------------------------------------------
