@@ -42,8 +42,13 @@ async def test_routing_and_multiple_real_tools_share_one_history_read_per_turn(m
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("tool_verdict", [None, "not_recommended", "recommended"])
-async def test_scheme_cards_require_this_turns_affordability_checked_tool(mock_chat_deps, monkeypatch, tool_verdict):
+@pytest.mark.parametrize(("tool_verdict", "with_options"), [
+    (None, False), ("not_recommended", False), ("recommended", False),
+    ("not_recommended", True), ("recommended", True),
+])
+async def test_scheme_cards_require_this_turns_affordability_checked_tool(
+    mock_chat_deps, monkeypatch, tool_verdict, with_options,
+):
     from app.services import chat_service
     allowed = {"institution": "Checked Bank", "affordability": {"verdict": "recommended"}}
     model_payload = {"summary": "Checked schemes" if tool_verdict == "recommended" else "Take the invented loan",
@@ -58,6 +63,10 @@ async def test_scheme_cards_require_this_turns_affordability_checked_tool(mock_c
     if tool_verdict is not None:
         tool_result = {"verdict": tool_verdict, "reason": "Affordability check blocked this amount",
                        "recommended_schemes": [allowed]}
+        if with_options:
+            tool_result["available_schemes"] = [
+                {"institution": "Published Bank", "product_name": "Test Loan", "loan_type": "personal"},
+            ]
         monkeypatch.setitem(chat_service.TOOL_FUNCTIONS, "get_loan_schemes_tool", AsyncMock(return_value=tool_result))
         tool = MagicMock()
         tool.id = "schemes"
@@ -75,6 +84,11 @@ async def test_scheme_cards_require_this_turns_affordability_checked_tool(mock_c
     result = await handle_chat_message("user123", "Show me personal loan schemes", None, None)
     structure = result["structured_response"]
     assert structure["schemes"] == ([allowed] if tool_verdict == "recommended" else [] if tool_verdict else None)
+    if with_options:
+        assert structure["loan_options"]["verdict"] == tool_verdict
+        assert structure["loan_options"]["available_schemes"][0]["institution"] == "Published Bank"
+        assert "blocked this amount" not in result["reply"]
+        mock_chat_deps["llm_call"].assert_called_once()
     if tool_verdict != "recommended":
         assert "invented" not in structure["summary"].lower()
         assert structure["suggested_actions"] == []
@@ -121,7 +135,7 @@ async def test_direct_reply(mock_chat_deps):
         "summary": "Hello there!",
         "key_figures": [],
         "suggested_actions": [],
-        "follow_up_questions": [],
+        "follow_up_questions": ["Can you place a stock order for me?"],
         "disclaimer_required": False,
         "insufficient_data_note": None,
     })
@@ -139,6 +153,28 @@ async def test_direct_reply(mock_chat_deps):
     assert result["reply"] == "Hello there!"
     assert result["tool_calls_used"] is None
     assert result["conversation_id"] == "new_conv_id"
+    assert result["structured_response"]["follow_up_questions"] == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("question, expected", [
+    ("What does the stock comparison chart measure?", "first trading date"),
+    ("How do stock price gains differ from company profits?", "after expenses"),
+    ("How does the app use my investment risk profile?", "goal horizon"),
+    ("What does EMI mean?", "equated monthly instalment"),
+])
+async def test_supported_explanations_answer_without_tools_or_groq(
+    mock_chat_deps, monkeypatch, question, expected,
+):
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    transactions = AsyncMock()
+    monkeypatch.setattr("app.services.chat_service.get_user_transactions", transactions)
+    response = await handle_chat_message("user123", question, None, None)
+    assert expected in response["reply"]
+    assert response["structured_response"]["follow_up_questions"] == []
+    assert response["tool_calls_used"] is None
+    transactions.assert_not_awaited()
+    mock_chat_deps["llm_call"].assert_not_called()
 
 
 @pytest.mark.anyio

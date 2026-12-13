@@ -31,6 +31,7 @@ def test_unsafe_and_caution_schemes_are_not_recommended(amount, fixed, essential
     result = affordable_schemes([scheme()], financials(existing_fixed_obligations=fixed, essential_expense=essential), amount, 12)
     assert result["schemes"] == []
     assert result["verdict"] == verdict
+    assert result["available_schemes"][0]["emi"] == amount / 12
 
 
 def test_zero_interest_is_real_and_upper_published_rate_controls_gate():
@@ -44,7 +45,9 @@ def test_zero_interest_is_real_and_upper_published_rate_controls_gate():
 
 
 def test_missing_rates_and_missing_inputs_are_not_invented():
-    assert affordable_schemes([scheme(interest_rate_min=None, interest_rate_max=None)], financials(), 10000, 12)["schemes"] == []
+    result = affordable_schemes([scheme(interest_rate_min=None, interest_rate_max=None)], financials(), 10000, 12)
+    assert result["schemes"] == []
+    assert result["available_schemes"][0]["emi"] is None
     assert affordable_schemes([scheme()], financials(), None, 12)["verdict"] == "parameters_required"
     assert affordable_schemes([scheme()], financials(), 10000, None)["verdict"] == "parameters_required"
     assert affordable_schemes([scheme()], financials(complete_month_count=2), 10000, 12)["verdict"] == "insufficient_data"
@@ -116,6 +119,11 @@ async def test_api_catalog_and_direct_chat_tool_share_affordability_gate(client,
     # No prior assess_loan call: tool order chosen by an LLM cannot bypass this check.
     chat = await get_loan_schemes_tool(owner, "personal", amount, 12)
     assert response.json()["verdict"] == catalog.json()["verdict"] == chat["verdict"] == expected
+    listings = (response.json()["available_schemes"], catalog.json()["available_schemes"], chat["available_schemes"])
+    for available in listings:
+        assert [offer["product_name"] for offer in available] == ["Personal"]
+        assert available[0]["emi"] == amount / 12
+        assert "affordability" not in available[0]
     for schemes in (response.json()["schemes"], catalog.json()["schemes"], chat["recommended_schemes"]):
         assert bool(schemes) == (expected == "recommended")
         for s in schemes:
@@ -140,6 +148,7 @@ async def test_insufficient_history_and_catalog_missing_terms_do_not_recommend(c
     response = client.post("/loan-recommendation/schemes", headers=auth_headers, json={"loan_type": "personal", "loan_amount": 10000, "tenure_months": 12})
     assert response.json()["verdict"] == "insufficient_data"
     assert response.json()["schemes"] == []
+    assert response.json()["available_schemes"][0]["product_name"] == "Personal"
     assert client.get("/loan-recommendation/all-schemes", headers=auth_headers).json()["verdict"] == "parameters_required"
     assert (await get_loan_schemes_tool(registered_user[0]["id"], "personal", 10000, 12))["recommended_schemes"] == []
     assert client.get("/loan-recommendation/all-schemes").status_code == 401

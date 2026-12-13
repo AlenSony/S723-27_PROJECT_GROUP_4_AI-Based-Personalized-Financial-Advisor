@@ -15,6 +15,7 @@ import '../../risk_profile/providers/risk_profile_provider.dart';
 import '../models/investment_plan.dart';
 import '../providers/investment_plan_provider.dart';
 import '../providers/market_analysis_provider.dart';
+import '../services/sip_reminder.dart';
 import 'analysis_widgets.dart';
 import 'plan_projection_chart.dart';
 
@@ -87,16 +88,29 @@ class _PlanEditorState extends State<_PlanEditor> {
   final _sip = TextEditingController();
   final _months = TextEditingController();
   final _rate = TextEditingController();
+  final _income = TextEditingController();
+  final _incomeGrowth = TextEditingController();
+  final _reminderDay = TextEditingController();
   bool _budgetEdited = false,
       _scenarioEdited = false,
       _saving = false,
       _dirty = false;
   String? _saveError;
+  String? _reminderFeedback;
+  bool _reminderEnabled = false;
+  bool _reminderUpdatePending = false;
   int? _goalIndex;
 
   PersonalizedRecommendationResponse? get _data =>
       widget.recommendations.asData?.value;
   RiskProfile? get _profile => widget.risk.asData?.value?.profile;
+  double? get _profileIncome {
+    final income = _profile?.financialDeclaration?['monthly_income'];
+    return income is num && income.isFinite && income > 0 && income <= 1e8
+        ? income.toDouble()
+        : null;
+  }
+
   String? get _unavailable {
     final recent = _profile?.guidance['monthly_cash_surplus'];
     if (recent is num && recent.isFinite && recent <= 0) {
@@ -151,6 +165,11 @@ class _PlanEditorState extends State<_PlanEditor> {
     _sip.text = _number(saved?.monthlySip ?? _limit ?? 0);
     _months.text = '${saved?.months ?? 60}';
     _rate.text = _number(saved?.annualReturnPct ?? 0);
+    final income = saved?.monthlyIncome ?? _profileIncome;
+    _income.text = income == null ? '' : _number(income);
+    _incomeGrowth.text = _number(saved?.annualIncomeGrowthPct ?? 0);
+    _reminderEnabled = saved?.reminderDay != null;
+    _reminderDay.text = '${saved?.reminderDay ?? 1}';
     if (saved == null && (_profile?.goals.isNotEmpty ?? false)) _loadGoal(0);
   }
 
@@ -162,6 +181,10 @@ class _PlanEditorState extends State<_PlanEditor> {
     }
     if (!_scenarioEdited && widget.saved == null) {
       _sip.text = _number(_limit ?? 0);
+      final income = _profileIncome;
+      if (_income.text.isEmpty && income != null) {
+        _income.text = _number(income);
+      }
       if (_goalIndex == null && (_profile?.goals.isNotEmpty ?? false)) {
         _loadGoal(0);
       }
@@ -177,7 +200,10 @@ class _PlanEditorState extends State<_PlanEditor> {
       _initial,
       _sip,
       _months,
-      _rate
+      _rate,
+      _income,
+      _incomeGrowth,
+      _reminderDay,
     ]) {
       controller.dispose();
     }
@@ -217,7 +243,10 @@ class _PlanEditorState extends State<_PlanEditor> {
         _validateNumber(_sip.text, max: 1e8) != null ||
         _validateNumber(_months.text, max: 600, min: 1, integer: true) !=
             null ||
-        _validateNumber(_rate.text, max: 30, min: -20) != null) {
+        _validateNumber(_rate.text, max: 30, min: -20) != null ||
+        _validateNumber(_income.text, max: 1e8, min: 0.01, optional: true) !=
+            null ||
+        _validateNumber(_incomeGrowth.text, max: 30) != null) {
       return null;
     }
     return InvestmentPlan(
@@ -230,12 +259,17 @@ class _PlanEditorState extends State<_PlanEditor> {
       monthlySip: _value(_sip)!,
       months: _value(_months)!.round(),
       annualReturnPct: _value(_rate)!,
+      monthlyIncome: _value(_income),
+      annualIncomeGrowthPct: _value(_incomeGrowth)!,
+      reminderDay:
+          _reminderEnabled ? int.tryParse(_reminderDay.text.trim()) : null,
     );
   }
 
   void _changed({bool budget = false}) => setState(() {
         _dirty = true;
         _saveError = null;
+        _reminderFeedback = null;
         if (budget) {
           _budgetEdited = true;
         } else {
@@ -247,18 +281,35 @@ class _PlanEditorState extends State<_PlanEditor> {
     if (!_form.currentState!.validate()) return;
     final draft = _draft();
     if (draft == null) return;
+    final updateReminder = supportsSipNotifications &&
+        (draft.reminderDay != null ||
+            widget.saved?.reminderDay != null ||
+            _reminderUpdatePending);
     setState(() {
       _saving = true;
       _saveError = null;
+      _reminderFeedback = null;
     });
     try {
       await widget.onSave(draft);
       if (mounted) {
+        final reminderUpdated =
+            updateReminder ? await updateSipReminder(draft.reminderDay) : null;
+        if (!mounted) return;
         setState(() {
           _dirty = false;
           _budgetEdited = draft.monthlyBudget != null;
           _budget.text = _number(draft.monthlyBudget ?? _limit ?? 0);
           _scenarioEdited = true;
+          if (reminderUpdated == false) {
+            _reminderUpdatePending = true;
+            _reminderFeedback = draft.reminderDay == null
+                ? 'Plan saved. The device reminder could not be turned off. Try saving again.'
+                : 'Plan saved. Allow notifications in device settings and save again to schedule the reminder.';
+          } else if (reminderUpdated == true && draft.reminderDay != null) {
+            _reminderFeedback = 'Monthly reminder scheduled on this device.';
+          }
+          if (reminderUpdated == true) _reminderUpdatePending = false;
         });
       }
     } catch (_) {
@@ -283,6 +334,7 @@ class _PlanEditorState extends State<_PlanEditor> {
             monthly: draft.monthlySip,
             months: draft.months,
             annualReturnPct: draft.annualReturnPct,
+            annualIncomeGrowthPct: draft.annualIncomeGrowthPct,
             target: draft.targetAmount,
           );
     return RefreshIndicator(
@@ -339,6 +391,23 @@ class _PlanEditorState extends State<_PlanEditor> {
                               color: theme.colorScheme.onSurfaceVariant)),
                       const SizedBox(height: 20),
                       _goalPicker(context),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                          onPressed: _saving
+                              ? null
+                              : () {
+                                  _income.text = '50000';
+                                  _sip.text = '5000';
+                                  _initial.text = '0';
+                                  _months.text = '120';
+                                  _rate.text = '8';
+                                  _incomeGrowth.text = '5';
+                                  _changed();
+                                },
+                          child: const Text('Try ₹5,000 on ₹50,000 income'),
+                        ),
+                      ),
                       const SizedBox(height: 20),
                       LayoutBuilder(builder: (context, constraints) {
                         final inputs = _simulationInputs(context);
@@ -367,6 +436,8 @@ class _PlanEditorState extends State<_PlanEditor> {
                           'Uses an effective annual return converted to monthly growth, with SIP contributions '
                           'at month end. Targets are future rupee amounts; taxes, fees and inflation are excluded.'),
                       const SizedBox(height: 24),
+                      _reminderSettings(),
+                      const SizedBox(height: 16),
                       if (_saveError != null) ...[
                         Text(_saveError!,
                             style: TextStyle(color: theme.colorScheme.error),
@@ -676,6 +747,9 @@ class _PlanEditorState extends State<_PlanEditor> {
               helper:
                   'Exclude your emergency reserve and money for other goals.'),
           const SizedBox(height: 20),
+          _input(_income, 'Monthly income (optional)', 'goal-income',
+              max: 1e8, min: 0.01, optional: true),
+          const SizedBox(height: 20),
           _input(_sip, 'Monthly SIP contribution', 'goal-sip', max: 1e8),
           Align(
               alignment: Alignment.centerLeft,
@@ -690,6 +764,12 @@ class _PlanEditorState extends State<_PlanEditor> {
                 label: const Text('Use my plan budget'),
               )),
           const SizedBox(height: 8),
+          _input(
+              _incomeGrowth, 'Annual income growth (%)', 'goal-income-growth',
+              max: 30,
+              money: false,
+              helper: 'Your SIP rises by this percentage every 12 months.'),
+          const SizedBox(height: 20),
           _input(_months, 'Time remaining (months)', 'goal-months',
               max: 600, min: 1, integer: true, money: false),
           const SizedBox(height: 12),
@@ -750,6 +830,77 @@ class _PlanEditorState extends State<_PlanEditor> {
         onChanged: (_) => _changed(),
       );
 
+  Widget _reminderSettings() {
+    final savedDay = widget.saved?.reminderDay;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Monthly mutual fund reminder'),
+          subtitle: Text(supportsSipNotifications
+              ? 'Schedule a notification on this phone when you save.'
+              : 'Save your preferred day, then import the reminder into your calendar.'),
+          value: _reminderEnabled,
+          onChanged: _saving
+              ? null
+              : (enabled) {
+                  _reminderEnabled = enabled;
+                  _changed();
+                },
+        ),
+        if (_reminderEnabled) ...[
+          const SizedBox(height: 12),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 260),
+            child: TextFormField(
+              key: const ValueKey('goal-reminder-day'),
+              controller: _reminderDay,
+              readOnly: _saving,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Day of the month',
+                helperText: 'Choose 1 to 28. Reminder time is 9 a.m.',
+                helperMaxLines: 2,
+              ),
+              validator: (value) {
+                final day = int.tryParse(value?.trim() ?? '');
+                return day == null || day < 1 || day > 28
+                    ? 'Enter a whole day from 1 to 28'
+                    : null;
+              },
+              onChanged: (_) => _changed(),
+            ),
+          ),
+          if (!supportsSipNotifications && savedDay != null && !_dirty) ...[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _saving
+                  ? null
+                  : () async {
+                      try {
+                        if (await exportSipReminder(savedDay) && mounted) {
+                          setState(() => _reminderFeedback =
+                              'Open the calendar file to import your monthly reminder.');
+                        }
+                      } catch (_) {
+                        if (mounted) {
+                          setState(() => _reminderFeedback =
+                              'Could not export the calendar reminder. Try again.');
+                        }
+                      }
+                    },
+              icon: const Icon(Icons.calendar_month_outlined),
+              label: const Text('Export calendar reminder'),
+            ),
+          ],
+        ],
+        if (_reminderFeedback != null)
+          Semantics(liveRegion: true, child: Text(_reminderFeedback!)),
+      ],
+    );
+  }
+
   Widget _simulationResult(
       BuildContext context, InvestmentPlan? draft, SipProjection? projection) {
     final theme = Theme.of(context);
@@ -784,13 +935,30 @@ class _PlanEditorState extends State<_PlanEditor> {
                     ? 'Illustrative loss'
                     : 'Illustrative growth',
                 formatINR(projection.growth)),
+            if (draft.monthlyIncome != null)
+              _resultLine(context, 'Starting share of monthly income',
+                  '${_number(draft.monthlySip / draft.monthlyIncome! * 100)}%'),
+            if (draft.monthlyIncome != null &&
+                draft.monthlySip > draft.monthlyIncome!)
+              Text('The starting SIP exceeds the monthly income entered.',
+                  style: TextStyle(color: theme.colorScheme.error)),
+            if (draft.annualIncomeGrowthPct > 0 && draft.months > 12)
+              _resultLine(
+                  context,
+                  'Monthly SIP from year 2',
+                  formatINR(draft.monthlySip *
+                      (1 + draft.annualIncomeGrowthPct / 100))),
             if (draft.targetAmount != null) ...[
               const Divider(height: 32),
               _resultLine(
                   context, 'Goal target', formatINR(draft.targetAmount!)),
               _resultLine(
                   context, 'Projected shortfall', formatINR(projection.gap!)),
-              _resultLine(context, 'Monthly SIP needed',
+              _resultLine(
+                  context,
+                  draft.annualIncomeGrowthPct > 0
+                      ? 'Starting monthly SIP needed'
+                      : 'Monthly SIP needed',
                   '${formatINR(required!.ceilToDouble())} / mo',
                   prominent: true),
               const SizedBox(height: 12),
@@ -800,7 +968,7 @@ class _PlanEditorState extends State<_PlanEditor> {
                       ? 'Affordability is unverified. This is a hypothetical contribution.'
                       : required > comparedBudget
                           ? 'This target needs ${formatINR((required - comparedBudget).ceilToDouble())} more per month than your plan budget. Try a longer timeline or a smaller target.'
-                          : 'The estimated SIP fits within your plan budget under these assumptions.'),
+                          : 'The estimated starting SIP fits within your current plan budget.'),
             ],
             if (comparedBudget != null &&
                 draft.monthlySip > comparedBudget) ...[

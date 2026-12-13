@@ -12,6 +12,7 @@ def test_save_reload_update_and_account_isolation(client, auth_headers):
         'monthly_budget': 12500.50, 'goal_name': 'Home deposit',
         'target_amount': 800000, 'initial_amount': 100000,
         'monthly_sip': 12000, 'months': 48, 'annual_return_pct': 6,
+        'monthly_income': 50000, 'annual_income_growth_pct': 5, 'reminder_day': 15,
     }
     response = client.post('/investment-plan', json=preferences, headers=auth_headers)
     assert response.status_code == 200
@@ -21,8 +22,10 @@ def test_save_reload_update_and_account_isolation(client, auth_headers):
     assert client.get('/investment-plan', headers=auth_headers).json()['plan'] == saved
 
     preferences['monthly_budget'] = 9000
+    preferences['reminder_day'] = None
     assert client.post('/investment-plan', json=preferences, headers=auth_headers).status_code == 200
     assert client.get('/investment-plan', headers=auth_headers).json()['plan']['monthly_budget'] == 9000
+    assert client.get('/investment-plan', headers=auth_headers).json()['plan']['reminder_day'] is None
 
     other = {'email': 'other-plan@example.com', 'password': 'securepassword123', 'name': 'Other'}
     assert client.post('/auth/register', json=other).status_code == 201
@@ -38,6 +41,8 @@ def test_save_reload_update_and_account_isolation(client, auth_headers):
     {'initial_amount': 'Infinity'}, {'months': 0}, {'months': 601}, {'months': 1.5},
     {'months': True}, {'annual_return_pct': -21}, {'annual_return_pct': 31},
     {'target_amount': 0}, {'goal_name': '   '}, {'goal_name': 'x' * 81},
+    {'monthly_income': 0}, {'annual_income_growth_pct': 31},
+    {'reminder_day': 29}, {'reminder_day': 1.5},
     {'user_id': 'someone-else'}, {'allocations': [{'asset': 'stock', 'amount': 1000}]},
 ])
 def test_invalid_or_computed_fields_are_not_saved(client, auth_headers, invalid):

@@ -161,6 +161,16 @@ async def test_monthly_spending_overview_answers_and_restores_without_groq(
     assert [item["role"] for item in history.json()["messages"]] == [
         "user", "assistant", "user", "assistant",
     ]
+    questions = result["structured_response"]["follow_up_questions"]
+    assert questions == ["Show me the transactions behind my top spending category in 2026-11"]
+    assert history.json()["messages"][1]["structured_response"]["follow_up_questions"] == questions
+    selected = client.post("/chat/messages", json={
+        "message": questions[0], "conversation_id": conversation_id,
+    }).json()
+    assert selected["tool_calls_used"] == ["get_top_category_transactions"]
+    assert "Food & Delivery was your largest spending category in November 2026" in selected["reply"]
+    assert "2026-11-05" in selected["reply"]
+    assert "7,777" not in selected["reply"]
     llm.assert_not_called()
 
 
@@ -185,3 +195,21 @@ async def test_monthly_spending_overview_explains_missing_month(
     assert result["structured_response"]["follow_up_questions"] == [
         "Show my spending pattern in 2026-10",
     ]
+
+
+def test_legacy_history_drops_unverified_followups(mock_current_user, monkeypatch):
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: mock_current_user)
+    monkeypatch.setattr("app.api.routes.chat.get_conversation", AsyncMock(return_value={
+        "messages": [{
+            "role": "assistant", "content": "An older answer",
+            "structured_response": {
+                "summary": "An older answer",
+                "follow_up_questions": ["Can I order that stock through this chat?"],
+            },
+        }],
+    }))
+    response = client.get("/chat/conversations/old-conversation")
+    assert response.status_code == 200
+    old_message = response.json()["messages"][0]
+    assert old_message["content"] == "An older answer"
+    assert old_message["structured_response"]["follow_up_questions"] == []

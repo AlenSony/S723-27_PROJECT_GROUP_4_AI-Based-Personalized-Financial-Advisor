@@ -1,6 +1,7 @@
 import logging
-from typing import TypedDict, List, Optional, Any, Dict
+from typing import TypedDict, List, Optional, Any, Dict, Literal
 from pydantic import BaseModel, Field
+from app.agents.loan_based_recommendation_agent.scheme_catalogue import CatalogueScheme, LoanSchemeComparison
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +18,35 @@ class StructuredResponseModel(BaseModel):
     disclaimer_required: bool = True
     insufficient_data_note: Optional[str] = None
     schemes: Optional[List[Dict[str, Any]]] = None
+
+
+class StockComparisonAttachment(BaseModel):
+    symbols: List[str] = Field(min_length=2, max_length=3)
+    period: Literal["1mo", "3mo", "6mo", "1y", "5y"] = "3mo"
+
+
+class LoanScenarioAttachment(BaseModel):
+    loan_amount: float = Field(ge=1, le=10_000_000_000)
+    annual_interest_rate: float = Field(ge=0, le=100)
+    tenure_months: int = Field(ge=1, le=480)
+    catalogue: List[CatalogueScheme] = Field(default_factory=list)
+
+
+class LoanOptionsAttachment(BaseModel):
+    available_schemes: List[LoanSchemeComparison] = Field(default_factory=list)
+    loan_amount: Optional[float] = None
+    tenure_months: Optional[int] = None
+    verdict: str
+    message: str
+    disclaimer: str = ""
+
+
+class ChatStructuredResponseModel(StructuredResponseModel):
+    """API response, including attachments supplied by server-side workflows."""
+
+    stock_comparison: Optional[StockComparisonAttachment] = None
+    loan_scenario: Optional[LoanScenarioAttachment] = None
+    loan_options: Optional[LoanOptionsAttachment] = None
 
 class KeyFigure(TypedDict):
     label: str

@@ -33,20 +33,20 @@ class ChatMessageRequest(BaseModel):
     message: str
     context: Optional[ChatMessageContext] = None
 
-from app.ml.chat_response_schema import StructuredResponseModel, KeyFigureModel
+from app.ml.chat_response_schema import ChatStructuredResponseModel
 
 class ChatMessageResponse(BaseModel):
     conversation_id: str
     reply: str
     tool_calls_used: Optional[List[str]] = None
-    structured_response: Optional[StructuredResponseModel] = None
+    structured_response: Optional[ChatStructuredResponseModel] = None
 
 
 class ChatMessageItem(BaseModel):
     role: str
     content: str
     timestamp: Optional[str] = None # Some DB messages might not have timestamp
-    structured_response: Optional[StructuredResponseModel] = None
+    structured_response: Optional[ChatStructuredResponseModel] = None
 
 
 class ConversationResponse(BaseModel):
@@ -117,6 +117,9 @@ async def get_conversation_history(
     out_messages = []
     for m in conv.get("messages", []):
         ts = m.get("timestamp")
+        structured = m.get("structured_response")
+        if structured and m.get("follow_ups_verified") is not True:
+            structured = {**structured, "follow_up_questions": []}
         # Ensure timestamp is ISO formatted string if it's a datetime
         if ts and hasattr(ts, "isoformat"):
             ts = ts.isoformat()
@@ -125,7 +128,7 @@ async def get_conversation_history(
             role=m.get("role", "user"),
             content=m.get("content", ""),
             timestamp=ts,
-            structured_response=m.get("structured_response")
+            structured_response=structured
         ))
 
     return ConversationResponse(

@@ -8,14 +8,12 @@ Both endpoints are protected by ``get_current_user`` and return
 ``insufficient_data`` gracefully (HTTP 200, not 500) when the user has
 fewer than MIN_COMPLETE_MONTHS complete months of financial data.
 
-Scheme endpoints share a deterministic affordability gate with the chat tool.
-Only recommended verdicts are eligible for ranked indicative comparisons;
-missing parameters/history and caution/negative verdicts return empty lists.
+Scheme endpoints share the chat tool's affordability checks. Published product
+comparisons and personalized recommendations are returned independently.
 """
 
 from typing import Optional, List
 from starlette.concurrency import run_in_threadpool
-from math import isfinite
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
@@ -34,6 +32,7 @@ from app.agents.loan_based_recommendation_agent.loan_affordability import (
 from app.ml.risk_framing import get_loan_verdict_framing
 from app.ml.financial_evidence import recent_statement_months
 from .scheme_eligibility import affordable_schemes, loan_type_query, scheme_disclaimer
+from .scheme_catalogue import CatalogueScheme, LoanSchemeComparison, find_catalogue_schemes
 
 import logging
 
@@ -124,43 +123,18 @@ class SchemeRecommendationRequest(BaseModel):
     loan_amount: float = Field(..., gt=0)
     tenure_months: int = Field(..., gt=0)
 
-class RecommendedScheme(BaseModel):
-    institution: str
-    product_name: str
+class RecommendedScheme(LoanSchemeComparison):
     interest_rate: float
-    interest_rate_min: Optional[float] = None
-    interest_rate_max: Optional[float] = None
-    rate_type: Optional[str] = "floating"
-    processing_fee: Optional[str] = None
-    processing_fee_amount: Optional[float] = None
-    processing_fee_missing: bool = False
-    min_credit_score: Optional[int] = None
-    min_income_monthly: Optional[float] = None
-    prepayment_charges: Optional[str] = None
     emi: float
-    repayment_before_fees: Optional[float] = None
-    total_cost: Optional[float] = None
-    special_features: List[str] = []
-    source_url: Optional[str] = None
-    last_verified_date: Optional[str] = None
     reason_for_recommendation: Optional[str] = None
     affordability: Optional[dict] = None
 
 class SchemeRecommendationResponse(BaseModel):
     schemes: List[RecommendedScheme]
+    available_schemes: List[LoanSchemeComparison] = Field(default_factory=list)
     synthesis: str
     disclaimer: str
     verdict: str = "recommended"
-
-
-class CatalogueScheme(BaseModel):
-    institution: str
-    product_name: str
-    loan_type: str
-    interest_rate: Optional[float] = None
-    special_features: List[str] = Field(default_factory=list)
-    source_url: Optional[str] = None
-    last_verified_date: Optional[str] = None
 
 
 class SchemeCatalogueResponse(BaseModel):
@@ -347,17 +321,25 @@ async def get_loan_capacity(
 
 async def _get_affordable_scheme_result(user_id: str, loan_type: str, loan_amount: float | None, tenure_months: int | None) -> tuple[dict, dict]:
     from app.db.mongo import get_database
-    summaries = await get_loan_monthly_summaries(user_id)
-    financials = _extract_user_financials(summaries)
-    # Evaluate missing parameters/history before loading the catalogue.
-    preliminary = affordable_schemes([], financials, loan_amount, tenure_months)
-    if preliminary["verdict"] in {"parameters_required", "invalid_parameters", "insufficient_data"}:
-        return preliminary, financials
+
+    preliminary = affordable_schemes([], {}, loan_amount, tenure_months)
+    if preliminary["verdict"] in {"parameters_required", "invalid_parameters"}:
+        return preliminary, {}
+
     schemes = await get_database().loan_schemes.find(loan_type_query(loan_type)).to_list(length=100)
+    try:
+        summaries = await get_loan_monthly_summaries(user_id)
+        financials = _extract_user_financials(summaries)
+    except Exception:
+        logger.exception("Loan affordability evidence could not be loaded.")
+        result = affordable_schemes(schemes, {}, loan_amount, tenure_months)
+        result["verdict"] = "assessment_unavailable"
+        result["message"] = "Your financial details could not be loaded. Affordability is unconfirmed."
+        return result, {}
     return affordable_schemes(schemes, financials, loan_amount, tenure_months), financials
 
 
-@router.post("/schemes", response_model=SchemeRecommendationResponse, summary="Recommend schemes that pass affordability checks")
+@router.post("/schemes", response_model=SchemeRecommendationResponse, summary="Compare loan products and recommend affordable options")
 async def get_loan_schemes(body: SchemeRecommendationRequest, current_user: UserOut = Depends(get_current_user)):
     from app.agents.loan_based_recommendation_agent.scheme_synthesis import synthesize_loan_schemes
     from app.db.risk_profile_repository import get_current_risk_profile
@@ -375,8 +357,11 @@ async def get_loan_schemes(body: SchemeRecommendationRequest, current_user: User
             monthly_income=financials["monthly_reliable_income"],
             existing_emi=financials["existing_fixed_obligations"], loan_purpose=body.loan_type,
         )
-    return SchemeRecommendationResponse(schemes=[RecommendedScheme(**s) for s in top_schemes],
-        synthesis=synthesis, disclaimer=scheme_disclaimer(top_schemes), verdict=result["verdict"])
+    available = result["available_schemes"]
+    return SchemeRecommendationResponse(
+        schemes=top_schemes, available_schemes=available, synthesis=synthesis,
+        disclaimer=scheme_disclaimer(available), verdict=result["verdict"],
+    )
 
 
 @router.get("/catalogue", response_model=SchemeCatalogueResponse, summary="Browse stored loan products without a personal recommendation")
@@ -384,35 +369,13 @@ async def get_scheme_catalogue(
     loan_type: str = Query("all"),
     current_user: UserOut = Depends(get_current_user),
 ):
-    from app.db.mongo import get_database
-
-    records = await get_database().loan_schemes.find(loan_type_query(loan_type)).sort(
-        [("institution", 1), ("product_name", 1)]
-    ).to_list(length=None)
-    schemes = []
-    for record in records:
-        rates = []
-        for key in ("interest_rate_min", "interest_rate_max"):
-            try:
-                rate = float(record.get(key))
-                if isfinite(rate) and rate >= 0:
-                    rates.append(rate)
-            except (TypeError, ValueError):
-                pass
-        schemes.append(CatalogueScheme(
-            institution=record.get("institution") or "Unknown",
-            product_name=record.get("product_name") or "Unknown",
-            loan_type=record.get("loan_type") or "Unknown",
-            interest_rate=max(rates) if rates else None,
-            special_features=record.get("special_features") or [],
-            source_url=record.get("source_url"), last_verified_date=record.get("last_verified_date"),
-        ))
+    schemes = await find_catalogue_schemes(loan_type)
     return SchemeCatalogueResponse(schemes=schemes,
         synthesis="Published loan products. Affordability has not been assessed. Choose an amount and tenure to check personalized recommendations." if schemes else "No loan products are stored for this loan type.",
-        disclaimer=scheme_disclaimer(records))
+        disclaimer=scheme_disclaimer([scheme.model_dump() for scheme in schemes]))
 
 
-@router.get("/all-schemes", response_model=SchemeRecommendationResponse, summary="List all schemes that pass affordability checks")
+@router.get("/all-schemes", response_model=SchemeRecommendationResponse, summary="List matching products with a separate affordability result")
 async def get_all_loan_schemes(
     loan_type: str = Query("all"),
     loan_amount: Optional[float] = Query(None, gt=0, allow_inf_nan=False),
@@ -420,5 +383,8 @@ async def get_all_loan_schemes(
     current_user: UserOut = Depends(get_current_user),
 ):
     result, _ = await _get_affordable_scheme_result(current_user.id, loan_type, loan_amount, tenure_months)
-    return SchemeRecommendationResponse(schemes=[RecommendedScheme(**s) for s in result["schemes"]],
-        synthesis=result["message"], disclaimer=scheme_disclaimer(result["schemes"]), verdict=result["verdict"])
+    available = result["available_schemes"]
+    return SchemeRecommendationResponse(
+        schemes=result["schemes"], available_schemes=available, synthesis=result["message"],
+        disclaimer=scheme_disclaimer(available), verdict=result["verdict"],
+    )
