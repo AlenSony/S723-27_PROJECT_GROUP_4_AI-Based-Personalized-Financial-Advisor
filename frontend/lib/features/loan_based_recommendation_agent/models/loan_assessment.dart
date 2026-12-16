@@ -1,9 +1,35 @@
+class CapacityCalculation {
+  CapacityCalculation.fromJson(Map<String, dynamic> json)
+      : months = (json['months'] as List).cast<String>(),
+        income = (json['income'] as num?)?.toDouble(),
+        existingEmi = (json['existing_emi'] as num?)?.toDouble(),
+        fixedObligations = (json['fixed_obligations'] as num?)?.toDouble(),
+        essentialExpense = (json['essential_expense'] as num?)?.toDouble(),
+        recordedCredits = (json['recorded_credits'] as num?)?.toDouble(),
+        recordedDebits = (json['recorded_debits'] as num?)?.toDouble(),
+        spendingDebits = (json['spending_debits'] as num?)?.toDouble(),
+        ownTransferCredits = (json['own_transfer_credits'] as num?)?.toDouble(),
+        ownTransferDebits = (json['own_transfer_debits'] as num?)?.toDouble(),
+        targetFoir = (json['target_foir'] as num).toDouble(),
+        additionalCapacity = (json['additional_capacity'] as num?)?.toDouble();
+
+  final List<String> months;
+  final double targetFoir;
+  final double? income, existingEmi, fixedObligations, essentialExpense,
+      recordedCredits, recordedDebits, spendingDebits, ownTransferCredits, ownTransferDebits,
+      additionalCapacity;
+}
+
 class EvidenceOut {
   const EvidenceOut({
     required this.monthlyReliableIncome,
     required this.existingFixedObligations,
     required this.hypotheticalEmi,
     required this.essentialExpense,
+    this.totalMonthlyEmi,
+    this.cautionFoirLimit,
+    this.remainingCapacity,
+    this.cashAfterLoan,
     this.foir,
     required this.disposableIncomeAfterLoan,
   });
@@ -12,11 +38,17 @@ class EvidenceOut {
   final double existingFixedObligations;
   final double hypotheticalEmi;
   final double essentialExpense;
+  final double? totalMonthlyEmi, remainingCapacity, cashAfterLoan;
+  final double? cautionFoirLimit;
   final double? foir;
   final double disposableIncomeAfterLoan;
 
   factory EvidenceOut.fromJson(Map<String, dynamic> json) {
     return EvidenceOut(
+      cautionFoirLimit: (json['caution_foir_limit'] as num?)?.toDouble(),
+      totalMonthlyEmi: (json['total_monthly_emi'] as num?)?.toDouble(),
+      remainingCapacity: (json['remaining_additional_capacity'] as num?)?.toDouble(),
+      cashAfterLoan: (json['cash_after_recorded_outflows_and_emi'] as num?)?.toDouble(),
       monthlyReliableIncome: (json['monthly_reliable_income'] as num?)?.toDouble() ?? 0.0,
       existingFixedObligations: (json['existing_fixed_obligations'] as num?)?.toDouble() ?? 0.0,
       hypotheticalEmi: (json['hypothetical_emi'] as num?)?.toDouble() ?? 0.0,
@@ -53,7 +85,9 @@ class FramingOut {
 
 class LoanAssessResponse {
   const LoanAssessResponse({
+    this.calculation,
     required this.emi,
+    this.emiAtMinRate,
     this.foir,
     required this.disposableIncomeAfterLoan,
     required this.verdict,
@@ -64,7 +98,9 @@ class LoanAssessResponse {
     this.message,
   });
 
-  final double emi;
+  final double? emi;
+  final CapacityCalculation? calculation;
+  final double? emiAtMinRate;
   final double? foir;
   final double disposableIncomeAfterLoan;
   final String verdict;
@@ -79,7 +115,9 @@ class LoanAssessResponse {
     final isInsufficient = verdict == 'insufficient_data';
     
     return LoanAssessResponse(
-      emi: (json['emi'] as num?)?.toDouble() ?? 0.0,
+      calculation: json['calculation'] == null ? null : CapacityCalculation.fromJson(json['calculation']),
+      emi: (json['emi'] as num?)?.toDouble(),
+      emiAtMinRate: (json['emi_at_min_rate'] as num?)?.toDouble(),
       foir: (json['foir'] as num?)?.toDouble(),
       disposableIncomeAfterLoan: (json['disposable_income_after_loan'] as num?)?.toDouble() ?? 0.0,
       verdict: verdict,
@@ -123,6 +161,7 @@ class CapacityScenario {
 
 class LoanCapacityResponse {
   const LoanCapacityResponse({
+    this.calculation,
     this.scenarios = const [],
     required this.disclaimer,
     required this.isInsufficientData,
@@ -130,6 +169,7 @@ class LoanCapacityResponse {
   });
 
   final List<CapacityScenario> scenarios;
+  final CapacityCalculation? calculation;
   final String disclaimer;
   final bool isInsufficientData;
   final String? message;
@@ -139,6 +179,7 @@ class LoanCapacityResponse {
     final isInsufficient = verdict == 'insufficient_data' || (json['insufficient_data'] as bool? ?? false);
     
     return LoanCapacityResponse(
+      calculation: json['calculation'] == null ? null : CapacityCalculation.fromJson(json['calculation']),
       scenarios: (json['scenarios'] as List<dynamic>?)
               ?.map((e) => CapacityScenario.fromJson(e as Map<String, dynamic>))
               .toList() ??

@@ -19,7 +19,7 @@ Pillow
 opencv-python-headless
 
 # Layout-aware document parser
-PyMuPDF<2                 # fitz — parser code uses the stable 1.x API
+PyMuPDF>=1.24.3,<2        # pymupdf — parser code uses the stable 1.x API
 
 # MongoDB (async driver)
 motor==3.6.0

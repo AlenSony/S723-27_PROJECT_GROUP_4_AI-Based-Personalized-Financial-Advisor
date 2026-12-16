@@ -111,6 +111,15 @@ def compute_emi(
     return round(emi, 2)
 
 
+def estimate_emis(principal: float, tenure_months: int, annual_rate: float,
+                  minimum_rate: float | None = None) -> tuple[float, float | None]:
+    """Return the assessment EMI and, for a range, the EMI at its lower end."""
+    emi = compute_emi(principal, annual_rate, tenure_months)
+    lower = (compute_emi(principal, minimum_rate, tenure_months)
+             if minimum_rate is not None and minimum_rate < annual_rate else None)
+    return emi, lower
+
+
 # ── Affordability assessment ─────────────────────────────────────────────────
 
 def assess_loan_affordability(
@@ -128,8 +137,7 @@ def assess_loan_affordability(
         Reliable recurring monthly income (salary/recurring income only,
         never one-off/irregular credits).
     existing_fixed_obligations : float
-        Sum of existing fixed monthly obligations (Loan/EMI + Rent +
-        Insurance from financial planning bucket totals).
+        Loan/EMI debits plus net recurring transfer obligations.
     hypothetical_emi : float
         The EMI for the loan being assessed.
     essential_expense : float
@@ -211,6 +219,10 @@ def assess_loan_affordability(
 
 # ── Maximum safe loan amount ─────────────────────────────────────────────────
 
+def additional_emi_capacity(income: float, obligations: float, limit: float) -> float:
+    return round(max(0.0, income * limit - obligations), 2)
+
+
 def max_safe_loan_amount(
     monthly_reliable_income: float,
     existing_fixed_obligations: float,
@@ -264,10 +276,7 @@ def max_safe_loan_amount(
 
     # Maximum total obligations (including new EMI) at the safe threshold
     limit = target_foir if target_foir is not None else FOIR_CAUTION_THRESHOLD
-    max_total_obligations = monthly_reliable_income * limit
-
-    # Room for a new EMI
-    max_new_emi = max_total_obligations - existing_fixed_obligations
+    max_new_emi = additional_emi_capacity(monthly_reliable_income, existing_fixed_obligations, limit)
 
     if max_new_emi <= 0:
         # Existing obligations already exceed the safe threshold
@@ -277,8 +286,6 @@ def max_safe_loan_amount(
             "max_safe_principal": 0.0,
             "foir_at_this_level": round(existing_foir, 4),
         }
-
-    max_new_emi = round(max_new_emi, 2)
 
     # Back-solve for principal: P = EMI × ((1+r)^n - 1) / (r × (1+r)^n)
     if annual_interest_rate == 0:

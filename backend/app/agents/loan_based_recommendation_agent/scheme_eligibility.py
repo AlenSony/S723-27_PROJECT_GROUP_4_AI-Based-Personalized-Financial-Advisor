@@ -3,7 +3,7 @@
 from math import isfinite
 import re
 
-from .loan_affordability import MIN_COMPLETE_MONTHS, compute_emi, assess_loan_affordability
+from .loan_affordability import MIN_COMPLETE_MONTHS, estimate_emis, assess_loan_affordability
 
 
 def _nonnegative_number(value) -> float | None:
@@ -14,6 +14,26 @@ def _nonnegative_number(value) -> float | None:
     except (TypeError, ValueError, OverflowError):
         return None
     return result if isfinite(result) and result >= 0 else None
+
+
+def published_rates(scheme: dict) -> tuple[float | None, float | None]:
+    minimum = _nonnegative_number(scheme.get("interest_rate_min"))
+    maximum = _nonnegative_number(scheme.get("interest_rate_max"))
+    if minimum is not None and maximum is not None and minimum > maximum:
+        return None, None
+    return minimum, maximum
+
+
+def matches_loan_terms(scheme: dict, amount: float, months: int) -> bool:
+    for value, min_key, max_key in (
+        (amount, "loan_amount_min", "loan_amount_max"),
+        (months, "tenure_min_months", "tenure_max_months"),
+    ):
+        minimum = _nonnegative_number(scheme.get(min_key))
+        maximum = _nonnegative_number(scheme.get(max_key))
+        if (minimum is not None and value < minimum) or (maximum is not None and value > maximum):
+            return False
+    return True
 
 
 def _processing_fee_amount(scheme: dict, principal: float) -> float | None:
@@ -84,19 +104,17 @@ def affordable_schemes(schemes: list[dict], financials: dict, loan_amount: float
     caution = False
     assessed_count = 0
     for scheme in schemes:
-        bounds = [("min_income_monthly", income, True), ("loan_amount_min", loan_amount, True),
-                  ("loan_amount_max", loan_amount, False), ("tenure_min_months", tenure_months, True),
-                  ("tenure_max_months", tenure_months, False)]
-        if any((bound := number(scheme.get(key))) is not None and (value < bound if minimum else value > bound)
-               for key, value, minimum in bounds):
+        minimum_income = number(scheme.get("min_income_monthly"))
+        if minimum_income is not None and income < minimum_income:
             continue
-        rates = [number(scheme.get(key)) for key in ("interest_rate_min", "interest_rate_max")]
-        rates = [rate for rate in rates if rate is not None]
-        if not rates:
+        if not matches_loan_terms(scheme, loan_amount, tenure_months):
             continue
-        rate = max(rates)
+        minimum, maximum = published_rates(scheme)
+        rate = maximum if maximum is not None else minimum
+        if rate is None:
+            continue
         try:
-            emi = compute_emi(loan_amount, rate, tenure_months)
+            emi, emi_at_min = estimate_emis(loan_amount, tenure_months, rate, minimum)
         except (OverflowError, ZeroDivisionError):
             continue
         if not isfinite(emi) or emi <= 0:
@@ -113,15 +131,15 @@ def affordable_schemes(schemes: list[dict], financials: dict, loan_amount: float
         total_cost = repayment + fee if fee is not None else None
         if total_cost is not None and not isfinite(total_cost):
             continue
+        credit_score = number(scheme.get("min_credit_score"))
         matches.append({
             "institution": scheme.get("institution", "Unknown"), "product_name": scheme.get("product_name", "Unknown"),
-            "interest_rate": rate, "interest_rate_min": number(scheme.get("interest_rate_min")),
-            "interest_rate_max": number(scheme.get("interest_rate_max")),
-            "rate_type": scheme.get("rate_type", "floating"), "emi": emi,
+            "interest_rate": rate, "interest_rate_min": minimum, "interest_rate_max": maximum,
+            "rate_type": scheme.get("rate_type"), "emi": emi, "emi_at_min_rate": emi_at_min,
             "processing_fee": str(scheme["processing_fee"]) if scheme.get("processing_fee") is not None else None,
             "processing_fee_amount": fee,
             "processing_fee_missing": fee is None,
-            "min_credit_score": scheme.get("min_credit_score"),
+            "min_credit_score": int(credit_score) if credit_score is not None and credit_score.is_integer() else None,
             "min_income_monthly": number(scheme.get("min_income_monthly")),
             "prepayment_charges": scheme.get("prepayment_charges"),
             "repayment_before_fees": round(repayment, 2),

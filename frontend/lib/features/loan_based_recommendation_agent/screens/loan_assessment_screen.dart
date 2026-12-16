@@ -5,9 +5,13 @@ import 'package:go_router/go_router.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/utils/currency_format.dart';
 import '../providers/loan_recommendation_provider.dart';
+import '../models/loan_assessment.dart';
+import '../widgets/capacity_calculation_details.dart';
 
 class LoanAssessmentScreen extends ConsumerStatefulWidget {
-  const LoanAssessmentScreen({super.key});
+  const LoanAssessmentScreen({super.key, this.productTerms});
+
+  final Map<String, dynamic>? productTerms;
 
   @override
   ConsumerState<LoanAssessmentScreen> createState() => _LoanAssessmentScreenState();
@@ -20,6 +24,18 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
   final _tenureController = TextEditingController();
 
   Map<String, dynamic>? _lastParams;
+  RecommendedScheme? _scheme;
+
+  @override
+  void initState() {
+    super.initState();
+    final terms = widget.productTerms;
+    if (terms == null) return;
+    final scheme = _scheme = RecommendedScheme.fromJson(terms);
+    _amountController.text = terms['loan_amount']?.toString() ?? '';
+    _tenureController.text = terms['tenure_months']?.toString() ?? '';
+    _rateController.text = scheme.assessmentRate?.toString() ?? '';
+  }
 
   @override
   void dispose() {
@@ -36,6 +52,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
         _lastParams = {
           'loan_amount': double.parse(_amountController.text),
           'annual_interest_rate': double.parse(_rateController.text),
+          if (_scheme?.hasRateRange == true) 'annual_interest_rate_min': _scheme!.minRate,
           'tenure_months': int.parse(_tenureController.text),
         };
       });
@@ -61,6 +78,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         leading: IconButton(
+          tooltip: MaterialLocalizations.of(context).backButtonTooltip,
           icon: Icon(Icons.arrow_back_ios_new_rounded, size: 20, color: Colors.grey.shade700),
           onPressed: () => Navigator.of(context).pop(),
         ),
@@ -83,6 +101,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
   }
 
   Widget _buildInputForm(TextTheme textTheme) {
+    final scheme = _scheme;
     // Shared input decoration
     final inputDecoration = InputDecoration(
       filled: true,
@@ -128,11 +147,14 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
       ),
       child: Form(
         key: _formKey,
+        onChanged: () {
+          if (_lastParams != null) setState(() => _lastParams = null);
+        },
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Check Affordability',
+              scheme?.productName ?? 'Check Affordability',
               style: textTheme.titleLarge?.copyWith(
                 fontWeight: FontWeight.w800,
                 color: AppColors.textPrimaryLight,
@@ -140,8 +162,18 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
               ),
             ),
             const SizedBox(height: 8),
+            if (scheme != null) ...[
+              Text(scheme.institution, style: textTheme.titleMedium),
+              Text(scheme.rateLabel),
+            ],
             Text(
-              'Enter loan details to see if you can comfortably afford it based on your actual income and expenses.',
+              switch (scheme) {
+                null => 'Enter loan details to see if you can comfortably afford it based on your actual income and expenses.',
+                RecommendedScheme(hasRateRange: true) => 'Compare both monthly instalments. Affordability is assessed at the upper rate.',
+                RecommendedScheme(assessmentRate: null) => 'Enter an illustrative annual rate. The estimate will use your assumption.',
+                RecommendedScheme(startingRate: true) => 'The published starting rate gives a starting estimate. Your offered rate may be higher.',
+                _ => 'Check the monthly instalment against your income and expenses.',
+              },
               style: textTheme.bodyMedium?.copyWith(
                 color: AppColors.textSecondaryLight,
                 height: 1.4,
@@ -161,7 +193,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
               ),
               validator: (val) {
                 if (val == null || val.isEmpty) return 'Required';
-                if (double.tryParse(val) == null) return 'Invalid number';
+                if (double.tryParse(val)?.isFinite != true) return 'Invalid number';
                 if (double.parse(val) <= 0) return 'Must be positive';
                 return null;
               },
@@ -175,15 +207,21 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
                 Expanded(
                   child: TextFormField(
                     controller: _rateController,
+                    readOnly: scheme?.assessmentRate != null,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     style: _inputTextStyle(),
                     decoration: inputDecoration.copyWith(
-                      labelText: 'Interest Rate (% p.a.)',
+                      labelText: switch (scheme) {
+                        null => 'Interest Rate (% p.a.)',
+                        RecommendedScheme(assessmentRate: null) => 'Your illustrative rate (% p.a.)',
+                        RecommendedScheme(hasRateRange: true) => 'Upper rate (% p.a.)',
+                        _ => 'Published rate (% p.a.)',
+                      },
                       prefixIcon: _buildInputIcon(Icons.percent_rounded),
                     ),
                     validator: (val) {
                       if (val == null || val.isEmpty) return 'Required';
-                      if (double.tryParse(val) == null) return 'Invalid number';
+                      if (double.tryParse(val)?.isFinite != true) return 'Invalid number';
                       if (double.parse(val) < 0) return 'Cannot be negative';
                       return null;
                     },
@@ -266,13 +304,37 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
       data: (result) {
         if (result == null) return const SizedBox.shrink();
 
+        final emi = result.emi;
+        final estimate = switch ((emi, _scheme)) {
+          (null, _) => '',
+          (final amount?, null) => 'Your estimated EMI is ${formatINR(amount)}.',
+          (final amount?, final scheme?) =>
+            '${scheme.emiLabel}: ${scheme.formatEmi(amount, result.emiAtMinRate)}.',
+        };
+        final evidence = result.evidence;
+        final calculation = result.calculation;
+        final figures = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (_scheme?.hasRateRange == true)
+            Text('Monthly figures use the EMI at the upper published rate of ${_scheme!.maxRate}%.'),
+          _buildStatRow('Total monthly EMI', evidence?.totalMonthlyEmi, isBold: true),
+          const Text('Existing monthly EMIs + proposed EMI'),
+          _buildStatRow('Remaining additional EMI capacity', evidence?.remainingCapacity, isBold: true),
+          const Text('Current additional EMI capacity − proposed EMI'),
+          _buildStatRow('Estimated cash left after recorded outflows and the new EMI', evidence?.cashAfterLoan, isBold: true),
+          const Text('Average recorded credits − all recorded debits − proposed EMI. Recorded debits already include existing EMIs.'),
+          if ((evidence?.cashAfterLoan ?? 0) < 0)
+            const Text('Your observed cash flow would run a monthly shortfall with this loan.'),
+          if (calculation != null) CapacityCalculationDetails(calculation),
+          const SizedBox(height: 12),
+          const Text('Lender eligibility still needs a verified credit history, employment and income documents, and the lender’s product checks.'),
+        ]);
         if (result.isInsufficientData) {
-          return _buildInfoCard(
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [_buildInfoCard(
             title: 'Insufficient Data',
-            content: result.message ?? result.disclaimer,
+            content: [if (estimate.isNotEmpty) estimate, result.message ?? result.disclaimer].join('\n\n'),
             icon: Icons.info_outline_rounded,
             color: Colors.blue.shade700,
-          );
+          ), figures]);
         }
 
         final isRecommended = result.verdict == 'recommended';
@@ -300,19 +362,20 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _buildInfoCard(
-              title: title,
-              content: 'Your estimated EMI is ${formatINR(result.emi)}.\n\n'
-                  'Based on your reliable income and existing obligations, this loan is $title.',
+              title: 'Estimated affordability · $title',
+              content: estimate,
               icon: icon,
               color: priorityColor,
             ),
+            const SizedBox(height: 16),
+            figures,
             // ── Framing hint (subordinate tonal context) ──────────────
             if (result.framing != null) ...[
               const SizedBox(height: 12),
               _buildFramingHint(result.framing!),
             ],
             const SizedBox(height: 24),
-            _buildEvidenceExpansion(result.evidence!),
+            if (evidence != null) _buildEvidenceExpansion(evidence, calculation),
             const SizedBox(height: 24),
             
             // Modern Info Banner
@@ -414,19 +477,13 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
     );
   }
 
-  Widget _buildEvidenceExpansion(dynamic evidence) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
+  Widget _buildEvidenceExpansion(EvidenceOut evidence, CapacityCalculation? calculation) {
+    return Material(
+      color: Colors.white,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.02),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-        border: Border.all(color: AppColors.surfaceSubtle, width: 1.5),
+        side: BorderSide(color: AppColors.surfaceSubtle, width: 1.5),
       ),
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
@@ -435,7 +492,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
           collapsedIconColor: AppColors.textMuted,
           tilePadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
           title: const Text(
-            'Show the Numbers',
+            'Affordability test',
             style: TextStyle(
               fontWeight: FontWeight.w700, 
               fontSize: 16,
@@ -444,6 +501,11 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
           ),
           childrenPadding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
           children: [
+            if (calculation != null && evidence.cautionFoirLimit != null)
+              Text('The test divides fixed obligations plus the proposed EMI by detected income. '
+                'Up to ${(100 * calculation.targetFoir).toStringAsFixed(0)}% looks affordable. '
+                'Above that, up to ${(100 * evidence.cautionFoirLimit!).toStringAsFixed(0)}% calls for caution. '
+                'A higher ratio or a shortfall after essential expenses and obligations gives an unfavourable estimate.'),
             _buildStatRow('Reliable Monthly Income', evidence.monthlyReliableIncome),
             _buildStatRow('Existing Fixed Obligations', evidence.existingFixedObligations),
             _buildStatRow('Essential Monthly Expenses', evidence.essentialExpense),
@@ -453,7 +515,7 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
             ),
             _buildStatRow('Hypothetical New EMI', evidence.hypotheticalEmi, isBold: true),
             _buildStatRow(
-              'Disposable Income After Loan', 
+              'Income after fixed obligations, essential expenses and proposed EMI',
               evidence.disposableIncomeAfterLoan,
               isBold: true, 
               valueColor: evidence.disposableIncomeAfterLoan < 0 ? AppColors.error : const Color(0xFF27AE60),
@@ -463,14 +525,14 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
+                  Expanded(child: Text(
                     'FOIR (Fixed Obligation to Income)',
                     style: TextStyle(
                       fontSize: 14,
                       color: AppColors.textSecondaryLight,
                       fontWeight: FontWeight.w500,
                     ),
-                  ),
+                  )),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     decoration: BoxDecoration(
@@ -496,22 +558,23 @@ class _LoanAssessmentScreenState extends ConsumerState<LoanAssessmentScreen> {
     );
   }
 
-  Widget _buildStatRow(String label, double value, {bool isBold = false, Color? valueColor}) {
+  Widget _buildStatRow(String label, double? value, {bool isBold = false, Color? valueColor}) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
+          Expanded(child: Text(
             label,
             style: TextStyle(
               fontSize: 14,
               color: isBold ? AppColors.textPrimaryLight : AppColors.textSecondaryLight,
               fontWeight: isBold ? FontWeight.w700 : FontWeight.w500,
             ),
-          ),
+          )),
+          const SizedBox(width: 8),
           Text(
-            formatINR(value),
+            value == null ? 'Unavailable' : formatINR(value),
             style: TextStyle(
               fontSize: 15,
               fontWeight: isBold ? FontWeight.w800 : FontWeight.w600,

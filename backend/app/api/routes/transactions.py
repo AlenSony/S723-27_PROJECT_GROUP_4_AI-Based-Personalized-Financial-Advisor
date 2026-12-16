@@ -9,10 +9,11 @@ from app.db.mongo import get_database
 from app.db.transactions_repository import get_month_transactions, get_user_transactions
 from bson import ObjectId
 from datetime import datetime, timezone
-from app.ml.rules import _CATEGORY_TO_ROLE
+from app.ml.rules import _CATEGORY_TO_ROLE, get_financial_role
 from pydantic import BaseModel, Field
 
 from app.ml.categorizer import ExpenseCategorizer
+from app.ml.financial_planning import is_loan_income
 from app.ml.upi_review import UPI_MARKER, review_upi_payee
 
 router = APIRouter(prefix="/transactions", tags=["transactions"])
@@ -81,6 +82,7 @@ async def transaction_categories(current_user: UserOut = Depends(get_current_use
 @router.get('')
 async def list_transactions(current_user: UserOut = Depends(get_current_user),
                             category: str | None = Query(None, max_length=200),
+                            loan_evidence: bool = False,
                             month: str | None = Query(None, pattern=_MONTH_PATTERN),
                             offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100)):
     """Paginated category drill-down, scoped to the same ledger as category totals."""
@@ -89,8 +91,29 @@ async def list_transactions(current_user: UserOut = Depends(get_current_user),
         rows = [row for row in rows if _transaction_category(row) == category]
     rows.sort(key=lambda r: (str(r.get('date') or ''), str(r.get('transaction_id') or '')), reverse=True)
     fields = ('transaction_id', 'date', 'description', 'amount', 'is_expense', 'account_id', 'needs_review')
-    return {'transactions': [{**{k: row.get(k) for k in fields}, 'category': _transaction_category(row)}
-                             for row in rows[offset:offset + limit]], 'total': len(rows)}
+    transactions = []
+    for row in rows[offset:offset + limit]:
+        entry = {**{k: row.get(k) for k in fields}, 'category': _transaction_category(row)}
+        if loan_evidence:
+            if row.get('is_internal_transfer') or row.get('category') == 'Own Account Transfer':
+                role = 'Between your own accounts'
+            elif is_loan_income(row):
+                role = 'Detected monthly income'
+            elif row.get('category') == 'Loan/EMI' and row.get('is_expense'):
+                role = 'Existing EMI and recorded debit'
+            elif get_financial_role(entry['category']) == 'Essential' and row.get('category') != 'Loan/EMI':
+                role = 'Essential expense' if row.get('is_expense') else 'Essential expense refund'
+            elif get_financial_role(entry['category']) == 'Savings':
+                role = 'Savings or investment'
+            else:
+                role = 'Recorded debit' if row.get('is_expense') else 'Other recorded credit'
+            entry.update(loan_role=role, imported_category=row.get('imported_category'),
+                         manual_category=row.get('manual_category'))
+        transactions.append(entry)
+    result = {'transactions': transactions, 'total': len(rows)}
+    if loan_evidence:
+        result['categories'] = sorted(_CATEGORY_TO_ROLE)
+    return result
 
 
 @router.post("/categorize", response_model=CategorizeResponse)

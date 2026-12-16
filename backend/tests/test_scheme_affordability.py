@@ -127,6 +127,33 @@ async def test_api_catalog_and_direct_chat_tool_share_affordability_gate(client,
 
 
 @pytest.mark.anyio
+async def test_personal_loan_with_unpublished_credit_score(
+    client, auth_headers, registered_user, mongo_db, recent_complete_months,
+):
+    owner = ObjectId(registered_user[0]["id"])
+    await mongo_db.monthly_summaries.insert_many([
+        {"user_id": owner, "month": month, "is_partial_month": False,
+         "total_income": 100000, "total_recurring_obligation": 0, "total_essential": 10000,
+         "loan_reliable_income": 100000, "loan_fixed_obligations": 0, "loan_essential_expense": 10000}
+        for month in recent_complete_months[-3:]
+    ])
+    await mongo_db.loan_schemes.insert_many([
+        scheme(product_name="Unpublished score", min_credit_score="not specified"),
+        scheme(product_name="Published score", min_credit_score=700),
+    ])
+    origin = "http://localhost:51342"
+    response = client.get(
+        "/loan-recommendation/all-schemes?loan_type=personal&loan_amount=200000&tenure_months=36",
+        headers={**auth_headers, "Origin": origin},
+    )
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == origin
+    assert {s["product_name"]: s["min_credit_score"] for s in response.json()["schemes"]} == {
+        "Unpublished score": None, "Published score": 700,
+    }
+
+
+@pytest.mark.anyio
 async def test_insufficient_history_and_catalog_missing_terms_do_not_recommend(client, auth_headers, registered_user, mongo_db, monkeypatch):
     await mongo_db.loan_schemes.insert_one(scheme())
     def forbidden(**kwargs):

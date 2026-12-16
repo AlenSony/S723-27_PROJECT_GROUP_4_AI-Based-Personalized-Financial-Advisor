@@ -12,7 +12,7 @@ Tests cover:
 8. Regression: existing bank statement parser tests still pass
 
 Synthetic PDFs are generated using reportlab (for text-layer PDFs) and
-PyMuPDF/fitz (for image-only PDFs) — no external test fixture files needed.
+PyMuPDF (for image-only PDFs) — no external test fixture files needed.
 """
 import csv
 import io
@@ -38,10 +38,10 @@ except ImportError:
     HAS_REPORTLAB = False
 
 try:
-    import fitz
-    HAS_FITZ = True
+    import pymupdf
+    HAS_PYMUPDF = True
 except ImportError:
-    HAS_FITZ = False
+    HAS_PYMUPDF = False
 
 # ── Module under test ────────────────────────────────────────────────────
 from app.parsing.layout_parser import (
@@ -225,15 +225,15 @@ def scanned_pdf(tmp_dir):
     Creates a page with rendered text as an image (rasterized), so the
     text layer is empty and OCR is required.
     """
-    if not HAS_FITZ:
-        pytest.skip("PyMuPDF (fitz) not installed")
+    if not HAS_PYMUPDF:
+        pytest.skip("PyMuPDF not installed")
 
     pdf_path = os.path.join(tmp_dir, "scanned.pdf")
 
     # Create a PDF with text, then rasterize it to create image-only PDF
     # Step 1: Create a text PDF
     text_pdf_path = os.path.join(tmp_dir, "text_source.pdf")
-    doc = fitz.open()
+    doc = pymupdf.open()
     page = doc.new_page(width=612, height=792)
 
     # Draw some table-like text
@@ -253,16 +253,16 @@ def scanned_pdf(tmp_dir):
     doc.close()
 
     # Step 2: Rasterize to image and create image-only PDF
-    doc = fitz.open(text_pdf_path)
+    doc = pymupdf.open(text_pdf_path)
     page = doc[0]
     pix = page.get_pixmap(dpi=200)
     img_data = pix.tobytes("png")
     doc.close()
 
     # Step 3: Create PDF with only the image (no text layer)
-    img_doc = fitz.open()
+    img_doc = pymupdf.open()
     img_page = img_doc.new_page(width=612, height=792)
-    img_rect = fitz.Rect(0, 0, 612, 792)
+    img_rect = pymupdf.Rect(0, 0, 612, 792)
     img_page.insert_image(img_rect, stream=img_data)
     img_doc.save(pdf_path)
     img_doc.close()
@@ -280,12 +280,12 @@ def image_test_pdf(tmp_dir):
     - Small 50x50 image at top of page (logo region) → decorative
     - Large 400x300 image in middle of page → content
     """
-    if not HAS_FITZ:
-        pytest.skip("PyMuPDF (fitz) not installed")
+    if not HAS_PYMUPDF:
+        pytest.skip("PyMuPDF not installed")
 
     pdf_path = os.path.join(tmp_dir, "images.pdf")
 
-    doc = fitz.open()
+    doc = pymupdf.open()
     page = doc.new_page(width=612, height=792)
 
     # Add enough text to avoid OCR routing (need > MIN_TEXT_DENSITY chars)
@@ -295,15 +295,15 @@ def image_test_pdf(tmp_dir):
 
     # Create a small 50x50 red image (logo in header area)
     # Note: Pixmap with alpha=1 requires RGBA color tuple (4 values)
-    small_pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 50, 50), 1)
-    small_pix.set_rect(fitz.IRect(0, 0, 50, 50), (255, 0, 0, 255))
-    small_rect = fitz.Rect(500, 10, 550, 60)  # Top-right corner (decorative position)
+    small_pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 50, 50), 1)
+    small_pix.set_rect(pymupdf.IRect(0, 0, 50, 50), (255, 0, 0, 255))
+    small_rect = pymupdf.Rect(500, 10, 550, 60)  # Top-right corner (decorative position)
     page.insert_image(small_rect, pixmap=small_pix)
 
     # Create a large 400x300 green image (content area chart)
-    large_pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 400, 300), 1)
-    large_pix.set_rect(fitz.IRect(0, 0, 400, 300), (0, 128, 0, 255))
-    large_rect = fitz.Rect(100, 300, 500, 600)  # Mid-page (content position)
+    large_pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 400, 300), 1)
+    large_pix.set_rect(pymupdf.IRect(0, 0, 400, 300), (0, 128, 0, 255))
+    large_rect = pymupdf.Rect(100, 300, 500, 600)  # Mid-page (content position)
     page.insert_image(large_rect, pixmap=large_pix)
 
     doc.save(pdf_path)
@@ -315,11 +315,11 @@ def image_test_pdf(tmp_dir):
 @pytest.fixture
 def page_number_pdf(tmp_dir):
     """Generate a multi-page PDF with various page number formats."""
-    if not HAS_FITZ:
-        pytest.skip("PyMuPDF (fitz) not installed")
+    if not HAS_PYMUPDF:
+        pytest.skip("PyMuPDF not installed")
 
     pdf_path = os.path.join(tmp_dir, "page_numbers.pdf")
-    doc = fitz.open()
+    doc = pymupdf.open()
 
     # Each page needs enough text to avoid being classified as scanned
     # (must exceed MIN_TEXT_DENSITY = 50 characters)
@@ -329,7 +329,7 @@ def page_number_pdf(tmp_dir):
         "density check requires at least fifty characters on the page."
     )
 
-    # In fitz, y=0 is the TOP of the page.  Footer is near y=780 (bottom).
+    # In PyMuPDF, y=0 is the TOP of the page.  Footer is near y=780 (bottom).
     # Page height is 792, so footer at y=780 is within the bottom 8% margin.
     footer_y = 780
 
@@ -646,7 +646,7 @@ class TestMixedDocumentPDF:
 # ═════════════════════════════════════════════════════════════════════════════
 
 
-@pytest.mark.skipif(not HAS_FITZ, reason="PyMuPDF not installed")
+@pytest.mark.skipif(not HAS_PYMUPDF, reason="PyMuPDF not installed")
 class TestScannedPDF:
     """Test OCR path activation for scanned PDFs."""
 
@@ -700,7 +700,7 @@ class TestScannedPDF:
 # ═════════════════════════════════════════════════════════════════════════════
 
 
-@pytest.mark.skipif(not HAS_FITZ, reason="PyMuPDF not installed")
+@pytest.mark.skipif(not HAS_PYMUPDF, reason="PyMuPDF not installed")
 class TestImageClassification:
     """Test decorative vs. content image classification."""
 
@@ -742,7 +742,7 @@ class TestImageClassification:
 # ═════════════════════════════════════════════════════════════════════════════
 
 
-@pytest.mark.skipif(not HAS_FITZ, reason="PyMuPDF not installed")
+@pytest.mark.skipif(not HAS_PYMUPDF, reason="PyMuPDF not installed")
 class TestPageNumberExtraction:
     """Test page number extraction from various formats."""
 
@@ -895,7 +895,7 @@ class TestErrorHandling:
         assert doc.page_count == 0
         assert doc.pages == []
 
-    @pytest.mark.skipif(not HAS_FITZ, reason="PyMuPDF not installed")
+    @pytest.mark.skipif(not HAS_PYMUPDF, reason="PyMuPDF not installed")
     def test_corrupt_pdf_handled_gracefully(self, tmp_dir):
         """A corrupt PDF should not raise, just return empty/error doc."""
         corrupt_path = os.path.join(tmp_dir, "corrupt.pdf")

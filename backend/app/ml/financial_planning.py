@@ -26,7 +26,16 @@ logger = logging.getLogger(__name__)
 
 LOAN_SUMMARY_FIELDS = (
     "loan_reliable_income", "loan_fixed_obligations", "loan_essential_expense",
+    "loan_existing_emi", "recorded_credits", "recorded_debits",
+    "own_transfer_debits", "own_transfer_credits", "spending_debits",
 )
+
+
+def is_loan_income(txn: dict) -> bool:
+    return (not txn.get("is_expense", True)
+            and txn.get("category") in {"Salary/Income", "Recurring Income"}
+            and (txn.get("manual_category") == txn["category"]
+                 or txn.get("source") in {"rule", "user_correction"}))
 
 # BUCKET_MAP removed in favor of single-source-of-truth get_financial_role() in rules.py
 
@@ -206,21 +215,28 @@ def compute_monthly_summary(
         total_unclassified = 0.0
         loan_reliable_income = 0.0
         existing_emi = 0.0
+        recorded_credits = recorded_debits = 0.0
+        own_transfer_credits = own_transfer_debits = 0.0
         essential_excluding_emi = 0.0
 
         for txn in month_txns:
             bucket = bucket_for_transaction(txn, transfer_labels)
             amount = abs(txn.get("amount", 0))
             is_expense = txn.get("is_expense", True)
+            if is_expense:
+                recorded_debits += amount
+                if bucket == "Internal Transfer":
+                    own_transfer_debits += amount
+            else:
+                recorded_credits += amount
+                if bucket == "Internal Transfer":
+                    own_transfer_credits += amount
 
             if bucket == "Income":
                 # Only count credit-side for income.
                 if not is_expense:
                     total_income += amount
-                    if txn.get("category") in {"Salary/Income", "Recurring Income"} and (
-                        txn.get("manual_category") == txn.get("category")
-                        or txn.get("source") in {"rule", "user_correction"}
-                    ):
+                    if is_loan_income(txn):
                         loan_reliable_income += amount
             elif bucket == "Recurring Income (Transfer)":
                 # Transfer-based income: credit-side only.
@@ -310,6 +326,12 @@ def compute_monthly_summary(
             "is_partial_month": month_key in partial_months,
             "total_income": round(total_income, 2),
             "loan_reliable_income": round(loan_reliable_income, 2),
+            "loan_existing_emi": round(existing_emi, 2),
+            "recorded_credits": round(recorded_credits, 2),
+            "recorded_debits": round(recorded_debits, 2),
+            "own_transfer_credits": round(own_transfer_credits, 2),
+            "own_transfer_debits": round(own_transfer_debits, 2),
+            "spending_debits": round(recorded_debits - own_transfer_debits - total_savings_debit, 2),
             "loan_fixed_obligations": round(existing_emi + total_recurring_obligation, 2),
             "loan_essential_expense": round(max(essential_excluding_emi, 0.0), 2),
             "total_savings": round(total_savings, 2),

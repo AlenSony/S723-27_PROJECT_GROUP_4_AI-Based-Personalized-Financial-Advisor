@@ -8,7 +8,9 @@ import re
 def detect_own_transfers(transactions):
     groups = defaultdict(list)
     for txn in transactions:
-        if txn.get('manual_category') or txn.get('category') != 'Transfer':
+        if txn.get('manual_category') and txn['manual_category'] != 'Own Account Transfer':
+            continue
+        if (txn.get('manual_category') or txn.get('category')) not in {'Transfer', 'Own Account Transfer'}:
             continue
         account = txn.get('account_id')
         if not account or account == 'default' or not isinstance(txn.get('is_expense'), bool):
@@ -42,6 +44,7 @@ def detect_own_transfers(transactions):
 
 def apply_review_fields(txn):
     """Apply persisted user decisions without changing transaction identity."""
+    txn.setdefault('imported_category', txn.get('category'))
     if txn.get('manual_category'):
         from app.ml.rules import get_financial_role, get_spend_type
         txn['category'] = txn['manual_category']
@@ -50,7 +53,7 @@ def apply_review_fields(txn):
         txn['source'] = 'user_correction'
         txn['confidence'] = 1.0
         txn['trust_tier'] = 'full_weight'
-    txn['is_internal_transfer'] = txn.get('manual_category') == 'Own Account Transfer' or (
+    txn['is_internal_transfer'] = txn.get('category') == 'Own Account Transfer' or (
         not txn.get('manual_category') and bool(txn.get('matched_transfer_id')))
     txn['needs_review'] = txn.get('category') in {'Transfer', 'Uncategorized'} and not txn['is_internal_transfer']
     if txn['is_internal_transfer']:

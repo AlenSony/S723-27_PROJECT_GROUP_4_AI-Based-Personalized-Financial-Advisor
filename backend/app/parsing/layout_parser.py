@@ -8,7 +8,7 @@ document-specific extractor (bank statements, investment statements,
 insurance schedules, etc.) can consume.
 
 **Library choice justification**:
-- **PyMuPDF (fitz)** is used for text/font-metadata extraction and image
+- **PyMuPDF** is used for text/font-metadata extraction and image
   extraction because it exposes per-span font size, font weight (bold),
   and character-level bounding boxes far more reliably than pdfplumber's
   ``chars`` list.  pdfplumber sometimes loses font-weight information on
@@ -35,9 +35,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 try:
-    import fitz  # PyMuPDF
+    import pymupdf
 except ImportError:
-    fitz = None  # PyMuPDF optional at startup
+    pymupdf = None  # PyMuPDF optional at startup
 
 logger = logging.getLogger(__name__)
 
@@ -367,13 +367,13 @@ class _TextSpan:
     line_idx: int = 0
 
 
-def _extract_text_spans(fitz_page: fitz.Page) -> list[_TextSpan]:
+def _extract_text_spans(fitz_page: pymupdf.Page) -> list[_TextSpan]:
     """Extract all text spans from a PyMuPDF page with font metadata.
 
     Returns spans sorted in reading order (top-to-bottom, left-to-right).
     """
     spans: list[_TextSpan] = []
-    text_dict = fitz_page.get_text("dict", flags=fitz.TEXT_PRESERVE_WHITESPACE)
+    text_dict = fitz_page.get_text("dict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE)
 
     for block_idx, block in enumerate(text_dict.get("blocks", [])):
         if block.get("type") != 0:  # type 0 = text block
@@ -386,7 +386,7 @@ def _extract_text_spans(fitz_page: fitz.Page) -> list[_TextSpan]:
                 font_size = span.get("size", 0.0)
                 font_name = span.get("font", "").lower()
                 flags = span.get("flags", 0)
-                # Bit 4 (value 16) = bold in fitz span flags
+                # Bit 4 (value 16) = bold in PyMuPDF span flags
                 is_bold = bool(flags & (1 << 4)) or "bold" in font_name
                 bbox = tuple(span.get("bbox", (0, 0, 0, 0)))
                 spans.append(_TextSpan(
@@ -852,7 +852,7 @@ def _merge_continuation_tables(
 # ═════════════════════════════════════════════════════════════════════════════
 
 def _extract_images(
-    fitz_page: fitz.Page,
+    fitz_page: pymupdf.Page,
     page_index: int,
     page_height: float,
     image_output_dir: str | None = None,
@@ -901,9 +901,9 @@ def _extract_images(
             # Save non-decorative content images if output dir specified
             if image_output_dir and not is_decorative:
                 try:
-                    pix = fitz.Pixmap(doc, xref)
+                    pix = pymupdf.Pixmap(doc, xref)
                     if pix.n > 4:  # CMYK or other
-                        pix = fitz.Pixmap(fitz.csRGB, pix)
+                        pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
                     img_filename = f"page{page_index}_img{img_idx}.png"
                     img_path = os.path.join(image_output_dir, img_filename)
                     pix.save(img_path)
@@ -927,14 +927,14 @@ def _extract_images(
 # OCR fallback
 # ═════════════════════════════════════════════════════════════════════════════
 
-def _is_scanned_page(fitz_page: fitz.Page) -> bool:
+def _is_scanned_page(fitz_page: pymupdf.Page) -> bool:
     """Check if a page has insufficient text layer (needs OCR)."""
     text = fitz_page.get_text("text") or ""
     return len(text.strip()) < MIN_TEXT_DENSITY
 
 
 def _ocr_page(
-    fitz_page: fitz.Page,
+    fitz_page: pymupdf.Page,
     page_index: int,
     dpi: int = OCR_DEFAULT_DPI,
 ) -> tuple[list[ContentBlock], float]:
@@ -1186,7 +1186,7 @@ def _ocr_to_text_blocks(
 # ═════════════════════════════════════════════════════════════════════════════
 
 def _extract_page_number(
-    fitz_page: fitz.Page,
+    fitz_page: pymupdf.Page,
     page_height: float,
 ) -> int | None:
     """Search header/footer regions for a printed page number.
@@ -1197,11 +1197,11 @@ def _extract_page_number(
     margin = page_height * PAGE_NUMBER_SEARCH_MARGIN
 
     # Extract text from header region (top margin)
-    header_rect = fitz.Rect(0, 0, fitz_page.rect.width, margin)
+    header_rect = pymupdf.Rect(0, 0, fitz_page.rect.width, margin)
     header_text = fitz_page.get_text("text", clip=header_rect).strip()
 
     # Extract text from footer region (bottom margin)
-    footer_rect = fitz.Rect(0, page_height - margin, fitz_page.rect.width, page_height)
+    footer_rect = pymupdf.Rect(0, page_height - margin, fitz_page.rect.width, page_height)
     footer_text = fitz_page.get_text("text", clip=footer_rect).strip()
 
     combined_text = f"{header_text}\n{footer_text}"
@@ -1308,12 +1308,12 @@ def parse_document(
 
     # Open PDF with PyMuPDF
     try:
-        fitz_doc = fitz.open(pdf_path)
+        fitz_doc = pymupdf.open(pdf_path)
     except Exception as e:
         # Try with password
         if password:
             try:
-                fitz_doc = fitz.open(pdf_path)
+                fitz_doc = pymupdf.open(pdf_path)
                 fitz_doc.authenticate(password)
             except Exception as e2:
                 logger.error("Cannot open PDF %s: %s", pdf_path, e2)
@@ -1405,7 +1405,7 @@ def parse_document(
 
 
 def _process_single_page(
-    fitz_doc: fitz.Document,
+    fitz_doc: pymupdf.Document,
     pdf_bytes: io.BytesIO,
     page_index: int,
     table_settings: dict | None,

@@ -98,9 +98,9 @@ class StatementParser:
         # Get bank-specific table settings for the layout parser
         # We need a preliminary text extraction for bank detection,
         # then pass tuned settings to parse_document().
-        import fitz as _fitz
+        import pymupdf
         try:
-            _doc = _fitz.open(self.pdf_path)
+            _doc = pymupdf.open(self.pdf_path)
             if _doc.is_encrypted and self.password:
                 _doc.authenticate(self.password)
             first_page_text = _doc[0].get_text("text") if len(_doc) > 0 else ""

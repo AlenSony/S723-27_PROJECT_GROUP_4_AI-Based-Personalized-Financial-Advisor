@@ -152,9 +152,17 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const StatementUploadScreen(),
       ),
       GoRoute(
+        path: '/loan-statement/:month',
+        builder: (context, state) => CategoryTransactionsScreen(
+          month: state.pathParameters['month']!,
+        ),
+      ),
+      GoRoute(
         path: '/loan-assessment',
         name: 'loanAssessment',
-        builder: (context, state) => const LoanAssessmentScreen(),
+        builder: (context, state) => LoanAssessmentScreen(
+          productTerms: state.extra as Map<String, dynamic>?,
+        ),
       ),
       GoRoute(
         path: '/financial-summary',

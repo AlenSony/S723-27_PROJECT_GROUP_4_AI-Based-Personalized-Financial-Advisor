@@ -20,6 +20,12 @@ def test_unique_reference_pair_across_months():
     assert detect_own_transfers(pair()) == {'a': 'b', 'b': 'a'}
 
 
+def test_confirming_a_misclassified_own_transfer_matches_its_other_leg():
+    rows = pair()
+    rows[0].update(category="Loan/EMI", manual_category="Own Account Transfer")
+    assert detect_own_transfers(rows) == {'a': 'b', 'b': 'a'}
+
+
 @pytest.mark.parametrize('change', [dict(account_id='savings'), dict(account_id='default'),
     dict(user_id='other'), dict(amount=1499), dict(date='2026-10-10'),
     dict(description='UPI someone'), dict(is_expense=True), dict(manual_category='Rent')])

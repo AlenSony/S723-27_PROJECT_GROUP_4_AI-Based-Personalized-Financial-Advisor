@@ -142,6 +142,10 @@ class TestWithData:
         assert "essential_expense" in ev
         assert "foir" in ev
         assert "disposable_income_after_loan" in ev
+        # Legacy summaries have obligations but no itemized EMI or observed debit totals.
+        assert ev["total_monthly_emi"] is None
+        assert ev["cash_after_recorded_outflows_and_emi"] is None
+        assert ev["remaining_additional_capacity"] == round(18000 - resp.json()["emi"], 2)
 
     def test_capacity_returns_scenarios(self, client, user_with_data):
         """GET /capacity returns illustrative scenarios."""
@@ -415,3 +419,110 @@ async def test_legacy_months_use_confirmed_income_and_count_emis_once(
     assert evidence["essential_expense"] == 20_000
     assert result["disposable_income_after_loan"] == 27_000
     assert result["foir"] == pytest.approx(13_000 / 60_000, abs=0.0001)
+
+
+@pytest.mark.anyio
+async def test_salaried_statement_capacity_cash_and_user_corrections(
+    client, auth_headers, registered_user, mongo_db, recent_complete_months,
+):
+    from bson import ObjectId
+    from app.db.monthly_summaries_repository import recompute_monthly_summaries
+
+    owner = ObjectId(registered_user[0]["id"])
+    months = recent_complete_months[-3:]
+    # First and last ledger months are partial. Only the three interior months count.
+    for month in [recent_complete_months[0], *months, datetime.now().strftime("%Y-%m")]:
+        for label, category, amount, debit in (
+            ("Payroll", "Salary/Income", 75000, False),
+            ("Instalment", "Loan/EMI", 4500, True),
+            ("Groceries", "Groceries", 20000, True),
+            ("To savings", "Own Account Transfer", 10000, True),
+        ):
+            await mongo_db.transactions.insert_one({
+                "_id": f"{month}-{label}", "user_id": owner, "date": f"{month}-05",
+                "description": label, "category": category, "amount": amount,
+                "source": "rule", "is_expense": debit,
+                "manual_category": category if label == "To savings" else None,
+            })
+    await recompute_monthly_summaries(owner, set(months))
+    def assess():
+        response = client.post("/loan-recommendation/assess", headers=auth_headers, json={
+            "loan_amount": 200000, "annual_interest_rate": 10, "tenure_months": 36,
+        })
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    capacity = client.get("/loan-recommendation/capacity", headers=auth_headers).json()
+    result = assess()
+    calc = capacity["calculation"]
+    assert result["calculation"] == calc
+    assert calc["months"] == months
+    assert (calc["income"], calc["existing_emi"], calc["essential_expense"]) == (75000, 4500, 20000)
+    assert (calc["recorded_credits"], calc["recorded_debits"], calc["own_transfer_debits"]) == (75000, 34500, 10000)
+    assert calc["spending_debits"] == 24500
+    assert calc["additional_capacity"] == capacity["scenarios"][0]["max_safe_emi"] == 25500
+    assert result["verdict"] == "recommended"
+    assert result["evidence"]["total_monthly_emi"] == 10953.44
+    assert result["evidence"]["remaining_additional_capacity"] == 19046.56
+    assert result["evidence"]["cash_after_recorded_outflows_and_emi"] == 34046.56
+
+    month = months[-1]
+    review = client.get("/transactions", params={"month": month, "loan_evidence": True}, headers=auth_headers).json()
+    roles = {r["description"]: r["loan_role"] for r in review["transactions"]}
+    assert roles["Payroll"] == "Detected monthly income"
+    assert roles["To savings"] == "Between your own accounts"
+    for label, corrected in (("Payroll", "Own Account Transfer"), ("Instalment", "Groceries"), ("To savings", "Loan/EMI")):
+        response = client.post("/transactions/categorize/correct", headers=auth_headers, json={
+            "transaction_id": f"{month}-{label}", "corrected_category": corrected,
+        })
+        assert response.status_code == 200, response.text
+    original = await mongo_db.transactions.find_one({"_id": f"{month}-Payroll"})
+    assert (original["category"], original["manual_category"], original["amount"]) == ("Salary/Income", "Own Account Transfer", 75000)
+    updated = assess()
+    assert updated["calculation"]["income"] == 50000
+    assert updated["calculation"]["existing_emi"] == 6333.33
+    assert updated["calculation"]["own_transfer_debits"] == 6666.67
+    assert updated["calculation"]["additional_capacity"] == 13666.67
+    assert updated["evidence"]["total_monthly_emi"] == 12786.77
+    assert updated["evidence"]["cash_after_recorded_outflows_and_emi"] == 34046.56
+
+
+@pytest.mark.anyio
+async def test_card_and_assessment_quote_the_same_instalments(client, user_with_data, mongo_db):
+    def scheme(**fields):
+        return {"institution": "Test Bank", "loan_type": "personal", **fields}
+
+    await mongo_db.loan_schemes.insert_many([
+        scheme(product_name="Fixed", interest_rate_min=10, interest_rate_max=10),
+        scheme(product_name="Range", interest_rate_min=10, interest_rate_max=12),
+        scheme(product_name="Starting", interest_rate_min=10, interest_rate_max=None),
+        scheme(product_name="Ceiling", interest_rate_min=None, interest_rate_max=12),
+        scheme(product_name="Unpublished", interest_rate_min=None, interest_rate_max=None),
+        scheme(product_name="Short term only", interest_rate_min=10, tenure_max_months=24),
+        scheme(product_name="Large loans only", interest_rate_min=10, loan_amount_min=500000),
+    ])
+    path = "/loan-recommendation"
+    terms = {"loan_amount": 200000, "tenure_months": 36}
+    catalogue = client.get(f"{path}/catalogue", params={**terms, "loan_type": "personal"}, headers=user_with_data)
+    assert catalogue.status_code == 200
+    cards = {s["product_name"]: s for s in catalogue.json()["schemes"]}
+    assert cards["Unpublished"].get("emi") is None
+    bounds = {s["product_name"]: (s["interest_rate_min"], s["interest_rate_max"])
+              for s in catalogue.json()["schemes"]}
+    assert bounds == {"Fixed": (10, 10), "Range": (10, 12), "Starting": (10, None),
+                      "Ceiling": (None, 12), "Unpublished": (None, None)}
+    listing = client.get(f"{path}/all-schemes", params={**terms, "loan_type": "personal"}, headers=user_with_data)
+    assert listing.status_code == 200
+    offers = {s["product_name"]: s for s in listing.json()["schemes"]}
+    assert set(offers) == {"Fixed", "Range", "Starting", "Ceiling"}
+    for name, offer in offers.items():
+        params = {**terms, "annual_interest_rate": offer["interest_rate"]}
+        if name == "Range":
+            params["annual_interest_rate_min"] = 10
+        assessment = client.post(f"{path}/assess", json=params, headers=user_with_data)
+        assert assessment.status_code == 200
+        result = assessment.json()
+        assert cards[name]["emi"] == result["emi"]
+        assert cards[name]["emi_at_min_rate"] == result["emi_at_min_rate"]
+        assert result["emi"] == offer["emi"] == (6642.86 if name in {"Range", "Ceiling"} else 6453.44)
+        assert result["emi_at_min_rate"] == offer["emi_at_min_rate"] == (6453.44 if name == "Range" else None)

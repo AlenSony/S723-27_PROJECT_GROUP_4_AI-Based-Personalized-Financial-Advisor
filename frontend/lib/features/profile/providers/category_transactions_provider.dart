@@ -18,13 +18,16 @@ final monthlyCategoriesProvider = FutureProvider.autoDispose
       ).toString());
 });
 
-typedef CategoryPage = ({String category, int offset, String? month});
+typedef CategoryPage = ({String? category, int offset, String? month});
 final categoryTransactionsProvider = FutureProvider.autoDispose
     .family<Map<String, dynamic>, CategoryPage>((ref, page) async {
   final version = ref.watch(financialDataVersionProvider);
   if (version.token == null) return {'transactions': [], 'total': 0};
   final uri = Uri(path: '/transactions', queryParameters: {
-    'category': page.category,
+    if (page.category != null)
+      'category': page.category!
+    else
+      'loan_evidence': 'true',
     if (page.month != null) 'month': page.month!,
     'offset': '${page.offset}',
     'limit': '50',

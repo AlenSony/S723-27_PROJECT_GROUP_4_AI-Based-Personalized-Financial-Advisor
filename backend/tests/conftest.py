@@ -16,17 +16,10 @@ import io
 import os
 from pathlib import Path
 import sys
-from unittest.mock import MagicMock
 
 _BACKEND_DIR = str(Path(__file__).resolve().parents[1])
 if _BACKEND_DIR not in sys.path:
     sys.path.insert(0, _BACKEND_DIR)
-
-if "fitz" not in sys.modules:
-    try:
-        import fitz
-    except ImportError:
-        sys.modules["fitz"] = MagicMock()
 
 import pytest
 
