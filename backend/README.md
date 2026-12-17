@@ -10,6 +10,36 @@ This is the backend API for the AI-Based Personalized Financial Advisor applicat
 - **Loan Affordability**: Deterministic FOIR-based loan assessment
 - **AI Chat**: LLM-powered assistant with conversation history
 
+## Transaction categorizer
+
+From `backend/` with the Python environment active, run
+
+```bash
+python app/ml/data/generate_sample_data.py
+python app/ml/train/train_categorizer.py --evaluate-only
+python app/ml/train/train_categorizer.py
+```
+
+The first command regenerates the checked-in synthetic CSV with a fixed seed.
+The second runs both evaluations without changing the installed model. The last
+command runs the evaluations, fits on all training rows and replaces the local
+`app/ml/artifacts/categorizer_model.joblib`. This file is ignored by Git.
+On a fresh checkout, only the last command is needed. Restart running backend
+workers to reload a previously cached model.
+
+Five-fold validation keeps each merchant family, brand's aliases, peer payee
+or bank template together. The model learns from normalized descriptions only.
+The separate hand-written cases in `app/ml/data/categorizer_holdout.csv` are
+used for development checks and excluded from fitting. Both datasets are
+synthetic, so the scores do not estimate accuracy on customer statements.
+
+Top-1 accuracy scores every ML guess. Macro F1 gives each category equal
+weight. Automatic coverage measures the share assigned by rules or confident
+ML predictions, excluding `Transfer` and `Uncategorized`. Precision measures
+how often those assignments are correct. The report also counts ambiguous
+payments assigned a specific category. These checks run before any LLM,
+transaction-history or personalized correction logic.
+
 ## Loan Recommendation System
 
 The application uses a **FOIR (Fixed Obligation to Income Ratio)** based loan affordability system. 
