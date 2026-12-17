@@ -9,6 +9,8 @@ empty string is preferred over returning a noisy or unreliable ID.
 import re
 import logging
 
+from ..upi import parse_compact_upi
+
 logger = logging.getLogger(__name__)
 
 # ── UPI VPA pattern ──────────────────────────────────────────────────────────
@@ -71,6 +73,9 @@ def extract_payee_id(description: str) -> str:
         return ""
 
     text = str(description)
+    if payment := parse_compact_upi(text):
+        # A trailing reference or an address in the memo is not the payee.
+        return payment.handle or ""
 
     # 1. UPI VPA — most specific and stable
     vpa_match = _UPI_VPA_PATTERN.search(text)

@@ -2,8 +2,8 @@
 
 import re
 
+from .upi import HANDLE, UPI_MARKER, parse_compact_upi
 
-UPI_MARKER = re.compile(r"\bupi\b", re.IGNORECASE)
 _DEBIT_MEMO = re.compile(
     r"\bupi\s*/\s*dr\s*/\s*\d+\s*/[^/]*/[^/]*/[^/]*/(?P<memo>[^/]+)",
     re.IGNORECASE,
@@ -12,11 +12,10 @@ _BANK_SUFFIX = re.compile(r"\s+\d{5,}\s+at\s+.*$", re.IGNORECASE)
 _SLASH_PAYEE = re.compile(
     r"\bupi\s*/\s*(?:dr|cr|p2[apm])\s*/\s*\d+\s*/(?P<fields>.*)", re.I | re.S
 )
-_HANDLE = r"[a-z0-9][a-z0-9._+\-]*@[a-z][a-z0-9]{1,}"
-_UPI_HANDLE = re.compile(_HANDLE, re.I | re.ASCII)
-_INLINE_HANDLE = re.compile(rf"(?<![\w@.+-])({_HANDLE})(?![\w@.-])", re.I | re.ASCII)
+_UPI_HANDLE = re.compile(HANDLE, re.I | re.ASCII)
+_INLINE_HANDLE = re.compile(rf"(?<![\w@.+-])({HANDLE})(?![\w@.-])", re.I | re.ASCII)
 _DASH_PAYEE = re.compile(
-    rf"\bupi\s*-\s*(?:\d+\s*-\s*)?([^-@/]+?)\s*-\s*({_HANDLE})(?=\s*(?:-|/|$))",
+    rf"\bupi\s*-\s*(?:\d+\s*-\s*)?([^-@/]+?)\s*-\s*({HANDLE})(?=\s*(?:-|/|$))",
     re.I | re.ASCII,
 )
 _MISSING = {"na", "n a", "nil", "null", "none", "upi", "paid", "payment", "transfer", "unknown"}
@@ -41,11 +40,16 @@ def upi_memo_categories(memo: str) -> list[str]:
 
 
 def extract_upi_debit_memo(description: str) -> str | None:
-    """Read the memo field from UPI/DR/reference/payee/bank/handle/memo."""
-    match = _DEBIT_MEMO.search(description)
-    if not match:
+    """Only accept a purpose from the memo field of a structured debit."""
+    if payment := parse_compact_upi(description):
+        if not payment.outgoing:
+            return None
+        memo = payment.memo.replace("_", " ")
+    elif match := _DEBIT_MEMO.search(description):
+        memo = match["memo"]
+    else:
         return None
-    memo = _BANK_SUFFIX.sub("", match["memo"])
+    memo = _BANK_SUFFIX.sub("", memo)
     memo = " ".join(_IDENTIFIER.sub(" ", memo).split())[:200]
     return memo if upi_memo_categories(memo) else None
 
@@ -59,6 +63,9 @@ def _display_name(value: str) -> str:
 
 def review_upi_payee(description: str, stored_payee_id: str) -> tuple[str | None, str]:
     """Resolve an identity for bulk review only when the narration supports it."""
+    if payment := parse_compact_upi(description):
+        label = payment.merchant.title() if payment.merchant else payment.handle
+        return payment.handle, label or "Payee unavailable"
     label = ""
     stored = stored_payee_id.strip()
     stored_handle = stored if "@" not in description and _UPI_HANDLE.fullmatch(stored) else ""
