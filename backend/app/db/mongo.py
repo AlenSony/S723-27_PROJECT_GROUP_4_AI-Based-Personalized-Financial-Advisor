@@ -99,6 +99,9 @@ async def connect_to_mongo() -> None:
     await _database.transactions.create_index([("user_id", 1), ("date", 1)])
     await _database.transactions.create_index([("user_id", 1), ("category", 1)])
     await _database.transactions.create_index([("user_id", 1), ("payee_id", 1)])
+    await _database.payee_category_preferences.create_index(
+        [("user_id", 1), ("kind", 1), ("payee", 1)], unique=True
+    )
 
     # ── Profiles & Summaries Indexes ──
     await _database.user_payee_profiles.create_index(

@@ -42,12 +42,16 @@ def detect_own_transfers(transactions):
 
 def apply_review_fields(txn):
     """Apply persisted user decisions without changing transaction identity."""
-    if txn.get('manual_category'):
+    manual = txn.get('manual_category')
+    learned = (txn.get('learned_category') if txn.get('is_expense') is True
+               and not txn.get('matched_transfer_id') and txn.get('category') in {'Transfer', 'Uncategorized'}
+               else None)
+    if manual or learned:
         from app.ml.rules import get_financial_role, get_spend_type
-        txn['category'] = txn['manual_category']
+        txn['category'] = manual or learned
         txn['financial_role'] = get_financial_role(txn['category'])
         txn['spend_type'] = get_spend_type(txn['category'])
-        txn['source'] = 'user_correction'
+        txn['source'] = 'user_correction' if manual else 'payee_rule'
         txn['confidence'] = 1.0
         txn['trust_tier'] = 'full_weight'
     txn['is_internal_transfer'] = txn.get('manual_category') == 'Own Account Transfer' or (

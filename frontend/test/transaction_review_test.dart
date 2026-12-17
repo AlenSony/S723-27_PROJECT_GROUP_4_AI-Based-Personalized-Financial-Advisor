@@ -27,6 +27,40 @@ class _ReviewBatchApi implements ApiClient {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _AutomationApi implements ApiClient {
+  bool enabled = false;
+
+  @override
+  Future<Map<String, dynamic>> get(String path) async {
+    expect(path, '/transactions/review/automation');
+    return {
+      'rules': [
+        if (enabled)
+          {
+            'payee': 'store@upi',
+            'category': 'Groceries',
+            'mode': 'always',
+            'assigned_count': 2,
+            'transaction_id': 'out1'
+          },
+      ]
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> post(String path,
+      {Map<String, dynamic>? data, Duration? receiveTimeout}) async {
+    expect(path, '/transactions/review/automation');
+    expect(data,
+        {'transaction_id': 'out1', 'category': enabled ? null : 'Groceries'});
+    enabled = !enabled;
+    return {};
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 Map<String, dynamic> row(String id) => {
       'transaction_id': id,
       'description': 'Transfer $id',
@@ -59,6 +93,76 @@ Future<void> saveChanges(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+      'preserves ranked groups and supports enabling and undoing payee rules',
+      (tester) async {
+    tester.view.physicalSize = const Size(820, 1100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final api = _AutomationApi();
+    await tester.pumpWidget(ProviderScope(
+      overrides: [apiClientProvider.overrideWithValue(api)],
+      child: MaterialApp(
+          home: TransactionReviewScreen(
+              load: (_, __) async => {
+                    'total': api.enabled ? 3 : 5,
+                    'unit_total': api.enabled ? 1 : 2,
+                    'priority_groups': api.enabled ? 1 : 2,
+                    'priority_transactions': api.enabled ? 3 : 5,
+                    'categories': ['Transfer', 'Groceries'],
+                    'expense_categories': ['Groceries'],
+                    'transactions': [
+                      for (var i = 1; i <= 3; i++)
+                        {
+                          ...row('in$i'),
+                          'is_upi': true,
+                          'is_expense': false,
+                          'review_payee_key': 'person@upi',
+                          'review_payee_label': 'Person'
+                        },
+                      if (!api.enabled)
+                        for (var i = 1; i <= 2; i++)
+                          {
+                            ...row('out$i'),
+                            'is_upi': true,
+                            'is_expense': true,
+                            'review_payee_key': 'store@upi',
+                            'review_payee_label': 'Store',
+                            'learning_mode': 'suggest',
+                            'confirmation_count': 1,
+                            'suggested_category': 'Groceries',
+                            'date': '2026-10-0$i'
+                          },
+                    ],
+                  })),
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('Person')).dy,
+        lessThan(tester.getTopLeft(find.text('Store')).dy));
+    expect(find.text('The first 2 groups cover 5 pending transactions.'),
+        findsOneWidget);
+    Future<void> tap(String label) async {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    await tap('Store');
+    expect(find.textContaining('Daily on average'), findsOneWidget);
+    expect(find.textContaining('1 of 3 matching corrections'), findsOneWidget);
+    await tap('Always categorize this payee…');
+    await tap('Groceries');
+    expect(api.enabled, isFalse);
+    await tap('Always apply');
+    expect(api.enabled, isTrue);
+    expect(find.text('Store'), findsNothing);
+    await tap('Automatic categories');
+    await tap('Undo');
+    await tap('Stop and undo');
+    expect(api.enabled, isFalse);
+    expect(find.text('Store'), findsOneWidget);
+  });
+
   testWidgets('group suggestion stages all matching rows for one batch save',
       (tester) async {
     tester.view.physicalSize = const Size(1000, 1000);

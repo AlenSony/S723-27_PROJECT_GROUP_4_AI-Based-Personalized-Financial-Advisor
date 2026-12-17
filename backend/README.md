@@ -83,7 +83,23 @@ The `user_id` parameter is structurally stripped from all LLM-facing schemas usi
 
 ## Financial evidence and transfer review
 
-Transfer review: authenticated `GET /transactions/review?offset=0&limit=50` lists unclear transfers, detected internal movements, and previous corrections. `POST /transactions/categorize/correct` accepts a stored `transaction_id` and supported `corrected_category`; the description-only stub is replaced. Corrections are owner-scoped and survive reuploads. `transfer_review.py` matches only unique opposite-direction pairs sharing a reference, amount, owner, and distinct account labels within three days. Default accounts are excluded. `transaction_review_service.py` reconciles pairs and refreshes summaries/caches/risk after corrections. Uploads reconcile stored history and rebuild historical summaries. Run `python -m pytest tests/test_transfer_review.py -q`.
+The [categorizer architecture](../README.md#2-expense-categorization) covers the full upload path. Personalization happens after the base classification, during ledger reconciliation.
+
+- `category_suggestions.py` derives owner-specific rules from distinct manually corrected debit rows. Eligible keys are complete UPI addresses parsed from the narration and case-folded POS merchant names. Eligible categories have an Essential, Discretionary or Savings role. One or two confirmations suggest a category. Three matching confirmations enable automatic application. Conflicting choices, including a different explicit preference, block matching.
+- `transactions_repository.py` passes only newly inserted IDs to `transaction_review_service.py`. It reconciles transfer pairs first. A new unresolved debit can receive a reversible `learned_category` alongside its base category. A duplicate upload cannot generate another confirmation or silently clear old pending rows. A new transfer pair, conflicting correction or paused rule removes affected automatic assignments.
+- `transfer_review.py` resolves effective categories on reads. Manual corrections take precedence. Matched transfers cannot receive automatic expense labels. Automatic assignments have source `payee_rule` and never count as manual votes. Preference changes and corrections invalidate spending caches and refresh summaries and risk calculations.
+
+All review endpoints require authentication and use the current owner's ledger.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /transactions/review?group_upi=true` | Rank UPI and POS groups by unresolved count and recency before paging. Return confirmation counts, suggestions and a summary of the largest repeating groups. |
+| `POST /transactions/review/search` | Search the full queue, then rank and page matching rows in groups. |
+| `POST /transactions/categorize/correct` and `correct-batch` | Save manual labels for one or more owned transaction IDs. |
+| `GET /transactions/review/automation` | List active learned and explicit rules, their evidence and automatic assignment counts. |
+| `POST /transactions/review/automation` | Resolve a payee from a stored `transaction_id`. An expense `category` applies the rule to pending and future eligible debits. A null category pauses automation and restores automatic matches to review. |
+
+Explicit choices and pauses live in `payee_category_preferences` with a unique index on owner, payment method and payee. Existing corrections are read directly from the ledger. No model rebuild is required for personal rules. Run `python -m pytest tests/test_transfer_review.py tests/test_statements_api.py tests/test_upi_narrations.py -q` for regression coverage.
 
 Risk assessment and personalized loan recommendations use the latest three usable complete months from the last six completed calendar months. The risk profile and chat provide guidance based on cash surplus, liquid reserves, debt, goal funding needs, and data confidence.
 

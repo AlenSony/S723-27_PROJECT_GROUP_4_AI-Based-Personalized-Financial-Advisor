@@ -1,13 +1,19 @@
-"""Suggest expense categories from one owner's saved corrections."""
+"""Build expense rules from one owner's manually corrected transactions."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable
+from dataclasses import dataclass
 
-from app.ml.rules import get_financial_role
+from app.ml.rules import _CATEGORY_TO_ROLE
 from app.ml.upi_review import UPI_MARKER, review_transfer_label, review_upi_payee
 
+Identity = tuple[str, str]
+AUTO_THRESHOLD = 3
+EXPENSE_CATEGORIES = {name for name, role in _CATEGORY_TO_ROLE.items()
+                      if role in {"Essential", "Discretionary", "Savings"}}
 
-def _expense_identity(row: dict) -> tuple[str, str] | None:
+
+def expense_identity(row: dict) -> Identity | None:
     if row.get("is_expense") is not True:
         return None
     description = str(row.get("description") or "").strip()
@@ -24,23 +30,54 @@ def _expense_identity(row: dict) -> tuple[str, str] | None:
     return None
 
 
-def suggest_expense_categories(history: Iterable[dict], pending: Iterable[dict]) -> None:
-    """Attach suggestions to pending review rows using the owner's ledger."""
-    corrections: dict[tuple[str, str], set[str]] = defaultdict(set)
-    for row in history:
-        category = row.get("manual_category")
-        if category and (identity := _expense_identity(row)):
-            corrections[identity].add(category)
+@dataclass(frozen=True)
+class PayeeRule:
+    category: str | None = None
+    confirmations: int = 0
+    mode: str = "suggest"
 
-    if not corrections:
-        return
-    for row in pending:
-        if not row.get("needs_review"):
+    @property
+    def automatic(self) -> bool:
+        return self.mode in {"learned", "always"}
+
+
+def payee_rules(history: Iterable[dict], preferences: Iterable[dict] = ()) -> dict[Identity, PayeeRule]:
+    # The ledger has one record per transaction ID, including after reuploads.
+    # Predictions and earlier versions of a correction never count as votes.
+    corrections = defaultdict(Counter)
+    for row in history:
+        if (category := row.get("manual_category")) and (identity := expense_identity(row)):
+            corrections[identity][category] += 1
+    choices = {(p["kind"], p["payee"]): p["category"] for p in preferences}
+    rules = {}
+    for key in corrections.keys() | choices.keys():
+        counts = corrections[key]
+        chosen = choices.get(key)
+        labels = set(counts)
+        if chosen:
+            labels.add(chosen)
+        if len(labels) > 1 or not labels.issubset(EXPENSE_CATEGORIES):
+            rules[key] = PayeeRule(mode="conflict")
             continue
-        categories = corrections.get(_expense_identity(row))
-        if categories and len(categories) == 1:
-            category = next(iter(categories))
-            if category != row.get("category") and get_financial_role(category) in {
-                "Essential", "Discretionary", "Savings"
-            }:
-                row["suggested_category"] = category
+        category = next(iter(labels), None)
+        count = counts[category]
+        if key in choices:
+            mode = "always" if chosen else "paused"
+        else:
+            mode = "learned" if count >= AUTO_THRESHOLD else "suggest"
+        rules[key] = PayeeRule(category, count, mode)
+    return rules
+
+
+def suggest_expense_categories(history: Iterable[dict], pending: Iterable[dict], preferences=()) -> None:
+    """Expose evidence and eligible actions without changing pending rows."""
+    rules = payee_rules(history, preferences)
+    for row in pending:
+        if not row.get("needs_review") or row.get("is_internal_transfer"):
+            continue
+        if identity := expense_identity(row):
+            rule = rules.get(identity, PayeeRule())
+            row["learning_mode"] = rule.mode
+            row["confirmation_count"] = rule.confirmations
+            if rule.category and rule.category != row.get("category"):
+                row["suggested_category"] = rule.category

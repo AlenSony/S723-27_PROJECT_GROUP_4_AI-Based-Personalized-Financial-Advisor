@@ -110,6 +110,10 @@ def review_transfer_label(description: str) -> str | None:
     if not match:
         return None
     name = _display_name(match[1])
+    # Generic terminal text cannot identify a payee for bulk review or learning.
+    if name.casefold() in {"merchant", "unknown merchant", "pos purchase", "debit card",
+                           "card purchase", "purchase", "retail purchase"}:
+        return None
     if re.fullmatch(r"[^\W\d_][\w &'’.-]*", name) and not re.match(
         r"(?:from|to|a/c|acct|ref|salary|card|payment|transfer)\b", name, re.I
     ):
