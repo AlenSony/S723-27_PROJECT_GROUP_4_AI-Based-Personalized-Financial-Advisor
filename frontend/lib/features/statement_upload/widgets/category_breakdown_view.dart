@@ -24,7 +24,10 @@ class CategoryBreakdownView extends StatelessWidget {
         ? result.categoryTotals.first.total
         : 1.0;
 
-    final netCashFlow = result.totalIncome - result.totalSpend;
+    final repayments = result.transactions
+        .where((t) => t.isExpense && t.category == 'Credit Card Repayment')
+        .fold<double>(0, (total, t) => total + t.amount);
+    final netCashFlow = result.totalIncome - result.totalSpend - repayments;
     final isNetPositive = netCashFlow >= 0;
 
     return CustomScrollView(
@@ -95,6 +98,11 @@ class CategoryBreakdownView extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
 
+                if (repayments > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text('Card repayments of ${formatINR(repayments)} are included in cash flow and excluded from spending.'),
+                  ),
                 // Net Cash Flow Card
                 Container(
                   padding: const EdgeInsets.all(16),
@@ -471,7 +479,7 @@ class _SegmentedTransactionTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  transaction.description,
+                  transaction.title,
                   style: const TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,

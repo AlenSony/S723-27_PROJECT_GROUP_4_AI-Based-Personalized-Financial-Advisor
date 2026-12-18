@@ -42,7 +42,8 @@ def assign_transaction_ids(
         fields = dict(
             date=str(txn.get("date", txn.get("transaction_date", ""))),
             amount=float(txn.get("amount", 0.0)),
-            payee_id=txn.get("payee_id") or None,
+            # Keep v2 reuploads stable when corrected parsing changes the displayed payee.
+            payee_id=txn.get("_identity_payee", txn.get("payee_id")) or None,
             normalized_text=str(txn.get("normalized_text") or txn.get("description") or ""),
             user_id=str(user_id),
             is_expense=bool(txn.get("is_expense", True)),

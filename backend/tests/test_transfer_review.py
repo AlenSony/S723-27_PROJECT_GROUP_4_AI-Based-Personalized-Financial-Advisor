@@ -9,6 +9,7 @@ from app.ml.category_suggestions import suggest_expense_categories
 @pytest.mark.parametrize('original,description,category,expected', [
     ('POS/Corner Shop/Card ending 4471', 'POS/CORNER SHOP/Card ending 9921', 'Groceries', 'Groceries'),
     ('POS/Corner Shop/Card ending 4471', 'NEFT/N12345678/Corner Shop', 'Groceries', None),
+    ('POS/Unknown Merchant/4471', 'POS/UNKNOWN MERCHANT/9921', 'Rent', None),
     ('UPI/DR/1234/Person/SBIN/sample123/Paid', 'UPI/DR/5678/Person/SBIN/sample123/Paid', 'Rent', None),
     ('UPI/DR/1234/Person/SBIN/sample@upi/Paid', 'UPI/sample@upi', 'Salary/Income', None),
     ('UPI/DR/1234/Person/SBIN/sample@upi/Paid', 'UPI/sample@upi', 'Own Account Transfer', None),
@@ -81,6 +82,86 @@ def test_reused_reference_needs_review():
     rows = pair()
     rows.append({**rows[1], '_id': 'c'})
     assert detect_own_transfers(rows) == {}
+
+
+@pytest.mark.anyio
+async def test_pos_batch_learning_pause_survives_future_imports(
+    client, auth_headers, registered_user, mongo_db, monkeypatch
+):
+    from app.db.transactions_repository import upsert_transactions, get_transactions_by_job_id
+    monkeypatch.setattr('app.api.routes.risk_profile.recompute_profile_from_statements', AsyncMock())
+    uid = ObjectId(registered_user[0]['id'])
+    base = dict(user_id=uid, description='POS/Corner Market/Card ending 1234', is_expense=True,
+                category='Uncategorized', date='2026-05-01', amount=200)
+    await mongo_db.transactions.insert_many([
+        *[{**base, '_id': str(i), 'date': f'2026-05-0{i}'} for i in range(1, 4)],
+        {**base, '_id': 'foreign', 'user_id': ObjectId()},
+        {**base, '_id': 'single', 'date': '2026-05-10', 'description': 'POS/Other Shop/1234'},
+    ])
+    review = client.get('/transactions/review?group_upi=true&limit=1', headers=auth_headers).json()
+    assert [row['transaction_id'] for row in review['transactions']] == ['3', '2', '1']
+    assert all(row['is_pos'] for row in review['transactions'])
+    response = client.post('/transactions/categorize/correct-batch', headers=auth_headers, json={
+        'changes': [{'transaction_id': str(i), 'corrected_category': 'Groceries'} for i in range(1, 4)]})
+    assert response.status_code == 200
+    later = {**base, 'description': 'POS/CORNER MARKET/Card ending 9999', 'date': '2026-06-04'}
+    await upsert_transactions(uid, 'before', [later])
+    assert (await get_transactions_by_job_id(uid, 'before'))[0]['category'] == 'Groceries'
+    assert client.post('/transactions/review/automation', headers=auth_headers,
+                       json={'transaction_id': '1', 'category': None}).status_code == 200
+    await upsert_transactions(uid, 'after', [{**later, 'date': '2026-06-05'}])
+    for job in ('before', 'after'):
+        assert (await get_transactions_by_job_id(uid, job))[0]['needs_review']
+    page = client.get('/transactions/review?group_upi=true&limit=1', headers=auth_headers).json()
+    assert len(page['transactions']) == 2
+    assert all(row['learning_mode'] == 'paused' and row['confirmation_count'] == 3
+               for row in page['transactions'])
+
+
+@pytest.mark.anyio
+async def test_always_and_undo_respect_owner_direction_and_transfer_matches(
+    client, auth_headers, registered_user, mongo_db, monkeypatch
+):
+    from app.db.transactions_repository import get_user_transactions, upsert_transactions
+    monkeypatch.setattr('app.api.routes.risk_profile.recompute_profile_from_statements', AsyncMock())
+    uid = ObjectId(registered_user[0]['id'])
+    base = dict(user_id=uid, description='UPIOUT/123456789012/shop@upi/Paid', is_expense=True,
+                category='Transfer', date='2026-09-15', amount=80)
+    await mongo_db.transactions.insert_many([
+        {**base, '_id': 'pending'}, {**base, '_id': 'confirmed', 'manual_category': 'Rent'},
+        {**base, '_id': 'other', 'user_id': ObjectId()}, {**base, '_id': 'credit', 'is_expense': False},
+        {**base, '_id': 'known', 'category': 'Shopping'},
+        {**base, '_id': 'partial', 'description': 'UPIOUT/123456789012/shop@/Paid'},
+        {**base, '_id': 'own', 'account_id': 'one', 'transfer_reference': '12345678'},
+        {**base, '_id': 'own-credit', 'account_id': 'two', 'transfer_reference': '12345678', 'is_expense': False},
+    ])
+    path = '/transactions/review/automation'
+
+    def set_rule(txid, category):
+        return client.post(path, headers=auth_headers, json={'transaction_id': txid, 'category': category})
+
+    assert client.get(path).status_code == 401
+    assert set_rule('other', 'Rent').status_code == 404
+    assert set_rule('credit', 'Rent').status_code == 422
+    assert set_rule('pending', 'Salary/Income').status_code == 422
+    assert set_rule('partial', 'Rent').status_code == 422
+    assert set_rule('pending', 'Shopping').status_code == 409
+    assert set_rule('pending', 'Rent').status_code == 200
+    await upsert_transactions(uid, 'next', [{**base, 'date': '2026-10-01'}])
+    rules = client.get(path, headers=auth_headers).json()['rules']
+    assert len(rules) == 1 and rules[0]['assigned_count'] == 2
+    rows = {t['transaction_id']: t for t in await get_user_transactions(uid)}
+    assert rows['pending']['source'] == 'payee_rule'
+    assert rows['confirmed']['source'] == 'user_correction'
+    assert rows['own']['is_internal_transfer'] and rows['credit']['needs_review']
+    assert rows['known']['category'] == 'Shopping' and rows['partial']['needs_review']
+    assert set_rule(rules[0]['transaction_id'], None).status_code == 200
+    await upsert_transactions(uid, 'another', [{**base, 'date': '2026-11-01'}])
+    assert client.get(path, headers=auth_headers).json()['rules'] == []
+    rows = await get_user_transactions(uid)
+    assert not any(t.get('learned_category') for t in rows)
+    assert sum(t['category'] == 'Rent' for t in rows) == 1
+    assert not (await mongo_db.transactions.find_one({'_id': 'other'})).get('learned_category')
 
 
 def test_internal_and_unclear_transfers_do_not_inflate_financial_metrics():
@@ -191,7 +272,10 @@ async def test_review_search_filters_pending_rows_before_pagination(
     path = '/transactions/review/search'
     assert client.post(path, json={'search': 'sample@upi'}).status_code == 401
     unfiltered = client.get('/transactions/review?group_upi=true&limit=12', headers=auth_headers).json()
-    assert all(row['transaction_id'].startswith('recent-') for row in unfiltered['transactions'])
+    # The older pair has more pending rows than any of the recent singles.
+    assert [row['transaction_id'] for row in unfiltered['transactions'][:2]] == ['handle-only', 'named']
+    assert (unfiltered['priority_groups'], unfiltered['priority_transactions']) == (1, 2)
+    assert len(unfiltered['transactions']) == 13
 
     def search(query, offset=0):
         response = client.post(path, headers=auth_headers, json={'search': query, 'offset': offset, 'limit': 1})

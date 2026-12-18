@@ -51,11 +51,50 @@ Bank statement PDFs are messy — multi-line cells, tables that break across pag
 
 Dated rows with a nonzero debit or credit survive boilerplate filters, including interest credits and cash deposits whose narrations mention a branch. Date-and-balance rows with no money movement are skipped. A local validation matched all 690 visible transactions in a sample PDF against an independently categorized ledger by date, direction, and amount. Missing pages cannot be reconstructed from summary totals.
 
-### 2. Expense categorization — the most mature part of the system
-A three-tier pipeline, ordered cheapest-and-most-reliable first:
-- **Rules** (`rules.py`): regex patterns matching known merchants and bank codes to categories. Cheap, instant, 100% explainable.
-- **ML classifier**: a small TF-IDF + Logistic Regression model for transactions rules don't recognize.
-- **LLM fallback**: only for the genuine leftovers — and even then, we check for a repeating pattern (a recurring payee, a generic bank transfer code) *before* spending an LLM call, because most "unrecognized" transactions turn out to be something we can figure out for free.
+The parser joins wrapped rows before reading payee details. It keeps the original narration alongside any name, UPI address, bank code and payment reference it can extract. Transaction review marks possibly truncated UPI addresses and shows merchant type hints where available. [Payee extraction](backend/README.md#payee-extraction) explains how these fields affect grouping and learning.
+
+### 2. Expense categorization
+
+```mermaid
+flowchart TD
+    A[PDF or CSV upload] --> B[Parse narration and identify payee]
+    B --> C[Directional financial events and merchant rules]
+    C -->|No match| D[TF-IDF and logistic regression]
+    D -->|Low confidence| E[Transfer checks and eligible fallback]
+    C -->|Match| F[Owner-scoped ledger upsert]
+    D -->|Confident| F
+    E --> F
+    F --> G[Keep manual corrections and reconcile own-account transfers]
+    G --> K[Check payment history, cadence and amount consistency]
+    K --> H[Apply separate debit and credit rules across the ledger]
+    H -->|Resolved| I[Effective ledger and financial summaries]
+    H -->|Eligible unresolved rows| L[Offline merchant directory]
+    L -->|Merchant match| I
+    L -->|No match| M[Personal behavioral classifier]
+    M -->|Strong score and matching debit purpose| I
+    M -->|Suggestion or insufficient evidence| J[Review largest payee groups first]
+    J -->|User corrections or rule changes| G
+```
+
+1. **Identify the payee.** The parser repairs line breaks inside compact UPI addresses such as `UPIOUT` and `UPI_IN`. Merchant extraction ignores references and payment processors. A partial address can identify a merchant but cannot serve as an automatic payee rule.
+2. **Classify the description.** Merchant and bank rules run first. The classifier handles rule misses with a confidence threshold of 0.55. See the [training and evaluation guide](backend/README.md#transaction-categorizer) for grouped validation and the separate synthetic checks.
+3. **Resolve ambiguity.** Transfer codes, recurring patterns and eligible LLM fallback handle uncertain results. Ambiguous UPI payments follow the stricter memo checks below.
+4. **Personalize after storage.** The ledger deduplicates rows by owner and transaction identity, preserves manual decisions and matches own-account transfers. Context and personal rules can fill remaining debit and credit categories across uploads. The standalone description endpoint has no ledger history.
+5. **Check merchant and payment history.** The offline [merchant directory](backend/app/ml/data/merchant_directory.csv) matches whole brand aliases in structured debit fields. Personal QR names and categories stay in the owner's account. A separate random forest learns from confirmed corrections. An uncertain guess stays in review and cannot change financial totals.
+
+#### Context and financial events
+
+The statement pipeline separates debits and credits before comparing payment patterns. It checks dates, frequency and amounts against the owner's history. A recurring debit can be inferred from three consistent payments with the same explicit UPI purpose. A generic QR payment stays in review. When an automatically learned category encounters an unusual amount or payment date, the review screen explains the exception. An explicit **Always apply** preference takes precedence over those pattern checks.
+
+| Evidence | Treatment |
+| --- | --- |
+| Explicit dividend credit | Investment Income, excluded from salary and reliable loan income |
+| Clearing debit with a fund marker or a consistent monthly clearing mandate | Investment Settlement in the savings bucket. A single unmarked clearing debit needs review. |
+| Explicit card bill repayment | Separate cash outflow, excluded from purchase totals and EMIs. A generic payment app address alone is insufficient. |
+| Identifiable advertising payment | Advertising under discretionary spending |
+| Unique matched transfers or paired branch migrations | Own Account Transfer, excluded from income and spending |
+
+See the [backend matching criteria](backend/README.md#context-and-financial-event-rules) for thresholds and limitations. The rules are evaluated on import. Reuploading the same statement with the same account label refreshes the rules and keeps saved manual corrections.
 
 Rules recognize cash deposits, UPI reversals, ATM maintenance fees, and specific education and dining payees, including abbreviated bank narrations. Payment handles alone do not establish a subscription or the source of a credit. Cash deposits and UPI reversals remain visible as credits and are excluded from income.
 
@@ -187,9 +226,31 @@ The Statement Categorizer distinguishes uploading from categorizing with an anim
 
 ### Transfer review and own-account movements
 
-The Profile screen provides **Review unclear transactions**. The review queue groups UPI payments by payee and separates debit and credit groups. Each group stays together across pages. Users can select all displayed rows in a group or select individual rows, choose **Set category**, then use **Save changes** to persist the staged choices. Transactions without a usable payee identifier remain individually selectable.
+Open **Profile → Review unclear transactions**. UPI and POS groups stay together across pages, with debits and credits separated. The queue sorts by pending count, then newest transaction. Search filters all matching rows before ranking and pagination. A summary shows how many transactions the first ten repeating groups cover. Expand a group to inspect the dated payments, median amount and average interval. Select individual rows or all matches, choose **Set category**, then **Save changes**.
 
-Authenticated `GET /transactions/review?group_upi=true` paginates whole payee-and-direction groups. `POST /transactions/categorize/correct-batch` validates transaction ownership and categories before saving, and refreshes dependent summaries once per batch. The single-transaction correction endpoint remains available. Only selected transactions receive the category. Corrections take precedence over the machine category, including after reuploads and rules updates. A successful save refreshes the Dashboard, Profile summary, and Monthly Trends automatically.
+#### How the categorizer learns
+
+To identify a local shop behind a QR code, open its debit group, choose **Always categorize this payee…**, pick a category and enter an optional merchant name before confirming. The name appears in **Automatic categories** and category transaction details. Check the exact address before confirming. Shared payment processors can cover many merchants. Undo removes the private mapping and reopens its automatic assignments.
+
+The behavioral model starts with at least 12 eligible corrections in one direction and multiple supported categories. It considers amount, calendar patterns, payment frequency and the history of payments in both directions. Suggestions based on similar payments require individual review. Only a strongly supported debit with a matching purpose can be applied automatically. Check or undo these assignments under **Automatic categories**.
+
+Only explicit corrections to distinct transactions in the signed-in user's ledger count. Incoming and outgoing UPI payments learn separately using the full address. POS debits can also use a normalized merchant name. A repeated amount, a truncated address or a display name alone cannot train a UPI rule.
+
+| Corrections for one payee and direction | Behaviour |
+| --- | --- |
+| One matching correction | Suggest the saved category. |
+| Two matching corrections | Continue suggesting and show progress. Group suggestions can be staged together whenever available. |
+| Three or more consistent corrections | Check unresolved rows from earlier and future uploads. Leave unusual amounts and dates for individual review. |
+| Multiple purposes | Learn separate amount ranges only when each category has at least three consistent examples and the ranges do not overlap. |
+| Conflicting or unsupported categories | Suppress matching and reopen affected automatic assignments. |
+
+Use **Always categorize this payee…** for debits or **Always categorize credits from this sender…** for credits to confirm a rule immediately. It covers eligible rows outside the current search and future uploads. **Automatic categories → Undo** pauses that direction and returns automatic assignments to review. Confirmed choices remain intact. Resume learned rules from the pending group.
+
+Incoming payments can be classified as **Family Support**, **Reimbursement**, **Shared Expense Settlement**, **Refund** or **Personal Transfer**. These appear as cash inflows and do not count as income. **Business Income** and **Freelance Income** appear as other income and are excluded from reliable salary, loan and investment contribution estimates. A structured credit memo can directly identify a non-income payment. An unknown sender alone establishes no purpose.
+
+Batch corrections count once per saved transaction. Reuploads and automatic assignments add no evidence. Matched internal transfers and existing specific categories are protected. Personalization never retrains the shared model or shares another user's corrections.
+
+Authenticated `GET /transactions/review?group_upi=true` paginates whole payee-and-direction groups. `POST /transactions/categorize/correct-batch` validates transaction ownership and categories before saving, and refreshes dependent summaries once per batch. The single-transaction correction endpoint remains available. Manual categories take precedence after reuploads and rules updates. A successful save refreshes the Dashboard, Profile summary, and Monthly Trends automatically.
 
 Automatic matching requires two Transfer rows with the same owner, distinct nonempty account labels, opposite directions, identical positive amounts, a shared reference, and dates within three days. References come from `transfer_reference` or explicit UTR/RRN/REF narration markers. More than two candidates sharing a reference/amount, missing evidence, and default accounts remain unresolved. Amount/date similarity or names alone are insufficient. Matching runs after uploads across stored history, including later-uploaded counterparts. Account ownership relies on the user's statement uploads.
 

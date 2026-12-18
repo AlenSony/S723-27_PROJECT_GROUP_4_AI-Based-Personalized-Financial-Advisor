@@ -1,0 +1,47 @@
+name,category,aliases
+Reliance Fresh,Groceries,reliancefresh
+Reliance Smart,Groceries,reliancesmart|reliancesmartbazaar
+Nature's Basket,Groceries,naturesbasket
+BigBasket,Groceries,bigbasket|bigbasketdaily|bbdaily
+Blinkit,Groceries,blinkit|grofers
+JioMart,Groceries,jiomart
+Swiggy Instamart,Groceries,swiggyinstamart
+FreshMenu,Food & Delivery,freshmenu
+EatSure,Food & Delivery,eatsure
+Domino's Pizza,Food & Delivery,dominospizza|dominosindia
+McDonald's,Food & Delivery,mcdonaldsindia|mcdonalds
+Pizza Hut,Food & Delivery,pizzahut|pizzahutindia
+Zomato,Food & Delivery,zomato|zomatoorder
+Apollo Pharmacy,Healthcare,apollopharmacy|apollopharmacies
+PharmEasy,Healthcare,pharmeasy
+Netmeds,Healthcare,netmeds
+MedPlus,Healthcare,medplus|medplusmart
+Tata 1mg,Healthcare,tata1mg
+Indian Oil,Transport,indianoil|indianoilcorporation
+Bharat Petroleum,Transport,bharatpetroleum
+Hindustan Petroleum,Transport,hindustanpetroleum
+Rapido,Transport,rapido|rapidobike
+Ola Cabs,Transport,olacabs
+Uber,Transport,uberindia|ubertrip
+redBus,Travel,redbus|redbusindia
+MakeMyTrip,Travel,makemytrip
+Goibibo,Travel,goibibo
+IRCTC,Travel,irctc|irctcrailconnect
+Air India,Travel,airindia
+PVR Cinemas,Entertainment,pvrcinemas|pvrinox
+INOX,Entertainment,inoxmovies|inoxleisure
+BookMyShow,Entertainment,bookmyshow
+Cinepolis,Entertainment,cinepolis|cinepolisindia
+Decathlon,Shopping,decathlon|decathlonsports
+Reliance Digital,Shopping,reliancedigital
+Tata CLiQ,Shopping,tatacliq
+Nykaa,Shopping,nykaa
+Meesho,Shopping,meesho
+Croma,Shopping,cromaretail
+Tata Power,Utilities,tatapower|tatapowerbill
+ACT Fibernet,Utilities,actfibernet
+Airtel Recharge,Utilities,airtelrecharge|airtelbroadband
+Jio Recharge,Utilities,jiorecharge|jiofiber
+Udemy,Education,udemy
+Coursera,Education,coursera
+Unacademy,Education,unacademy

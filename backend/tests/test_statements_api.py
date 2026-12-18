@@ -226,6 +226,47 @@ def test_review_suggests_categories_from_previous_upload_corrections(client, aut
     assert "suggested_category" not in june
 
 
+def test_corrections_cover_history_and_new_uploads_and_conflicts_reopen_matches(client, auth_headers, mock_categorizer):
+    mock_categorizer.categorize.return_value = {"category": "Transfer", "source": "rule", "confidence": 1.0}
+    path = "/transactions/review"
+
+    def upload(*days):
+        csv = "transaction_date,description,debit_amount,credit_amount\n" + "".join(
+            f"2026-05-{day:02},UPIOUT/1234567890{day:02}/shop@upi/Paid,125,0\n" for day in days)
+        job = _upload_csv(client, auth_headers, csv).json()["job_id"]
+        return client.get(f"/statements/result/{job}", headers=auth_headers).json()["transactions"]
+
+    def review():
+        return client.get(path + "?group_upi=true", headers=auth_headers).json()["transactions"]
+
+    def correct(row, category):
+        response = client.post("/transactions/categorize/correct", headers=auth_headers, json={
+            "transaction_id": row["transaction_id"], "corrected_category": category})
+        assert response.status_code == 200
+
+    upload(1, 2, 3, 4)
+    rows = review()
+    correct(rows[0], "Rent")
+    correct(rows[0], "Rent")
+    assert review()[0]["confirmation_count"] == 1
+    correct(rows[1], "Rent")
+    assert upload(5)[0]["category"] == "Transfer"
+    assert review()[0]["confirmation_count"] == 2
+    correct(rows[2], "Rent")
+    assert review() == []
+    assert upload(5)[0]["category"] == "Rent"
+    assert upload(6)[0]["category"] == "Rent"
+    assert upload(6)[0]["category"] == "Rent"
+    active = client.get(path + "/automation", headers=auth_headers).json()["rules"][0]
+    assert (active["confirmation_count"], active["assigned_count"]) == (3, 3)
+    assert len(review()) == 0
+    correct(rows[2], "Groceries")
+    assert upload(7)[0]["category"] == "Transfer"
+    pending = review()
+    assert len(pending) == 4
+    assert all(row["learning_mode"] == "conflict" and "suggested_category" not in row for row in pending)
+
+
 # ---------------------------------------------------------------------------
 # Test 2: Upload valid CSV → result has correct shape after background task
 # ---------------------------------------------------------------------------

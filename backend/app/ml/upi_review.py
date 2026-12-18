@@ -2,21 +2,20 @@
 
 import re
 
+from .upi import HANDLE, UPI_MARKER, address_field, parse_compact_upi
 
-UPI_MARKER = re.compile(r"\bupi\b", re.IGNORECASE)
 _DEBIT_MEMO = re.compile(
     r"\bupi\s*/\s*dr\s*/\s*\d+\s*/[^/]*/[^/]*/[^/]*/(?P<memo>[^/]+)",
     re.IGNORECASE,
 )
 _BANK_SUFFIX = re.compile(r"\s+\d{5,}\s+at\s+.*$", re.IGNORECASE)
 _SLASH_PAYEE = re.compile(
-    r"\bupi\s*/\s*(?:dr|cr|p2[apm])\s*/\s*\d+\s*/(?P<fields>.*)", re.I | re.S
+    r"\bupi\s*/\s*(?:dr|cr|p2[apm])\s*/\s*(?P<ref>\d[\d\s]*)/(?P<fields>.*)", re.I | re.S
 )
-_HANDLE = r"[a-z0-9][a-z0-9._+\-]*@[a-z][a-z0-9]{1,}"
-_UPI_HANDLE = re.compile(_HANDLE, re.I | re.ASCII)
-_INLINE_HANDLE = re.compile(rf"(?<![\w@.+-])({_HANDLE})(?![\w@.-])", re.I | re.ASCII)
+_UPI_HANDLE = re.compile(HANDLE, re.I | re.ASCII)
+_INLINE_HANDLE = re.compile(rf"(?<![\w@.+-])({HANDLE})(?![\w@.-])", re.I | re.ASCII)
 _DASH_PAYEE = re.compile(
-    rf"\bupi\s*-\s*(?:\d+\s*-\s*)?([^-@/]+?)\s*-\s*({_HANDLE})(?=\s*(?:-|/|$))",
+    rf"\bupi\s*-\s*(?:\d+\s*-\s*)?([^-@/]+?)\s*-\s*({HANDLE})(?=\s*(?:-|/|$))",
     re.I | re.ASCII,
 )
 _MISSING = {"na", "n a", "nil", "null", "none", "upi", "paid", "payment", "transfer", "unknown"}
@@ -35,47 +34,97 @@ _PURPOSE_MARKERS = {
 }
 
 
+_CREDIT_MEMO = re.compile(
+    r"\bupi\s*/\s*cr\s*/\s*\d+\s*/[^/]*/[^/]*/[^/]*/(?P<memo>[^/]+)", re.I
+)
+_CREDIT_PURPOSES = {
+    "refund": "Refund", "payment refund": "Refund", "order refund": "Refund",
+    "reimbursement": "Reimbursement", "expense reimbursement": "Reimbursement",
+    "shared expense settlement": "Shared Expense Settlement",
+    "bill split": "Shared Expense Settlement", "split bill": "Shared Expense Settlement",
+    "family support": "Family Support", "personal transfer": "Personal Transfer",
+}
+
+
+def credit_memo_category(description: str) -> str | None:
+    """Require an explicit purpose in a structured incoming memo, never a sender name."""
+    if re.search(r"(?<![a-z0-9])(?:failed|rev|reversed|reversal)(?![a-z0-9])", description, re.I):
+        return None
+    if payment := parse_compact_upi(description):
+        if payment.outgoing:
+            return None
+        memo = payment.memo
+    elif match := _CREDIT_MEMO.search(description):
+        memo = match["memo"]
+    else:
+        return None
+    cleaned = " ".join(memo.casefold().replace("_", " ").split())
+    return _CREDIT_PURPOSES.get(cleaned)
+
+
 def upi_memo_categories(memo: str) -> list[str]:
     """Categories supported by wording, without inferring purpose from timing."""
     return [category for category, marker in _PURPOSE_MARKERS.items() if marker.search(memo)]
 
 
 def extract_upi_debit_memo(description: str) -> str | None:
-    """Read the memo field from UPI/DR/reference/payee/bank/handle/memo."""
-    match = _DEBIT_MEMO.search(description)
-    if not match:
+    """Only accept a purpose from the memo field of a structured debit."""
+    if payment := parse_compact_upi(description):
+        if not payment.outgoing:
+            return None
+        memo = payment.memo.replace("_", " ")
+    elif match := _DEBIT_MEMO.search(description):
+        memo = match["memo"]
+    else:
         return None
-    memo = _BANK_SUFFIX.sub("", match["memo"])
+    memo = _BANK_SUFFIX.sub("", memo)
     memo = " ".join(_IDENTIFIER.sub(" ", memo).split())[:200]
     return memo if upi_memo_categories(memo) else None
 
 
 def _display_name(value: str) -> str:
-    name = " ".join(value.split())
+    name = " ".join(value.replace("_", " ").split())
     if name.casefold() in _MISSING or not any(c.isalpha() for c in name) or "@" in name:
         return ""
     return name
 
 
+def upi_fields(description: str):
+    """Read the bank's name, bank code, address and reference fields separately."""
+    match = _SLASH_PAYEE.search(description)
+    if not match:
+        return None
+    fields = [part.strip() for part in match["fields"].split("/", 3)]
+    bank = fields[1].casefold() if len(fields) >= 3 else ""
+    if bank in _MISSING or not _BANK_CODE.fullmatch(bank):
+        bank = ""
+    return fields, bank, "".join(match["ref"].split())
+
+
 def review_upi_payee(description: str, stored_payee_id: str) -> tuple[str | None, str]:
     """Resolve an identity for bulk review only when the narration supports it."""
+    if payment := parse_compact_upi(description):
+        label = payment.merchant.title() if payment.merchant else payment.handle
+        return payment.handle, label or "Payee unavailable"
     label = ""
     stored = stored_payee_id.strip()
     stored_handle = stored if "@" not in description and _UPI_HANDLE.fullmatch(stored) else ""
-    structured = _SLASH_PAYEE.search(description)
+    structured = upi_fields(description)
     if structured:
         # Read only the counterparty fields. A later memo may mention another VPA.
-        fields = [part.strip() for part in structured["fields"].split("/", 3)]
+        fields, bank, _ = structured
         label = _display_name(fields[0])
-        candidates = fields[:2]
-        bank = fields[1].casefold() if len(fields) >= 3 else ""
-        has_bank = bool(_BANK_CODE.fullmatch(bank)) and bank not in _MISSING
-        if has_bank:
-            candidates.append(fields[2])
-        for field in candidates:
-            if _UPI_HANDLE.fullmatch(field):
-                return field.casefold(), label or field
-        if has_bank and label and not stored_handle:
+        # A bank's dedicated VPA field may wrap across PDF lines. Never
+        # join arbitrary prose or look in the memo for a second address.
+        if "@" in fields[0]:
+            candidate = fields[0]
+        elif bank:
+            candidate = address_field(fields[2])
+        else:
+            candidate = fields[1] if len(fields) >= 2 and label else ""
+        if _UPI_HANDLE.fullmatch(candidate):
+            return candidate.casefold(), label or candidate
+        if bank and label and not stored_handle:
             fragment = fields[2].casefold()
             if (_HANDLE_FRAGMENT.fullmatch(fragment) and fragment not in _MISSING
                     and not re.fullmatch(r"x+\d*", fragment) and any(c.isalpha() for c in fragment)):
@@ -85,6 +134,11 @@ def review_upi_payee(description: str, stored_payee_id: str) -> tuple[str | None
         if dashed:
             return dashed[2].casefold(), _display_name(dashed[1]) or dashed[2]
         payment_text = re.sub(r"\bUPI\s*-\s*", " ", description, count=1, flags=re.I)
+        if re.match(r"^\s*upi\s*/", payment_text, re.I):
+            # UPI/reference/counterparty/memo and UPI/address/memo
+            parts = payment_text.split("/")
+            index = 2 if parts[1].strip().isdigit() else 1
+            payment_text = parts[index] if len(parts) > index else ""
         handles = {match[1].casefold() for match in _INLINE_HANDLE.finditer(payment_text)}
         if len(handles) == 1:
             handle = handles.pop()
@@ -103,6 +157,10 @@ def review_transfer_label(description: str) -> str | None:
     if not match:
         return None
     name = _display_name(match[1])
+    # Generic terminal text cannot identify a payee for bulk review or learning.
+    if name.casefold() in {"merchant", "unknown merchant", "pos purchase", "debit card",
+                           "card purchase", "purchase", "retail purchase"}:
+        return None
     if re.fullmatch(r"[^\W\d_][\w &'’.-]*", name) and not re.match(
         r"(?:from|to|a/c|acct|ref|salary|card|payment|transfer)\b", name, re.I
     ):

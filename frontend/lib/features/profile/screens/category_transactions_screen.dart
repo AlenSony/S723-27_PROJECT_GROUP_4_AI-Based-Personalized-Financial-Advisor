@@ -71,13 +71,27 @@ class _CategoryTransactionsScreenState
                   }
                   final row = rows[index];
                   final debit = row['is_expense'] != false;
+                  final name = row['merchant_name'] as String? ??
+                      row['payee_name'] as String? ??
+                      '';
+                  final address = row['payee_address'] as String? ?? '';
+                  final payee = name.isNotEmpty
+                      ? name
+                      : (address.isNotEmpty &&
+                              row['payee_address_partial'] == true
+                          ? '$address…'
+                          : address);
                   final amount = CurrencyFormatter.formatRupees(
                       (row['amount'] as num? ?? 0).toDouble());
                   return ListTile(
                     contentPadding:
                         const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-                    title: Text(row['description'] as String? ?? 'Transaction'),
+                    title: Text(payee.isNotEmpty
+                        ? payee
+                        : row['description'] as String? ?? 'Transaction'),
                     subtitle: Text(
+                        "${(row['merchant_type'] ?? '') != '' ? '${row['merchant_type']}\n' : ''}"
+                        "${payee.isNotEmpty ? '${row['description']}\n' : ''}"
                         '${row['date'] ?? ''} · ${debit ? 'Debit' : 'Credit'}'
                         '${(row['account_id'] as String? ?? '').isEmpty ? '' : ' · ${row['account_id']}'}'),
                     trailing: Text('${debit ? '−' : '+'}$amount',

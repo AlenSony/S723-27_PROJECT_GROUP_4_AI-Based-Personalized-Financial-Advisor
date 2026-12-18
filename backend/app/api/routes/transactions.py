@@ -13,7 +13,11 @@ from app.ml.rules import _CATEGORY_TO_ROLE
 from pydantic import BaseModel, Field
 
 from app.ml.categorizer import ExpenseCategorizer
-from app.ml.category_suggestions import suggest_expense_categories
+from app.ml.parser.payee_extractor import PAYEE_FIELDS
+from app.ml.category_suggestions import (
+    CREDIT_CATEGORIES, EXPENSE_CATEGORIES, allowed_categories, payee_identity, payee_rules, suggest_categories,
+)
+from app.services.transaction_review_service import load_preferences
 from app.ml.upi_review import UPI_MARKER, review_transfer_label, review_upi_payee
 
 router = APIRouter(prefix="/transactions", tags=["transactions"])
@@ -49,6 +53,13 @@ class ReviewSearchRequest(BaseModel):
     search: str = Field(max_length=200)
     offset: int = Field(default=0, ge=0)
     limit: int = Field(default=50, ge=1, le=100)
+
+
+class AutomationRequest(BaseModel):
+    transaction_id: str
+    category: str | None  # null pauses automation and returns its assignments to review
+    resume: bool = False
+    merchant_name: str | None = Field(default=None, max_length=64)
 
 
 def _transaction_category(row: dict) -> str:
@@ -95,8 +106,9 @@ async def list_transactions(current_user: UserOut = Depends(get_current_user),
     if category is not None:
         rows = [row for row in rows if _transaction_category(row) == category]
     rows.sort(key=lambda r: (str(r.get('date') or ''), str(r.get('transaction_id') or '')), reverse=True)
-    fields = ('transaction_id', 'date', 'description', 'amount', 'is_expense', 'account_id', 'needs_review')
-    return {'transactions': [{**{k: row.get(k) for k in fields}, 'category': _transaction_category(row)}
+    fields = ('transaction_id', 'date', 'description', 'amount', 'is_expense', 'account_id', 'needs_review', *PAYEE_FIELDS)
+    return {'transactions': [{**{k: row.get(k) for k in fields}, 'category': _transaction_category(row),
+                              **({'merchant_name': row['merchant_name']} if row.get('merchant_name') else {})}
                              for row in rows[offset:offset + limit]], 'total': len(rows)}
 
 
@@ -117,6 +129,10 @@ async def submit_correction(payload: CorrectionRequest, current_user: UserOut = 
         raise HTTPException(422, 'Choose a supported category')
     db = get_database()
     query = {'_id': payload.transaction_id, 'user_id': ObjectId(current_user.id)}
+    if payload.corrected_category in CREDIT_CATEGORIES:
+        row = await db.transactions.find_one(query, {'is_expense': 1})
+        if row and row.get('is_expense') is not False:
+            raise HTTPException(422, 'Choose a debit category for this transaction.')
     result = await db.transactions.update_one(query, {'$set': {
         'manual_category': payload.corrected_category,
         'corrected_at': datetime.now(timezone.utc),
@@ -139,6 +155,11 @@ async def submit_batch_correction(payload: BatchCorrectionRequest,
     owner = {'user_id': ObjectId(current_user.id)}
     if await db.transactions.count_documents({**owner, '_id': {'$in': list(ids)}}) != len(ids):
         raise HTTPException(404, 'One or more transactions could not be found.')
+    credits = [change.transaction_id for change in changes if change.corrected_category in CREDIT_CATEGORIES]
+    if credits and await db.transactions.count_documents(
+        {**owner, '_id': {'$in': credits}, 'is_expense': False}
+    ) != len(credits):
+        raise HTTPException(422, 'Credit categories require incoming transactions.')
     categories: dict[str, list[str]] = {}
     for change in changes:
         categories.setdefault(change.corrected_category, []).append(change.transaction_id)
@@ -159,6 +180,81 @@ async def review_transactions(current_user: UserOut = Depends(get_current_user),
     return await _review_page(current_user.id, group_upi, offset, limit)
 
 
+@router.get('/review/automation')
+async def automatic_categories(current_user: UserOut = Depends(get_current_user)):
+    history = await get_user_transactions(current_user.id)
+    rules = payee_rules(history, await load_preferences(current_user.id))
+    active = {}
+    for row in history:
+        key = payee_identity(row)
+        rule = rules.get(key)
+        inferred = row.get('source') in {'merchant_directory', 'behavioral'}
+        if not key or (not inferred and (not rule or not rule.automatic)):
+            continue
+        if inferred:
+            item = active.setdefault(key, {
+                'transaction_id': row['transaction_id'], 'payee': key[1], 'is_expense': row['is_expense'],
+                'category': row['category'], 'merchant_name': row.get('merchant_name'),
+                'mode': row['source'], 'assigned_count': 0,
+            })
+            if item['category'] != row['category']:
+                item['category'] = 'Multiple spending categories'
+            item['assigned_count'] += 1
+            continue
+        item = active.setdefault(key, {
+            'transaction_id': row['transaction_id'], 'payee': key[1], 'is_expense': row['is_expense'],
+            'merchant_name': row.get('merchant_name'),
+            'category': rule.category or ', '.join(label for _, _, label in rule.bands),
+            'bands': [{'min': low, 'max': high, 'category': label} for low, high, label in rule.bands],
+            'mode': rule.mode, 'confirmation_count': rule.confirmations, 'assigned_count': 0,
+        })
+        if row.get('source') == 'payee_rule':
+            item['assigned_count'] += 1
+    return {'rules': sorted(active.values(), key=lambda r: (-r['assigned_count'], r['payee']))}
+
+
+@router.post('/review/automation')
+async def set_automatic_category(payload: AutomationRequest, current_user: UserOut = Depends(get_current_user)):
+    from app.services.transaction_review_service import refresh_review_dependents
+    db = get_database()
+    owner = ObjectId(current_user.id)
+    row = await db.transactions.find_one({'user_id': owner, '_id': payload.transaction_id})
+    if not row:
+        raise HTTPException(404, 'Transaction not found')
+    # Resolve the exact payee from the owner's ledger, never from a client label.
+    key = payee_identity(row)
+    if not key:
+        raise HTTPException(422, 'A full UPI address or debit POS merchant is required.')
+    preference = {'user_id': owner, 'kind': key[0], 'payee': key[1]}
+    name = ' '.join((payload.merchant_name or '').split())
+    if name and (not payload.category or key[0] == 'upi_credit' or '@' in name
+                 or not any(ch.isalpha() for ch in name)):
+        raise HTTPException(422, 'Enter a merchant name for a debit rule.')
+    if payload.resume:
+        learned = payee_rules(await get_user_transactions(current_user.id)).get(key)
+        if payload.category is not None or not learned or not learned.automatic:
+            raise HTTPException(409, 'There is no consistent learned category to resume.')
+        removed = await db.payee_category_preferences.delete_one({**preference, 'category': None})
+        if not removed.deleted_count:
+            raise HTTPException(409, 'This rule is not paused.')
+        await refresh_review_dependents(current_user.id)
+        return {'status': 'enabled'}
+    if payload.category is not None:
+        if (payload.category not in allowed_categories(key) or row.get('matched_transfer_id')
+                or row.get('manual_category') == 'Own Account Transfer'):
+            raise HTTPException(422, 'Choose a supported category for this payment direction.')
+        history = await get_user_transactions(current_user.id)
+        evidence = payee_rules(history).get(key)
+        if evidence and evidence.category != payload.category:
+            raise HTTPException(409, 'Previous corrections disagree. Review this payee manually.')
+    await db.payee_category_preferences.update_one(
+        preference,
+        {'$set': {'category': payload.category, 'merchant_name': name or None}}, upsert=True,
+    )
+    await refresh_review_dependents(current_user.id)
+    return {'status': 'paused' if payload.category is None else 'enabled'}
+
+
 @router.post('/review/search')
 async def search_review_transactions(payload: ReviewSearchRequest,
                                      current_user: UserOut = Depends(get_current_user)):
@@ -169,24 +265,29 @@ async def search_review_transactions(payload: ReviewSearchRequest,
 
 async def _review_page(user_id: str, group_upi: bool, offset: int, limit: int, query: str = '') -> dict:
     history = await get_user_transactions(user_id)
+    preferences = await load_preferences(user_id)
     # A manual decision completes review, including confirmed own-account
     # transfers. Keep it in the ledger/category views, not the pending queue.
     rows = [t for t in history if not t.get('manual_category')
             and (t.get('needs_review') or t.get('is_internal_transfer'))]
     rows.sort(key=lambda t: (str(t.get('date') or ''), str(t.get('transaction_id') or '')), reverse=True)
     fields = ('transaction_id', 'date', 'description', 'amount', 'is_expense', 'account_id', 'category',
-              'needs_review', 'is_internal_transfer', 'matched_transfer_id', 'manual_category')
+              'needs_review', 'is_internal_transfer', 'matched_transfer_id', 'manual_category', 'context_note', 'block_suggestion')
+    optional = ('merchant_name', 'suggested_category', 'suggestion_source', 'model_score', *PAYEE_FIELDS)
+
+    def review_entry(row):
+        return {**{k: row.get(k) for k in fields}, **{k: row[k] for k in optional if k in row}}
+
     categories = sorted(_CATEGORY_TO_ROLE)
     if not group_upi:
-        page = [{k: t.get(k) for k in fields} for t in rows[offset:offset + limit]]
-        suggest_expense_categories(history, page)
+        page = [review_entry(t) for t in rows[offset:offset + limit]]
+        suggest_categories(history, page, preferences)
         return {'total': len(rows), 'categories': categories, 'transactions': page}
 
-    # Page whole groups in newest-first order so selecting a payee covers
-    # all matching pending transactions in that direction.
+    # Form direction-specific groups before filtering, ranking or paging.
     units: dict[tuple, list[dict]] = {}
     for row in rows:
-        entry = {k: row.get(k) for k in fields}
+        entry = review_entry(row)
         key = ('row', entry['transaction_id'])
         description = str(entry['description'] or '')
         if UPI_MARKER.search(description):
@@ -198,6 +299,13 @@ async def _review_page(user_id: str, group_upi: bool, offset: int, limit: int, q
             label = review_transfer_label(description)
             if label:
                 entry['review_payee_label'] = label
+                if description.strip().casefold().startswith('pos/'):
+                    entry.update(is_pos=True, review_payee_key=label.casefold())
+                    key = ('pos', label.casefold(), entry['is_expense'] is not False)
+        if label := entry.get('merchant_name') or entry.get('payee_name'):
+            entry['review_payee_label'] = label
+        elif entry.get('payee_address_partial'):
+            entry['review_payee_label'] = entry['payee_address'] + '…'
         units.setdefault(key, []).append(entry)
 
     groups = list(units.values())
@@ -210,15 +318,21 @@ async def _review_page(user_id: str, group_upi: bool, offset: int, limit: int, q
         groups = [[entry for entry in group if _matches_review_search(entry, query)] for group in groups]
         groups = [group for group in groups if group]
         total = sum(map(len, groups))
-        groups.sort(key=lambda group: (str(group[0]['date'] or ''), str(group[0]['transaction_id'] or '')),
-                    reverse=True)
-    else:
+    groups.sort(key=lambda group: (
+        sum(bool(t['needs_review']) for t in group),
+        str(group[0]['date'] or ''), str(group[0]['transaction_id'] or ''),
+    ), reverse=True)
+    if not query:
         for group in groups[offset:offset + limit]:
             _label_review_group(group)
 
     page = [row for group in groups[offset:offset + limit] for row in group]
-    suggest_expense_categories(history, page)
-    return {'total': total, 'categories': categories, 'unit_total': len(groups), 'transactions': page}
+    suggest_categories(history, page, preferences)
+    largest = [sum(bool(t['needs_review']) for t in group) for group in groups[:10]]
+    repeated = [n for n in largest if n > 1]
+    return {'total': total, 'categories': categories, 'unit_total': len(groups), 'transactions': page,
+            'expense_categories': sorted(EXPENSE_CATEGORIES), 'credit_categories': sorted(CREDIT_CATEGORIES),
+            'priority_groups': len(repeated), 'priority_transactions': sum(repeated)}
 
 
 def _label_review_group(group: list[dict]) -> None:
@@ -234,6 +348,7 @@ def _label_review_group(group: list[dict]) -> None:
 
 
 def _matches_review_search(entry: dict, query: str) -> bool:
-    fields = ('description', 'amount', 'account_id', 'review_payee_label', 'review_payee_key')
+    fields = ('description', 'amount', 'account_id', 'review_payee_label', 'review_payee_key',
+              'merchant_type', 'merchant_code', 'payee_name', 'payee_address', 'payee_bank', 'payment_reference')
     return any(query in ' '.join(str(entry[key]).casefold().split())
                for key in fields if entry.get(key) is not None)

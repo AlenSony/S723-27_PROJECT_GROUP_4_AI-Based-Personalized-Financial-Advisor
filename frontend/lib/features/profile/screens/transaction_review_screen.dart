@@ -27,7 +27,7 @@ class _TransactionReviewScreenState
   int _requestedOffset = 0;
   int _requestId = 0;
   final _drafts = <String, String>{};
-  final _selected = <String, String?>{};
+  final _selected = <String, ({String? current, bool debit})>{};
   final _savedIds = <String>{};
   final _rowErrors = <String, String>{};
   String _search = '';
@@ -36,6 +36,7 @@ class _TransactionReviewScreenState
   String? _editingId;
   final _groupLimits = <String, int>{};
   bool get _busy => _loading || _saving;
+  bool get _canChangeRules => !_busy && _drafts.isEmpty && _selected.isEmpty;
   static const _pageSize = 12;
   static const _groupPreviewSize = 5;
   List<Map<String, dynamic>> get _rows =>
@@ -136,6 +137,186 @@ class _TransactionReviewScreenState
   int _pageUnits(Map<String, dynamic>? data) =>
       ((data?['unit_total'] ?? data?['total']) as num? ?? 0).toInt();
 
+  Future<void> _manageRules() async {
+    if (!_canChangeRules) return;
+    final api = ref.read(apiClientProvider);
+    setState(() => _loading = true);
+    late final List<Map<String, dynamic>> rules;
+    try {
+      final response = await api.get('/transactions/review/automation');
+      rules = (response['rules'] as List).cast<Map<String, dynamic>>();
+    } catch (_) {
+      if (mounted) {
+        setState(() => _saveMessage = 'Could not load automatic categories.');
+      }
+      return;
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+    if (!mounted) return;
+    final rule = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+            children: [
+              Text('Automatic categories',
+                  style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 8),
+              const Text(
+                  'Three consistent corrections can categorize earlier and future payments. Credits and debits learn separately. Undo keeps your manual choices.'),
+              const SizedBox(height: 12),
+              if (rules.isEmpty) const Text('No active rules yet.'),
+              for (final rule in rules)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title:
+                      Text((rule['merchant_name'] ?? rule['payee']) as String),
+                  subtitle: Text(
+                      "${rule['merchant_name'] != null ? '${rule['payee']}\n' : ''}"
+                      "${rule['is_expense'] == false ? 'Credits' : 'Debits'} · ${rule['assigned_count']} automatic\n"
+                      "${_ruleDescription(rule)}\n"
+                      "${_ruleSource(rule)}"),
+                  trailing: TextButton(
+                    onPressed: () => Navigator.pop(context, rule),
+                    child: const Text('Undo'),
+                  ),
+                ),
+            ]),
+      ),
+    );
+    if (mounted && rule != null) {
+      await _changeRule(rule['transaction_id'], rule['payee'], null,
+          debit: rule['is_expense'] != false);
+    }
+  }
+
+  String _ruleSource(Map<String, dynamic> rule) => switch (rule['mode']) {
+        'always' => 'Always apply',
+        'merchant_directory' => 'Merchant directory',
+        'behavioral' => 'Payment pattern and purpose',
+        _ => "${rule['confirmation_count']} corrections",
+      };
+
+  String _ruleDescription(Map<String, dynamic> rule) {
+    if (rule['mode'] != 'mixed') return rule['category'] as String;
+    String amount(num value) =>
+        CurrencyFormatter.formatRupees(value.toDouble());
+    return (rule['bands'] as List)
+        .map(
+            (b) => "${b['category']} · ${amount(b['min'])}–${amount(b['max'])}")
+        .join('\n');
+  }
+
+  Future<void> _chooseRule(Map<String, dynamic> row) async {
+    final debit = row['is_expense'] != false;
+    final suggestion = row['suggested_category'] as String?;
+    final choices = suggestion == null ||
+            row['suggestion_source'] == 'behavioral'
+        ? (_data![debit ? 'expense_categories' : 'credit_categories'] as List)
+            .cast<String>()
+        : [suggestion];
+    final category = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: Text(debit
+            ? 'Always categorize this payee as…'
+            : 'Always categorize credits from this sender as…'),
+        children: [
+          for (final choice in choices)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, choice),
+              child: Text(choice),
+            ),
+        ],
+      ),
+    );
+    if (mounted && category != null) {
+      await _changeRule(
+          row['transaction_id'], row['review_payee_key'], category,
+          debit: debit);
+    }
+  }
+
+  Future<void> _changeRule(String id, String payee, String? category,
+      {required bool debit, bool resume = false}) async {
+    final undo = category == null && !resume;
+    final direction = debit ? 'debits' : 'credits';
+    var merchantName = '';
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(undo
+            ? 'Stop automatic categories?'
+            : resume
+                ? 'Resume learned categories?'
+                : 'Always use $category?'),
+        scrollable: true,
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(undo
+              ? 'Automatic $direction for $payee will return to review. Your manual choices will stay saved.'
+              : resume
+                  ? 'Recheck earlier and future $direction for $payee using your confirmed amounts and categories.'
+                  : 'Apply $category to eligible unresolved $direction for $payee, including those outside this page and future uploads. You can undo this under Automatic categories.'),
+          if (debit && !undo && !resume)
+            TextField(
+              key: const ValueKey('merchant-name'),
+              maxLength: 64,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(
+                labelText: 'Merchant name (optional)',
+                helperText: 'Private to your account',
+              ),
+              onChanged: (value) => merchantName = value.trim(),
+            ),
+        ]),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(undo
+                  ? 'Stop and undo'
+                  : resume
+                      ? 'Resume'
+                      : 'Always apply')),
+        ],
+      ),
+    );
+    if (!mounted || confirm != true) return;
+    final revision = ref.read(financialDataRevisionProvider.notifier);
+    setState(() => _saving = true);
+    try {
+      await ref
+          .read(apiClientProvider)
+          .post('/transactions/review/automation', data: {
+        'transaction_id': id,
+        'category': category,
+        if (merchantName.isNotEmpty) 'merchant_name': merchantName,
+        if (resume) 'resume': true
+      });
+      if (revision.mounted) revision.state++;
+      if (!mounted) return;
+      setState(() {
+        _editingId = null;
+        _saveMessage = undo
+            ? 'Automatic matches returned to review.'
+            : 'Automatic category saved.';
+      });
+      await _load(offset: 0);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _saveMessage =
+            'Could not update this payee. Refresh and check your corrections.');
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   String? _currentCategory(Map<String, dynamic> row) =>
       row['is_internal_transfer'] == true
           ? 'Own Account Transfer'
@@ -151,13 +332,22 @@ class _TransactionReviewScreenState
         : null;
   }
 
+  List<String> _choices(List<String> categories, bool debit) {
+    final credits = (_data?['credit_categories'] as List?)?.cast<String>() ??
+        const <String>[];
+    final common = categories.where((label) => !credits.contains(label));
+    return [if (!debit) ...credits, ...common];
+  }
+
   Future<void> _stageSelected(List<String> categories) async {
+    final choices =
+        _choices(categories, _selected.values.any((item) => item.debit));
     final category = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
         title: Text('Category for ${_selected.length} selected'),
         children: [
-          for (final category in categories)
+          for (final category in choices)
             SimpleDialogOption(
               onPressed: () => Navigator.of(context).pop(category),
               child: category == 'Own Account Transfer'
@@ -176,7 +366,7 @@ class _TransactionReviewScreenState
     if (!mounted || category == null) return;
     setState(() {
       for (final entry in _selected.entries) {
-        _stageCategory(entry.key, entry.value, category);
+        _stageCategory(entry.key, entry.value.current, category);
       }
       _selected.clear();
     });
@@ -270,6 +460,7 @@ class _TransactionReviewScreenState
     final searching = _search.isNotEmpty;
     final units = _pageUnits(_data);
     final grouped = _data?.containsKey('unit_total') == true;
+    final priority = (_data?['priority_groups'] as num?)?.toInt() ?? 0;
     final categories = (_data?['categories'] as List? ?? [])
         .whereType<String>()
         .toSet()
@@ -317,6 +508,28 @@ class _TransactionReviewScreenState
                 key: ValueKey((_search, _offset)),
                 padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),
                 children: [
+              if (_data?['expense_categories'] != null)
+                Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (rows.isNotEmpty)
+                        Text('Most pending first',
+                            style: theme.textTheme.titleSmall),
+                      TextButton.icon(
+                        onPressed: _canChangeRules ? _manageRules : null,
+                        icon: const Icon(Icons.tune_rounded, size: 18),
+                        label: const Text('Automatic categories'),
+                      ),
+                    ]),
+              if (priority > 0 && _offset == 0)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text(
+                      'The first $priority ${priority == 1 ? 'group covers' : 'groups cover'} '
+                      "${_data!['priority_transactions']} pending transactions.",
+                      style: theme.textTheme.bodyMedium),
+                ),
               if (_error != null) ...[
                 const SizedBox(height: 16),
                 Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
@@ -346,10 +559,7 @@ class _TransactionReviewScreenState
                       ? 'Try a different search or clear it.'
                       : 'You’re all caught up.')
                 ])),
-              for (final debit in [true, false])
-                ..._upiGroups(rows, categories, debit: debit),
-              for (final row in rows.where((row) => row['is_upi'] != true))
-                _transactionRow(row, categories),
+              ..._reviewGroups(rows, categories),
             ])),
         if (_saveMessage != null)
           Padding(
@@ -423,35 +633,81 @@ class _TransactionReviewScreenState
     );
   }
 
-  List<Widget> _upiGroups(
-      List<Map<String, dynamic>> rows, List<String> categories,
-      {required bool debit}) {
+  List<Widget> _reviewGroups(
+      List<Map<String, dynamic>> rows, List<String> categories) {
+    // Keep server ranking across directions and payment methods.
     final groups = <String, List<Map<String, dynamic>>>{};
     for (final row in rows) {
-      if (row['is_upi'] == true && (row['is_expense'] != false) == debit) {
-        final key = row['review_payee_key'] as String?;
-        final group =
-            key == null ? 'row:${row['transaction_id']}' : 'payee:$key';
-        groups.putIfAbsent(group, () => []).add(row);
-      }
+      final key = row['review_payee_key'] as String?;
+      final group = key == null
+          ? 'row:${row['transaction_id']}'
+          : "${row['is_pos'] == true ? 'pos' : 'upi'}:${row['is_expense'] != false}:$key";
+      groups.putIfAbsent(group, () => []).add(row);
     }
-    if (groups.isEmpty) return [];
     return [
-      Padding(
-        padding: const EdgeInsets.symmetric(vertical: 12),
-        child: Text(debit ? 'UPI debits' : 'UPI credits',
-            style: Theme.of(context).textTheme.titleLarge),
-      ),
       for (final entry in groups.entries)
-        _upiGroup(entry.key, entry.value, categories, debit),
+        if (entry.value.first['is_upi'] == true ||
+            entry.value.first['is_pos'] == true)
+          _payeeGroup(entry.key, entry.value,
+              _choices(categories, entry.value.first['is_expense'] != false))
+        else
+          _transactionRow(entry.value.first,
+              _choices(categories, entry.value.first['is_expense'] != false)),
     ];
   }
 
-  Widget _upiGroup(String key, List<Map<String, dynamic>> rows,
-      List<String> categories, bool debit) {
+  String _paymentSummary(List<Map<String, dynamic>> rows) {
+    final amounts = rows
+        .map((r) => r['amount'])
+        .whereType<num>()
+        .map((n) => n.abs())
+        .toList()
+      ..sort();
+    final dates = rows
+        .map((r) => DateTime.tryParse(r['date'] ?? ''))
+        .whereType<DateTime>()
+        .toList()
+      ..sort();
+    final mid = amounts.length ~/ 2;
+    final parts = <String>[];
+    if (amounts.isNotEmpty) {
+      final median = (amounts[mid] + amounts[(amounts.length - 1) ~/ 2]) / 2;
+      parts.add(
+          'Median ${CurrencyFormatter.formatRupees(median, showDecimals: median % 1 != 0)}');
+    }
+    if (dates.length > 1) {
+      final days = dates.last.difference(dates.first).inDays;
+      final interval = (days / (dates.length - 1)).round();
+      parts.add(days == 0
+          ? 'Same day'
+          : interval < 1
+              ? 'Multiple per day'
+              : interval == 1
+                  ? 'Daily on average'
+                  : 'Every $interval days on average');
+    }
+    return parts.join(' · ');
+  }
+
+  Widget _payeeGroup(String groupKey, List<Map<String, dynamic>> rows,
+      List<String> categories) {
+    final debit = rows.first['is_expense'] != false;
+    final rail = rows.first['is_pos'] == true ? 'POS' : 'UPI';
     final label =
         rows.first['review_payee_label'] as String? ?? 'Payee unavailable';
     final payeeKey = rows.first['review_payee_key'] as String? ?? '';
+    final types = rows
+        .map((r) => r['merchant_type'])
+        .whereType<String>()
+        .where((s) => s.isNotEmpty)
+        .toSet();
+    final partial = rows.first['payee_address_partial'] == true;
+    final details = [
+      if (types.length == 1 &&
+          rows.every((r) => r['merchant_type'] == types.first))
+        types.first,
+      if (partial) 'Partial UPI ID',
+    ];
     final showHandle = payeeKey.contains('@') &&
         !payeeKey.contains('/') &&
         payeeKey != label.toLowerCase();
@@ -463,7 +719,12 @@ class _TransactionReviewScreenState
     final suggestions = <({String id, String? current, String category})>[];
     for (final row in rows) {
       final id = row['transaction_id'] as String?;
-      if (id == null || id.isEmpty || _drafts.containsKey(id)) continue;
+      if (id == null ||
+          id.isEmpty ||
+          _drafts.containsKey(id) ||
+          row['context_note'] != null) {
+        continue;
+      }
       final suggestion = _suggestedCategory(row, categories);
       if (suggestion != null) {
         suggestions.add(
@@ -471,17 +732,69 @@ class _TransactionReviewScreenState
       }
     }
     final suggestionCount = suggestions.length;
-    final groupKey = 'upi-$debit-$key';
+    final eligible =
+        rows.where((row) => row['learning_mode'] != null).firstOrNull;
+    final mode = eligible?['learning_mode'];
+    final count = eligible?['confirmation_count'] ?? 0;
     final limit = _groupLimits[groupKey] ?? _groupPreviewSize;
     return ExpansionTile(
       key: PageStorageKey(groupKey),
-      title: Text(label),
+      tilePadding: const EdgeInsets.symmetric(horizontal: 8),
+      title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text("$rail ${debit ? 'debits' : 'credits'}",
+            style: Theme.of(context).textTheme.labelSmall),
+        Text(label),
+      ]),
       subtitle: Text('${showHandle ? '$payeeKey\n' : ''}'
+          "${details.isEmpty ? '' : '${details.join(' · ')}\n'}"
           '${rows.length} ${rows.length == 1 ? 'transaction' : 'transactions'}'
           '${selectedCount > 0 ? ' · $selectedCount selected' : ''}'
           '${stagedCount > 0 ? ' · $stagedCount staged' : ''}'
           '${suggestionCount > 0 ? ' · Suggestions available' : ''}'),
       children: [
+        if (rows.length > 1)
+          Align(
+              alignment: Alignment.centerLeft,
+              child: Text(_paymentSummary(rows))),
+        if (eligible != null) ...[
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+                switch (mode) {
+                  'conflict' =>
+                    'Different past categories. Review each payment separately.',
+                  'paused' => 'Automatic categories are paused for this payee.',
+                  'learned' =>
+                    'Matching payments are categorized automatically. Check these exceptions individually.',
+                  'mixed' =>
+                    'Different amounts have different categories. Check these exceptions individually.',
+                  'always' =>
+                    'Only exceptions to your automatic category appear here.',
+                  _ =>
+                    '$count of 3 matching corrections. Matching earlier and future ${debit ? 'debits' : 'credits'} can be categorized automatically.',
+                },
+                style: Theme.of(context).textTheme.bodySmall),
+          ),
+          if (eligible['can_resume'] == true)
+            TextButton(
+              onPressed: _canChangeRules
+                  ? () => _changeRule(
+                      eligible['transaction_id'], payeeKey, null,
+                      debit: debit, resume: true)
+                  : null,
+              child: const Text('Resume learned categories'),
+            )
+          else if (mode == 'suggest' || mode == 'paused')
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: _canChangeRules ? () => _chooseRule(eligible) : null,
+                child: Text(debit
+                    ? 'Always categorize this payee…'
+                    : 'Always categorize credits from this sender…'),
+              ),
+            ),
+        ],
         if (rows.length > 1 && suggestionCount > 0)
           Align(
             alignment: AlignmentDirectional.centerStart,
@@ -531,7 +844,8 @@ class _TransactionReviewScreenState
     final id = row['transaction_id'] as String?;
     if (id == null || id.isEmpty) return;
     if (selected) {
-      _selected[id] = _currentCategory(row);
+      _selected[id] =
+          (current: _currentCategory(row), debit: row['is_expense'] != false);
     } else {
       _selected.remove(id);
     }
@@ -543,11 +857,20 @@ class _TransactionReviewScreenState
     final amount = (row['amount'] as num?)?.toDouble();
     final currentCategory = _currentCategory(row);
     final payee = row['review_payee_label'] as String?;
+    final inGroup = row['is_upi'] == true || row['is_pos'] == true;
+    final paymentDetails = [
+      if (!inGroup && (row['payment_method'] ?? '') != '')
+        row['payment_method'],
+      if ((row['payee_bank'] ?? '') != '') row['payee_bank'],
+      if ((row['merchant_type'] ?? '') != '')
+        "${row['merchant_type']} · MCC ${row['merchant_code']}",
+      if ((row['payment_reference'] ?? '') != '')
+        "Ref ${row['payment_reference']}",
+    ].join(' · ');
     final description = row['description'] as String? ?? 'Transaction';
     final date = row['date'] as String? ?? 'Date unavailable';
     final draft = _drafts[id];
     final suggestedCategory = _suggestedCategory(row, categories);
-    final inGroup = row['is_upi'] == true;
     final editing = _editingId == id;
     final amountLabel = amount == null || !amount.isFinite
         ? 'Amount unavailable'
@@ -581,6 +904,8 @@ class _TransactionReviewScreenState
               else ...[
                 currentCategory ?? 'Uncategorized',
                 if (suggestedCategory != null) 'Suggested · $suggestedCategory',
+                if (row['context_note'] is String)
+                  row['context_note'] as String,
               ],
             ].join(' · ')),
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -595,6 +920,10 @@ class _TransactionReviewScreenState
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    if (paymentDetails.isNotEmpty) ...[
+                      Text(paymentDetails, style: theme.textTheme.bodySmall),
+                      const SizedBox(height: 6),
+                    ],
                     if (inGroup || (payee != null && payee != description)) ...[
                       SelectableText(description,
                           key: PageStorageKey('review-description-$id'),

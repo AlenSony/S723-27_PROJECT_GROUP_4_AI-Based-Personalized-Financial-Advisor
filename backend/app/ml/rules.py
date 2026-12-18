@@ -39,17 +39,31 @@ transaction datasets):
 import logging
 import re
 
+from .financial_events import ADVERTISING, CARD_REPAYMENT, DIVIDEND, SETTLEMENT
+
 logger = logging.getLogger(__name__)
 
 CASH_DEPOSIT_CATEGORY = "Cash Deposit"
 UPI_REVERSAL_CATEGORY = "UPI Reversal"
+PERSONAL_CREDITS = {
+    "Family Support": "family_support",
+    "Reimbursement": "reimbursement",
+    "Shared Expense Settlement": "shared_expense_settlement",
+    "Refund": "refund",
+    "Personal Transfer": "personal_transfer",
+}
+VARIABLE_INCOME = {"Business Income", "Freelance Income"}
+CREDIT_CATEGORIES = set(PERSONAL_CREDITS) | VARIABLE_INCOME
 NON_INCOME_CREDIT_TYPES = {
+    **PERSONAL_CREDITS,
     CASH_DEPOSIT_CATEGORY: "cash_deposit",
     UPI_REVERSAL_CATEGORY: "upi_reversal",
 }
 
 # (regex pattern, category, financial_role, spend_type) - order matters, first match wins.
 RULES = [
+    # Address-only UPI rows have no verified merchant or purpose.
+    (r"^upi (?:dr|cr) vpa\b", "Transfer", "Ambiguous Transfer", "discretionary"),
     # --- Structural / non-merchant transaction types (checked first: these
     # are unambiguous statement codes, not merchant names, so there's no
     # risk of them being "stolen" by a later, more generic merchant rule) ---
@@ -68,6 +82,9 @@ RULES = [
     # source of a credit. Keep these in review unless an explicit rule above
     # already identified the source or type of credit.
     (r"\bupi\s+cr\b", "Transfer", "Ambiguous Transfer", "discretionary"),
+    # The remitter on an ACH credit may also be a retailer or utility.
+    # Only explicit income evidence above should override credit review.
+    (r"^ach\s*cr\b", "Transfer", "Ambiguous Transfer", "discretionary"),
     (r"\bgoog\s*payme\b", "Interest & Cashback", "Income", "non_discretionary"),
 
     # --- Loans, EMIs, insurance, investments, education (fairly distinctive
@@ -80,6 +97,13 @@ RULES = [
     (r"\b(?:apj\s+abdu(?:l)?\s+hdfc\s+apjabdulka\w*|college\s+sbin\s+cechengann(?:ur)?|apj\s+abdul\s+kalam\s+technological\s+university|college\s+of\s+engineering\s+chengannur)\b", "Education", "Essential", "non_discretionary"),
     (r"\b(byju'?s?|unacademy|vedantu|udemy|coursera|upgrad|tuition\s*fee|college\s*fee|school\s*fee|schoolfee)\b", "Education", "Essential", "non_discretionary"),
 
+    # Merchant types extracted from compact UPI addresses. Keep these scoped
+    # to the merchant field so that free-text notes cannot trigger them.
+    (r"^upi dr [a-z]+ (?:supermarket|hypermarket|grocerystore)$", "Groceries", "Essential", "non_discretionary"),
+    (r"^upi dr (?:chai hut|[a-z]+ (?:bakery|restaurant))$", "Food & Delivery", "Discretionary", "discretionary"),
+    (r"^upi dr (?:kerala rtc|kmrl prepaid card|[a-z]+ (?:petrolpump|metrocard))$", "Transport", "Essential", "non_discretionary"),
+    (r"^upi dr gpay (?:recharge|tv internet)$", "Utilities", "Essential", "non_discretionary"),
+    (r"^upi dr [a-z]+ bookstore$", "Shopping", "Discretionary", "discretionary"),
     # --- Groceries BEFORE Food & Delivery (e.g. "swiggy instamart") ---
     (r"\b(bigbasket|blinkit|zepto|swiggy\s*instamart|dunzo|jiomart|\bdmart\b|reliance\s*fresh|reliance\s*smart|spencer'?s|nature'?s\s*basket|grofers|m\s*m\s*mart|\blulu\b)\b", "Groceries", "Essential", "non_discretionary"),
     # Match truncated restaurant names in the UPI payee field, using the
@@ -131,6 +155,12 @@ _COMPILED_RULES = [(re.compile(pattern), category) for pattern, category, _, _ i
 
 _CATEGORY_TO_ROLE = {category: role for _, category, role, _ in RULES}
 _CATEGORY_TO_ROLE.update({
+    **dict.fromkeys(PERSONAL_CREDITS, "Non-income Credit"),
+    **dict.fromkeys(VARIABLE_INCOME, "Income"),
+    DIVIDEND: "Income",
+    SETTLEMENT: "Savings",
+    CARD_REPAYMENT: "Card Repayment",
+    ADVERTISING: "Discretionary",
     "Own Account Transfer": "Internal Transfer",
     "Salary/Income": "Income",
     "Recurring Income": "Income",
@@ -140,6 +170,11 @@ _CATEGORY_TO_ROLE.update({
 
 _CATEGORY_TO_SPEND_TYPE = {category: spend_type for _, category, _, spend_type in RULES}
 _CATEGORY_TO_SPEND_TYPE.update({
+    **dict.fromkeys(CREDIT_CATEGORIES, "non_discretionary"),
+    DIVIDEND: "non_discretionary",
+    SETTLEMENT: "non_discretionary",
+    CARD_REPAYMENT: "non_discretionary",
+    ADVERTISING: "discretionary",
     "Own Account Transfer": "non_discretionary",
     "Salary/Income": "non_discretionary",
     "Recurring Income": "non_discretionary",
@@ -223,4 +258,4 @@ def get_trust_tier(source: str, confidence: float) -> str:
         return TRUST_TIER_TOTALS_ONLY
 
 # Identifies the version of rules logic for future schema recategorizations
-RULES_VERSION = "1.8.0"
+RULES_VERSION = "1.9.0"

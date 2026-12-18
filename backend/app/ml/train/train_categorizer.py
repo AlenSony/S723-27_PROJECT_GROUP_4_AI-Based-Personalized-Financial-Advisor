@@ -1,55 +1,156 @@
-"""
-Trains a TF-IDF + Logistic Regression classifier on labeled transaction
-descriptions and saves the fitted pipeline to app/ml/artifacts/categorizer_model.joblib
+"""Evaluate the categorizer, then fit on the full training corpus unless --evaluate-only."""
 
-Run from anywhere:
-    python app/ml/train/train_categorizer.py
-"""
+import argparse
 import os
+from pathlib import Path
 import sys
+import tempfile
 
 import joblib
 import pandas as pd
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import classification_report
-from sklearn.model_selection import train_test_split
+from sklearn.metrics import accuracy_score, classification_report, f1_score
+from sklearn.model_selection import StratifiedKFold
 from sklearn.pipeline import Pipeline
+from threadpoolctl import threadpool_limits
 
-# Allow running this file directly without package installation
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from normalize import normalize_merchant  # noqa: E402
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-_ML_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA_PATH = os.path.join(_ML_DIR, "data", "sample_transactions.csv")
-ARTIFACT_DIR = os.path.join(_ML_DIR, "artifacts")
-MODEL_PATH = os.path.join(ARTIFACT_DIR, "categorizer_model.joblib")
+from app.ml.categorizer import CONFIDENCE_THRESHOLD, DEFAULT_MODEL_PATH
+from app.ml.financial_events import financial_event
+from app.ml.normalize import normalize_merchant
+from app.ml.rules import _CATEGORY_TO_ROLE, match_rule
 
 
-def main():
-    df = pd.read_csv(DATA_PATH)
-    df["normalized"] = df["description"].apply(normalize_merchant)
+DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+DATA_PATH = DATA_DIR / "sample_transactions.csv"
+HOLDOUT_PATH = DATA_DIR / "categorizer_holdout.csv"
+MODEL_PATH = Path(DEFAULT_MODEL_PATH)
+FOLDS = 5
+REVIEW_LABELS = {"Transfer", "Uncategorized"}
 
-    X_train, X_test, y_train, y_test = train_test_split(
-        df["normalized"], df["category"],
-        test_size=0.2, random_state=42, stratify=df["category"],
-    )
 
-    pipeline = Pipeline([
+def load_data(training_path=DATA_PATH, holdout_path=HOLDOUT_PATH):
+    training = pd.read_csv(training_path, keep_default_na=False)
+    holdout = pd.read_csv(holdout_path, keep_default_na=False)
+    for frame in (training, holdout):
+        unknown = set(frame["category"]) - _CATEGORY_TO_ROLE.keys()
+        if unknown:
+            raise ValueError(f"Unsupported categories: {sorted(unknown)}")
+        frame["normalized"] = frame["description"].map(normalize_merchant)
+        if frame["normalized"].eq("").any():
+            raise ValueError("Empty normalized description")
+        frame["rule"] = [
+            financial_event(raw) or match_rule(norm)
+            for raw, norm in zip(frame["description"], frame["normalized"])
+        ]
+
+    # Prevent near duplicates differing only in references or card endings.
+    descriptions = pd.concat([training, holdout], ignore_index=True)["normalized"]
+    fingerprints = descriptions.str.replace(r"\d+", "#", regex=True)
+    if fingerprints.duplicated().any():
+        raise ValueError("Duplicate normalized narration in training or holdout data")
+    if training["group"].str.strip().eq("").any():
+        raise ValueError("Every training example needs an evaluation group")
+    if training.groupby("group")["category"].nunique().max() > 1:
+        raise ValueError("A training group spans multiple labels")
+    if training.groupby("category")["group"].nunique().min() < FOLDS:
+        raise ValueError(f"Each category needs at least {FOLDS} distinct groups")
+    return training, holdout
+
+
+def build_pipeline():
+    return Pipeline([
         ("tfidf", TfidfVectorizer(ngram_range=(1, 2), min_df=1)),
         ("clf", LogisticRegression(max_iter=1000, class_weight="balanced")),
     ])
 
-    pipeline.fit(X_train, y_train)
 
-    preds = pipeline.predict(X_test)
-    print("Held-out evaluation:\n")
-    print(classification_report(y_test, preds))
+def grouped_splits(training):
+    """Stratify whole families to represent every category in each test fold."""
+    groups = training.drop_duplicates("group")
+    folds = StratifiedKFold(n_splits=FOLDS, shuffle=True, random_state=42)
+    for _, test in folds.split(groups, groups["category"]):
+        held_out = training["group"].isin(groups.iloc[test]["group"])
+        yield training.index[~held_out], training.index[held_out]
 
-    os.makedirs(ARTIFACT_DIR, exist_ok=True)
-    joblib.dump(pipeline, MODEL_PATH)
+
+def predictions(model, frame):
+    probabilities = model.predict_proba(frame["normalized"])
+    return pd.DataFrame({
+        "prediction": model.classes_[probabilities.argmax(axis=1)],
+        "confidence": probabilities.max(axis=1),
+    }, index=frame.index)
+
+
+def evaluate(frame, predicted, title, *, per_category=False):
+    """Measure ML alone and rule-first decisions before transfer and LLM handling."""
+    result = frame.join(predicted)
+    actual = result["category"]
+    guesses = result["prediction"]
+    misses = result["rule"].isna()
+    accepted = misses & result["confidence"].ge(CONFIDENCE_THRESHOLD)
+    decisions = result["rule"].fillna(guesses.where(accepted))
+    automatic = decisions.notna() & ~decisions.isin(REVIEW_LABELS)
+    ambiguous = actual.isin(REVIEW_LABELS)
+    filled = accepted & automatic
+    correct = decisions.eq(actual)
+    precision = f"{correct[automatic].mean():.1%}" if automatic.any() else "n/a"
+    print(f"\n{title} ({len(result)} rows)")
+    print(f"ML top-1 accuracy {accuracy_score(actual, guesses):.1%}, "
+          f"macro F1 {f1_score(actual, guesses, average='macro', zero_division=0):.3f}")
+    if per_category:
+        print(classification_report(actual, guesses, zero_division=0, digits=3))
+    print(f"Rule misses: {misses.sum()}, ML top-1 correct on misses: "
+          f"{(misses & guesses.eq(actual)).sum()}, threshold: {CONFIDENCE_THRESHOLD}")
+    print(f"ML automatic decisions on rule misses: {filled.sum()}, "
+          f"correct: {(filled & correct).sum()}, review labels: {(accepted & ~automatic).sum()}, "
+          f"below threshold: {(misses & ~accepted).sum()}")
+    print(f"Rules + ML automatic coverage: {automatic.mean():.1%}, "
+          f"precision: {precision}, "
+          f"ambiguous rows automatically categorized: {(ambiguous & automatic).sum()}/{ambiguous.sum()}")
+    errors = result.loc[automatic & ~correct, ["category"]].copy()
+    if not errors.empty:
+        errors["assigned"] = decisions.loc[errors.index]
+        print("Most frequent automatic errors (expected, assigned, count)")
+        print(errors.value_counts().head(5).to_string())
+    return result.assign(decision=decisions, automatic=automatic)
+
+
+def train(evaluate_only=False):
+    training, holdout = load_data()
+    print(f"Synthetic training data: {len(training)} rows, "
+          f"{training['category'].nunique()} categories, {training['group'].nunique()} groups")
+    out_of_fold = []
+    for train_idx, test_idx in grouped_splits(training):
+        fold = training.loc[train_idx]
+        model = build_pipeline().fit(fold["normalized"], fold["category"])
+        out_of_fold.append(predictions(model, training.loc[test_idx]))
+    evaluate(training, pd.concat(out_of_fold), "Grouped cross-validation", per_category=True)
+
+    model = build_pipeline().fit(training["normalized"], training["category"])
+    evaluate(holdout, predictions(model, holdout), "Hand-written synthetic validation cases")
+    if evaluate_only:
+        return
+
+    # Replace only a complete artifact so a concurrent upload can still load it.
+    MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=MODEL_PATH.parent, delete=False) as tmp:
+        path = Path(tmp.name)
+    try:
+        joblib.dump(model, path)
+        os.replace(path, MODEL_PATH)
+    finally:
+        path.unlink(missing_ok=True)
     print(f"Model saved to {MODEL_PATH}")
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--evaluate-only", action="store_true", help="Run both evaluations without saving")
+    args = parser.parse_args()
+    # Tiny sparse operations are faster without a large BLAS worker pool.
+    with threadpool_limits(limits=1, user_api="blas"):
+        train(evaluate_only=args.evaluate_only)

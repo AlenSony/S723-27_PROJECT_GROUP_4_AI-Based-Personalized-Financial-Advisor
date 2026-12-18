@@ -27,6 +27,44 @@ class _ReviewBatchApi implements ApiClient {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _AutomationApi implements ApiClient {
+  bool enabled = false;
+
+  @override
+  Future<Map<String, dynamic>> get(String path) async {
+    expect(path, '/transactions/review/automation');
+    return {
+      'rules': [
+        if (enabled)
+          {
+            'payee': 'store@upi',
+            'merchant_name': 'Corner Market',
+            'category': 'Groceries',
+            'mode': 'always',
+            'assigned_count': 2,
+            'transaction_id': 'out1'
+          },
+      ]
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> post(String path,
+      {Map<String, dynamic>? data, Duration? receiveTimeout}) async {
+    expect(path, '/transactions/review/automation');
+    expect(data, {
+      'transaction_id': 'out1',
+      'category': enabled ? null : 'Groceries',
+      if (!enabled) 'merchant_name': 'Corner Market',
+    });
+    enabled = !enabled;
+    return {};
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 Map<String, dynamic> row(String id) => {
       'transaction_id': id,
       'description': 'Transfer $id',
@@ -59,6 +97,169 @@ Future<void> saveChanges(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+      'partial UPI address shows merchant type and the original narration',
+      (tester) async {
+    const raw = 'UPIOUT/123456789012/partial@/Paid/5812';
+    await tester.pumpWidget(reviewApp(
+        home: TransactionReviewScreen(
+      load: (_, __) async => {
+        'total': 1,
+        'unit_total': 1,
+        'categories': ['Transfer', 'Groceries'],
+        'transactions': [
+          {
+            ...row('partial'),
+            'is_expense': true,
+            'is_upi': true,
+            'description': raw,
+            'payee_address_partial': true,
+            'review_payee_label': 'partial@…',
+            'merchant_type': 'Restaurant',
+            'merchant_code': '5812',
+            'payment_reference': '123456789012',
+          },
+        ],
+      },
+    )));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Restaurant · Partial UPI ID'), findsOneWidget);
+    await tester.tap(find.text('partial@…'));
+    await tester.pumpAndSettle();
+    expect(find.text('Always categorize this payee…'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('review-partial')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('MCC 5812'), findsOneWidget);
+    expect(find.text(raw), findsOneWidget);
+  });
+
+  testWidgets(
+      'incoming rules offer only credit labels and keep outliers out of bulk suggestions',
+      (tester) async {
+    tester.view.physicalSize = const Size(820, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(reviewApp(
+        home: TransactionReviewScreen(
+      load: (_, __) async => {
+        'total': 2,
+        'unit_total': 1,
+        'categories': [
+          'Transfer',
+          'Groceries',
+          'Family Support',
+          'Reimbursement'
+        ],
+        'expense_categories': ['Groceries'],
+        'credit_categories': ['Family Support', 'Reimbursement'],
+        'transactions': [
+          for (final id in ['normal', 'exception'])
+            {
+              ...row(id),
+              'is_expense': false,
+              'is_upi': true,
+              'review_payee_key': 'sample@upi',
+              'review_payee_label': 'Sender',
+              'learning_mode': 'suggest',
+              'confirmation_count': 1,
+              'suggested_category': 'Reimbursement',
+              if (id == 'exception') 'context_note': 'Check the amount.',
+            },
+        ],
+      },
+    )));
+    await tester.pumpAndSettle();
+    Future<void> tap(String text) async {
+      await tester.tap(find.text(text));
+      await tester.pumpAndSettle();
+    }
+
+    await tap('Sender');
+    expect(find.textContaining('earlier and future credits'), findsOneWidget);
+    await tap('Always categorize credits from this sender…');
+    expect(find.text('Groceries'), findsNothing);
+    await tap('Reimbursement');
+    expect(find.textContaining('unresolved credits'), findsOneWidget);
+    await tap('Cancel');
+    await tap('Apply suggestion to 1 matching transaction');
+    expect(find.text('Save changes (1)'), findsOneWidget);
+    expect(find.textContaining('Check the amount.'), findsOneWidget);
+  });
+
+  testWidgets(
+      'preserves ranked groups and supports enabling and undoing payee rules',
+      (tester) async {
+    tester.view.physicalSize = const Size(820, 1100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final api = _AutomationApi();
+    await tester.pumpWidget(ProviderScope(
+      overrides: [apiClientProvider.overrideWithValue(api)],
+      child: MaterialApp(
+          home: TransactionReviewScreen(
+              load: (_, __) async => {
+                    'total': api.enabled ? 3 : 5,
+                    'unit_total': api.enabled ? 1 : 2,
+                    'priority_groups': api.enabled ? 1 : 2,
+                    'priority_transactions': api.enabled ? 3 : 5,
+                    'categories': ['Transfer', 'Groceries'],
+                    'expense_categories': ['Groceries'],
+                    'transactions': [
+                      for (var i = 1; i <= 3; i++)
+                        {
+                          ...row('in$i'),
+                          'is_upi': true,
+                          'is_expense': false,
+                          'review_payee_key': 'person@upi',
+                          'review_payee_label': 'Person'
+                        },
+                      if (!api.enabled)
+                        for (var i = 1; i <= 2; i++)
+                          {
+                            ...row('out$i'),
+                            'is_upi': true,
+                            'is_expense': true,
+                            'review_payee_key': 'store@upi',
+                            'review_payee_label': 'Store',
+                            'learning_mode': 'suggest',
+                            'confirmation_count': 1,
+                            'suggested_category': 'Groceries',
+                            'date': '2026-10-0$i'
+                          },
+                    ],
+                  })),
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('Person')).dy,
+        lessThan(tester.getTopLeft(find.text('Store')).dy));
+    expect(find.text('The first 2 groups cover 5 pending transactions.'),
+        findsOneWidget);
+    Future<void> tap(String label) async {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    await tap('Store');
+    expect(find.textContaining('Daily on average'), findsOneWidget);
+    expect(find.textContaining('1 of 3 matching corrections'), findsOneWidget);
+    await tap('Always categorize this payee…');
+    await tap('Groceries');
+    expect(api.enabled, isFalse);
+    await tester.enterText(
+        find.byKey(const ValueKey('merchant-name')), 'Corner Market');
+    await tap('Always apply');
+    expect(api.enabled, isTrue);
+    expect(find.text('Store'), findsNothing);
+    await tap('Automatic categories');
+    expect(find.text('Corner Market'), findsOneWidget);
+    await tap('Undo');
+    await tap('Stop and undo');
+    expect(api.enabled, isFalse);
+    expect(find.text('Store'), findsOneWidget);
+  });
+
   testWidgets('group suggestion stages all matching rows for one batch save',
       (tester) async {
     tester.view.physicalSize = const Size(1000, 1000);
