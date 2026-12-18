@@ -7,10 +7,39 @@ import re
 UPI_MARKER = re.compile(r"\bupi(?:[\s_-]*(?:out|in))?\b", re.I)
 HANDLE = r"[a-z0-9][a-z0-9._+\-]*@[a-z][a-z0-9]+"
 _HANDLE = re.compile(HANDLE, re.I | re.ASCII)
+_PROSE = re.compile(r"^(?:ask|to|from|contact|paid|payment|memo|via)\s+", re.I)
+
+
+def address_field(value: str) -> str:
+    """Repair wrapped address fields without joining instructions to a VPA."""
+    value = value.strip()
+    if _PROSE.match(value) or value.count("@") > 1:
+        return ""
+    return "".join(value.split()).casefold()
+
+
 _COMPACT = re.compile(
     r"\bupi[\s_-]*(?P<direction>out|in)\s*/\s*\d[\d\s]*/"
-    r"(?P<payee>[^/]*)(?:/(?P<memo>[^/]*))?", re.I,
+    r"(?P<payee>[^/]*)(?:/(?P<tail>.*))?", re.I | re.S,
 )
+
+
+def original_compact_address(description: str) -> str | None:
+    """Return the compact field as used by the v2 transaction fingerprint."""
+    match = _COMPACT.search(description)
+    if not match:
+        return None
+    address = "".join(match["payee"].split()).casefold()
+    return address if _HANDLE.fullmatch(address) else ""
+
+# In this compact layout, the 24-character address column can end in the
+# middle of a valid-looking PSP suffix. Never fill missing characters.
+_COMPLETE_SUFFIXES = {
+    "okicici", "okaxis", "oksbi", "okhdfcbank", "okbizaxis", "okpayaxis",
+    "ybl", "paytm", "apl", "upi", "ibl", "axl", "sbi", "icici", "hdfcbank",
+    "axisbank", "indus", "federal", "fbl", "yesbank", "kotakpay", "barodampay",
+    "cnrb", "sib", "idfcbank", "pty", "ptys", "jupiteraxis", "yescred",
+}
 
 # Remove only known payment processors at the edges of the merchant field.
 # A QR ID, a person's address or a processor alone is not a merchant name.
@@ -59,9 +88,14 @@ class UPIPayment:
     address: str
     merchant: str | None
     memo: str
+    reference: str = ""
+    terminal_code: str = ""
 
     @property
     def handle(self) -> str | None:
+        if (self.terminal_code and len(self.address) == 24
+                and self.address.partition("@")[2] not in _COMPLETE_SUFFIXES):
+            return None
         return self.address if _HANDLE.fullmatch(self.address) else None
 
 
@@ -75,9 +109,15 @@ def parse_compact_upi(description: str) -> UPIPayment | None:
     match = _COMPACT.search(description)
     if not match:
         return None
-    address = "".join(match["payee"].split()).casefold()
+    address = address_field(match["payee"])
     outgoing = match["direction"].casefold() == "out"
     # The end of the bank suffix may be cut off after the @. The local part
     # can still carry a recognizable merchant even when handle is unavailable.
     merchant = merchant_name(address) if outgoing and address.count("@") <= 1 else None
-    return UPIPayment(outgoing, address, merchant, match["memo"] or "")
+    reference = "".join(match[0].split("/", 2)[1].split())
+    parts = (match["tail"] or "").split("/")
+    terminal = "".join(parts[-1].split())
+    if len(reference) != 12 or len(parts) > 2 or not re.fullmatch(r"\d{4}", terminal):
+        terminal = ""
+    memo = "" if terminal and len(parts) == 1 else parts[0]
+    return UPIPayment(outgoing, address, merchant, memo, reference, terminal)

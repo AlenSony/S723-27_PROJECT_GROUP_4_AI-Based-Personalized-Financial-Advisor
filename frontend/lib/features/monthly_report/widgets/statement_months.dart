@@ -229,7 +229,7 @@ class _StatementMonthsState extends State<StatementMonths> {
             final row = rows[index];
             return ListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text(row.description),
+              title: Text(row.title),
               subtitle: Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Wrap(
@@ -237,6 +237,10 @@ class _StatementMonthsState extends State<StatementMonths> {
                   runSpacing: 4,
                   alignment: WrapAlignment.spaceBetween,
                   children: [
+                    if (row.merchantType.isNotEmpty &&
+                        row.merchantType != row.title)
+                      Text(row.merchantType),
+                    if (row.description != row.title) Text(row.description),
                     Text('${row.date} · ${row.isExpense ? 'Debit' : 'Credit'}'),
                     Text(
                         '${row.isExpense ? '−' : '+'}${formatINR(row.amount.abs())}',

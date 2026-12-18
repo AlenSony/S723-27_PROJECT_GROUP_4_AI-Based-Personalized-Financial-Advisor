@@ -41,7 +41,12 @@ void main() {
         ],
       },
       'transactions': [
-        {'date': '2026-05-15', 'category': 'Rent', 'description': 'May rent'},
+        {
+          'date': '2026-05-15',
+          'category': 'Rent',
+          'description': 'May rent',
+          'payee_name': 'Maple Apartments'
+        },
         {'date': '2026-06-15', 'category': 'Rent', 'description': 'June rent'},
         {
           'date': '2026-05-02',
@@ -64,6 +69,7 @@ void main() {
     await tester.tap(find.text('Rent'));
     await tester.pumpAndSettle();
     expect(find.text('May rent'), findsOneWidget);
+    expect(find.text('Maple Apartments'), findsOneWidget);
     expect(find.text('June rent'), findsNothing);
     expect(find.text('May salary'), findsNothing);
   });

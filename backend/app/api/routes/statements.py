@@ -50,6 +50,7 @@ from app.core.security import get_current_user
 from app.db.mongo import get_database
 from app.ml.categorizer import ExpenseCategorizer
 from app.ml.enrichment import enrich_categorized_transactions
+from app.ml.parser.payee_extractor import PAYEE_FIELDS, extract_payee_details
 from app.ml.financial_events import excluded_from_spending, financial_event
 from app.ml.llm_fallback import get_llm_fallback_provider
 from app.ml.upi_review import UPI_MARKER, extract_upi_debit_memo, upi_memo_categories
@@ -188,6 +189,15 @@ class TransactionOut(BaseModel):
     category: str
     spend_type: str
     is_expense: bool
+    payee_name: str = ""
+    payee_address: str = ""
+    payee_address_partial: bool = False
+    payee_bank: str = ""
+    payment_method: str = ""
+    payment_reference: str = ""
+    merchant_type: str = ""
+    merchant_code: str = ""
+    merchant_name: str | None = None
 
 
 class CategoryTotalOut(BaseModel):
@@ -308,6 +318,8 @@ def _process_statement(
                     "is_expense": is_expense,
                     "expense_pattern": str(row.get("expense_pattern", "one_off")),
                     "payee_id": str(row.get("payee_id", "") or ""),
+                    "_identity_payee": row.get("_identity_payee", row.get("payee_id", "")),
+                    **{field: row[field] for field in PAYEE_FIELDS if field in row},
                     "source": str(row.get("source", "error")),
                     "confidence": float(row.get("confidence", 0.0)),
                     "normalized_text": str(row.get("normalized_text", "")),
@@ -426,6 +438,21 @@ def _parse_file(
     if "payee_id" not in df.columns:
         df["payee_id"] = ""
     df["payee_id"] = df["payee_id"].fillna("").astype(str)
+    df["_identity_payee"] = df.attrs.pop("identity_payees", df["payee_id"])
+    if file_extension != ".pdf":
+        # CSV imports often provide only a narration. Keep an explicit bank
+        # name or ID where the narration lacks a structured address.
+        names = df["payee_name"].fillna("").astype(str) if "payee_name" in df else [""] * len(df)
+        details = []
+        for text, debit, stored, name in zip(df["description"], df["debit_amount"], df["payee_id"], names):
+            item = extract_payee_details(text, debit=debit > 0)
+            if not item["payee_address"] and "@" not in text:
+                item["payee_id"] = stored
+            if name.strip():
+                item["payee_name"] = name.strip()
+            details.append(item)
+        for field in ("payee_id", *PAYEE_FIELDS):
+            df[field] = [entry[field] for entry in details]
 
     return df
 

@@ -51,6 +51,8 @@ Bank statement PDFs are messy — multi-line cells, tables that break across pag
 
 Dated rows with a nonzero debit or credit survive boilerplate filters, including interest credits and cash deposits whose narrations mention a branch. Date-and-balance rows with no money movement are skipped. A local validation matched all 690 visible transactions in a sample PDF against an independently categorized ledger by date, direction, and amount. Missing pages cannot be reconstructed from summary totals.
 
+The parser joins wrapped rows before reading payee details. It keeps the original narration alongside any name, UPI address, bank code and payment reference it can extract. Transaction review marks possibly truncated UPI addresses and shows merchant type hints where available. [Payee extraction](backend/README.md#payee-extraction) explains how these fields affect grouping and learning.
+
 ### 2. Expense categorization
 
 ```mermaid

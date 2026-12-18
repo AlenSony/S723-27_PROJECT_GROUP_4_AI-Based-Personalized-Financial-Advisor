@@ -40,6 +40,14 @@ how often those assignments are correct. The report also counts ambiguous
 payments assigned a specific category. These checks run before any LLM,
 transaction-history or personalized correction logic.
 
+### Payee extraction
+
+`app/ml/parser/payee_extractor.py` reads the counterparty from structured UPI, bank transfer, clearing and POS narrations. PDF rows are joined before extraction. A dedicated payee column takes priority, with beneficiary names for debits and remitter names for credits. CSV uploads can also include `payee_name`. The original description remains available for review.
+
+The parser stores payment references separately from payee IDs. In compact UPI records with a trailing four-digit code, a 24-character address with an unfamiliar provider suffix may have been cut off by the bank. The parser flags it as partial and excludes it from automatic payee matching. The v2 transaction fingerprint still uses the original parsing rules so reuploads can retain saved corrections.
+
+For compact UPI debits with a 12-digit reference, recognized trailing merchant category codes provide a searchable hint about the business type. A code alone cannot identify a merchant or assign a transaction category. The mapping uses [NPCI ecosystem statistics](https://www.npci.org.in/what-we-do/upi/upi-ecosystem-statistics), [NPCI's category circular](https://www.npci.org.in/uploads/UPI_OC_No185_B_FY_2025_26_Addendum_to_OC_185_A_Implementation_of_higher_per_transaction_limit_for_specific_categories_in_UPI_ba517a0902.pdf#page=2), [IDFC FIRST Bank's UPI reference](https://www.idfcfirst.bank.in/business-banking/retail-services/upi-for-business) and [Visa's merchant standards](https://www.visa.com/vcom-assets/content/dam/VCOM/download/merchants/visa-merchant-data-standards-manual.pdf).
+
 ### Context and financial event rules
 
 `financial_events.py` reads bank fields before generic text matching. The statement route checks the actual debit or credit column. It keeps probability estimates from the shared text model separate from explicit event rules. Dividend credits count as other income. Card repayments reduce statement net cash flow through `card_repayments` and stay out of purchase charts and loan EMIs.

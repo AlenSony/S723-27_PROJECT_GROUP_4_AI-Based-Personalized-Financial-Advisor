@@ -43,6 +43,11 @@ _COLUMN_SYNONYMS: dict[str, str] = {
     "transaction details": "description",
     "transaction remarks": "description",
     "txn details": "description",
+    "payee": "payee_name",
+    "payee name": "payee_name",
+    "counterparty": "payee_name",
+    "beneficiary name": "beneficiary",
+    "remitter name": "remitter",
     # Debit / withdrawal
     "withdrawal": "debit",
     "withdrawals": "debit",

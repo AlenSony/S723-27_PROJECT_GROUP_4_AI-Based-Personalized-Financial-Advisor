@@ -696,6 +696,18 @@ class _TransactionReviewScreenState
     final label =
         rows.first['review_payee_label'] as String? ?? 'Payee unavailable';
     final payeeKey = rows.first['review_payee_key'] as String? ?? '';
+    final types = rows
+        .map((r) => r['merchant_type'])
+        .whereType<String>()
+        .where((s) => s.isNotEmpty)
+        .toSet();
+    final partial = rows.first['payee_address_partial'] == true;
+    final details = [
+      if (types.length == 1 &&
+          rows.every((r) => r['merchant_type'] == types.first))
+        types.first,
+      if (partial) 'Partial UPI ID',
+    ];
     final showHandle = payeeKey.contains('@') &&
         !payeeKey.contains('/') &&
         payeeKey != label.toLowerCase();
@@ -734,6 +746,7 @@ class _TransactionReviewScreenState
         Text(label),
       ]),
       subtitle: Text('${showHandle ? '$payeeKey\n' : ''}'
+          "${details.isEmpty ? '' : '${details.join(' · ')}\n'}"
           '${rows.length} ${rows.length == 1 ? 'transaction' : 'transactions'}'
           '${selectedCount > 0 ? ' · $selectedCount selected' : ''}'
           '${stagedCount > 0 ? ' · $stagedCount staged' : ''}'
@@ -844,11 +857,20 @@ class _TransactionReviewScreenState
     final amount = (row['amount'] as num?)?.toDouble();
     final currentCategory = _currentCategory(row);
     final payee = row['review_payee_label'] as String?;
+    final inGroup = row['is_upi'] == true || row['is_pos'] == true;
+    final paymentDetails = [
+      if (!inGroup && (row['payment_method'] ?? '') != '')
+        row['payment_method'],
+      if ((row['payee_bank'] ?? '') != '') row['payee_bank'],
+      if ((row['merchant_type'] ?? '') != '')
+        "${row['merchant_type']} · MCC ${row['merchant_code']}",
+      if ((row['payment_reference'] ?? '') != '')
+        "Ref ${row['payment_reference']}",
+    ].join(' · ');
     final description = row['description'] as String? ?? 'Transaction';
     final date = row['date'] as String? ?? 'Date unavailable';
     final draft = _drafts[id];
     final suggestedCategory = _suggestedCategory(row, categories);
-    final inGroup = row['is_upi'] == true || row['is_pos'] == true;
     final editing = _editingId == id;
     final amountLabel = amount == null || !amount.isFinite
         ? 'Amount unavailable'
@@ -898,6 +920,10 @@ class _TransactionReviewScreenState
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    if (paymentDetails.isNotEmpty) ...[
+                      Text(paymentDetails, style: theme.textTheme.bodySmall),
+                      const SizedBox(height: 6),
+                    ],
                     if (inGroup || (payee != null && payee != description)) ...[
                       SelectableText(description,
                           key: PageStorageKey('review-description-$id'),

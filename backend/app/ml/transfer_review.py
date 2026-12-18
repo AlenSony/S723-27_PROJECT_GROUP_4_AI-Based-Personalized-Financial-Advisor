@@ -58,6 +58,12 @@ def detect_own_transfers(transactions):
 
 def apply_review_fields(txn):
     """Apply persisted user decisions without changing transaction identity."""
+    if 'payment_method' not in txn:
+        from .parser.payee_extractor import extract_payee_details
+        details = extract_payee_details(txn.get('description'), debit=txn.get('is_expense'))
+        for key, value in details.items():
+            if key != 'payee_id':
+                txn.setdefault(key, value)
     manual = txn.get('manual_category')
     evidence = txn.get('payment_context') or {}
     eligible = (not txn.get('matched_transfer_id') and txn.get('category') in {'Transfer', 'Uncategorized'}

@@ -2,7 +2,7 @@
 
 import re
 
-from .upi import HANDLE, UPI_MARKER, parse_compact_upi
+from .upi import HANDLE, UPI_MARKER, address_field, parse_compact_upi
 
 _DEBIT_MEMO = re.compile(
     r"\bupi\s*/\s*dr\s*/\s*\d+\s*/[^/]*/[^/]*/[^/]*/(?P<memo>[^/]+)",
@@ -10,7 +10,7 @@ _DEBIT_MEMO = re.compile(
 )
 _BANK_SUFFIX = re.compile(r"\s+\d{5,}\s+at\s+.*$", re.IGNORECASE)
 _SLASH_PAYEE = re.compile(
-    r"\bupi\s*/\s*(?:dr|cr|p2[apm])\s*/\s*\d+\s*/(?P<fields>.*)", re.I | re.S
+    r"\bupi\s*/\s*(?:dr|cr|p2[apm])\s*/\s*(?P<ref>\d[\d\s]*)/(?P<fields>.*)", re.I | re.S
 )
 _UPI_HANDLE = re.compile(HANDLE, re.I | re.ASCII)
 _INLINE_HANDLE = re.compile(rf"(?<![\w@.+-])({HANDLE})(?![\w@.-])", re.I | re.ASCII)
@@ -83,10 +83,22 @@ def extract_upi_debit_memo(description: str) -> str | None:
 
 
 def _display_name(value: str) -> str:
-    name = " ".join(value.split())
+    name = " ".join(value.replace("_", " ").split())
     if name.casefold() in _MISSING or not any(c.isalpha() for c in name) or "@" in name:
         return ""
     return name
+
+
+def upi_fields(description: str):
+    """Read the bank's name, bank code, address and reference fields separately."""
+    match = _SLASH_PAYEE.search(description)
+    if not match:
+        return None
+    fields = [part.strip() for part in match["fields"].split("/", 3)]
+    bank = fields[1].casefold() if len(fields) >= 3 else ""
+    if bank in _MISSING or not _BANK_CODE.fullmatch(bank):
+        bank = ""
+    return fields, bank, "".join(match["ref"].split())
 
 
 def review_upi_payee(description: str, stored_payee_id: str) -> tuple[str | None, str]:
@@ -97,20 +109,22 @@ def review_upi_payee(description: str, stored_payee_id: str) -> tuple[str | None
     label = ""
     stored = stored_payee_id.strip()
     stored_handle = stored if "@" not in description and _UPI_HANDLE.fullmatch(stored) else ""
-    structured = _SLASH_PAYEE.search(description)
+    structured = upi_fields(description)
     if structured:
         # Read only the counterparty fields. A later memo may mention another VPA.
-        fields = [part.strip() for part in structured["fields"].split("/", 3)]
+        fields, bank, _ = structured
         label = _display_name(fields[0])
-        candidates = fields[:2]
-        bank = fields[1].casefold() if len(fields) >= 3 else ""
-        has_bank = bool(_BANK_CODE.fullmatch(bank)) and bank not in _MISSING
-        if has_bank:
-            candidates.append(fields[2])
-        for field in candidates:
-            if _UPI_HANDLE.fullmatch(field):
-                return field.casefold(), label or field
-        if has_bank and label and not stored_handle:
+        # A bank's dedicated VPA field may wrap across PDF lines. Never
+        # join arbitrary prose or look in the memo for a second address.
+        if "@" in fields[0]:
+            candidate = fields[0]
+        elif bank:
+            candidate = address_field(fields[2])
+        else:
+            candidate = fields[1] if len(fields) >= 2 and label else ""
+        if _UPI_HANDLE.fullmatch(candidate):
+            return candidate.casefold(), label or candidate
+        if bank and label and not stored_handle:
             fragment = fields[2].casefold()
             if (_HANDLE_FRAGMENT.fullmatch(fragment) and fragment not in _MISSING
                     and not re.fullmatch(r"x+\d*", fragment) and any(c.isalpha() for c in fragment)):
@@ -120,6 +134,11 @@ def review_upi_payee(description: str, stored_payee_id: str) -> tuple[str | None
         if dashed:
             return dashed[2].casefold(), _display_name(dashed[1]) or dashed[2]
         payment_text = re.sub(r"\bUPI\s*-\s*", " ", description, count=1, flags=re.I)
+        if re.match(r"^\s*upi\s*/", payment_text, re.I):
+            # UPI/reference/counterparty/memo and UPI/address/memo
+            parts = payment_text.split("/")
+            index = 2 if parts[1].strip().isdigit() else 1
+            payment_text = parts[index] if len(parts) > index else ""
         handles = {match[1].casefold() for match in _INLINE_HANDLE.finditer(payment_text)}
         if len(handles) == 1:
             handle = handles.pop()

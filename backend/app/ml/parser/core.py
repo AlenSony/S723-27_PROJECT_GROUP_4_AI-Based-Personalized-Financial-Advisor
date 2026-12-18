@@ -34,10 +34,12 @@ from .column_mapper import detect_header, ColumnMap
 from .row_parser import parse_rows
 from .reconciler import reconcile
 from .exceptions import DecryptionError, ExtractionError
+from .payee_extractor import PAYEE_FIELDS
 
 logger = logging.getLogger(__name__)
 
-# Output column order — must match the spec exactly
+
+# Keep the original column order and append the counterparty metadata.
 OUTPUT_COLUMNS = [
     "transaction_date",
     "value_date",
@@ -50,6 +52,7 @@ OUTPUT_COLUMNS = [
     "source_page",
     "extraction_method",
     "extraction_confidence",
+    *PAYEE_FIELDS,
 ]
 
 
@@ -202,6 +205,8 @@ class StatementParser:
         # Attach metadata to the DataFrame so callers can use it
         df.attrs["closing_balance"] = getattr(self, "_final_closing_balance", None)
         df.attrs["statement_period_end"] = getattr(self, "_final_period_end", None)
+        # Private compatibility data for the upload route, outside exported columns.
+        df.attrs["identity_payees"] = [row.pop("_identity_payee", row.get("payee_id", "")) for row in all_transactions]
 
         logger.info(
             "Parsing complete: %d transactions from %d pages",
@@ -424,7 +429,7 @@ def parse_statement(
         A pandas DataFrame with columns:
         transaction_date, value_date, description, debit_amount,
         credit_amount, balance, payee_id, source_bank, source_page,
-        extraction_method, extraction_confidence
+        extraction_method, extraction_confidence and structured payee fields
 
     Raises:
         DecryptionError: If the PDF is encrypted and password is wrong.

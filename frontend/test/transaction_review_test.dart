@@ -98,6 +98,42 @@ Future<void> saveChanges(WidgetTester tester) async {
 
 void main() {
   testWidgets(
+      'partial UPI address shows merchant type and the original narration',
+      (tester) async {
+    const raw = 'UPIOUT/123456789012/partial@/Paid/5812';
+    await tester.pumpWidget(reviewApp(
+        home: TransactionReviewScreen(
+      load: (_, __) async => {
+        'total': 1,
+        'unit_total': 1,
+        'categories': ['Transfer', 'Groceries'],
+        'transactions': [
+          {
+            ...row('partial'),
+            'is_expense': true,
+            'is_upi': true,
+            'description': raw,
+            'payee_address_partial': true,
+            'review_payee_label': 'partial@…',
+            'merchant_type': 'Restaurant',
+            'merchant_code': '5812',
+            'payment_reference': '123456789012',
+          },
+        ],
+      },
+    )));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Restaurant · Partial UPI ID'), findsOneWidget);
+    await tester.tap(find.text('partial@…'));
+    await tester.pumpAndSettle();
+    expect(find.text('Always categorize this payee…'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('review-partial')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('MCC 5812'), findsOneWidget);
+    expect(find.text(raw), findsOneWidget);
+  });
+
+  testWidgets(
       'incoming rules offer only credit labels and keep outliers out of bulk suggestions',
       (tester) async {
     tester.view.physicalSize = const Size(820, 1200);

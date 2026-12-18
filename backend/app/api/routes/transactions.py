@@ -13,6 +13,7 @@ from app.ml.rules import _CATEGORY_TO_ROLE
 from pydantic import BaseModel, Field
 
 from app.ml.categorizer import ExpenseCategorizer
+from app.ml.parser.payee_extractor import PAYEE_FIELDS
 from app.ml.category_suggestions import (
     CREDIT_CATEGORIES, EXPENSE_CATEGORIES, allowed_categories, payee_identity, payee_rules, suggest_categories,
 )
@@ -105,7 +106,7 @@ async def list_transactions(current_user: UserOut = Depends(get_current_user),
     if category is not None:
         rows = [row for row in rows if _transaction_category(row) == category]
     rows.sort(key=lambda r: (str(r.get('date') or ''), str(r.get('transaction_id') or '')), reverse=True)
-    fields = ('transaction_id', 'date', 'description', 'amount', 'is_expense', 'account_id', 'needs_review')
+    fields = ('transaction_id', 'date', 'description', 'amount', 'is_expense', 'account_id', 'needs_review', *PAYEE_FIELDS)
     return {'transactions': [{**{k: row.get(k) for k in fields}, 'category': _transaction_category(row),
                               **({'merchant_name': row['merchant_name']} if row.get('merchant_name') else {})}
                              for row in rows[offset:offset + limit]], 'total': len(rows)}
@@ -272,7 +273,7 @@ async def _review_page(user_id: str, group_upi: bool, offset: int, limit: int, q
     rows.sort(key=lambda t: (str(t.get('date') or ''), str(t.get('transaction_id') or '')), reverse=True)
     fields = ('transaction_id', 'date', 'description', 'amount', 'is_expense', 'account_id', 'category',
               'needs_review', 'is_internal_transfer', 'matched_transfer_id', 'manual_category', 'context_note', 'block_suggestion')
-    optional = ('merchant_name', 'suggested_category', 'suggestion_source', 'model_score')
+    optional = ('merchant_name', 'suggested_category', 'suggestion_source', 'model_score', *PAYEE_FIELDS)
 
     def review_entry(row):
         return {**{k: row.get(k) for k in fields}, **{k: row[k] for k in optional if k in row}}
@@ -301,8 +302,10 @@ async def _review_page(user_id: str, group_upi: bool, offset: int, limit: int, q
                 if description.strip().casefold().startswith('pos/'):
                     entry.update(is_pos=True, review_payee_key=label.casefold())
                     key = ('pos', label.casefold(), entry['is_expense'] is not False)
-        if entry.get('merchant_name'):
-            entry['review_payee_label'] = entry['merchant_name']
+        if label := entry.get('merchant_name') or entry.get('payee_name'):
+            entry['review_payee_label'] = label
+        elif entry.get('payee_address_partial'):
+            entry['review_payee_label'] = entry['payee_address'] + '…'
         units.setdefault(key, []).append(entry)
 
     groups = list(units.values())
@@ -345,6 +348,7 @@ def _label_review_group(group: list[dict]) -> None:
 
 
 def _matches_review_search(entry: dict, query: str) -> bool:
-    fields = ('description', 'amount', 'account_id', 'review_payee_label', 'review_payee_key')
+    fields = ('description', 'amount', 'account_id', 'review_payee_label', 'review_payee_key',
+              'merchant_type', 'merchant_code', 'payee_name', 'payee_address', 'payee_bank', 'payment_reference')
     return any(query in ' '.join(str(entry[key]).casefold().split())
                for key in fields if entry.get(key) is not None)
