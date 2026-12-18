@@ -9,11 +9,22 @@ from fastapi.encoders import jsonable_encoder
 from app.core.security import get_current_user
 from app.db.transactions_repository import get_user_transactions
 from app.models.user import UserOut
-from app.services.individual_tax import TaxRequest
-from app.services.tax_analysis import analyse
+from app.services.individual_tax import StatementScope, TaxRequest
+from app.services.tax_analysis import analyse, statement_income
 from app.services.tax_report import excel_report, pdf_report
 
 router = APIRouter(prefix="/tax", tags=["tax"])
+
+
+@router.post("/statement-income")
+async def preview_income(request: StatementScope, response: Response,
+                         current_user: UserOut = Depends(get_current_user)):
+    response.headers["Cache-Control"] = "private, no-store"
+    rows = await get_user_transactions(current_user.id)
+    try:
+        return jsonable_encoder(await asyncio.to_thread(statement_income, request, rows))
+    except ValueError as exc:
+        raise HTTPException(422, "Check the selected year and receipt adjustments.") from exc
 
 
 @router.post("/analysis")

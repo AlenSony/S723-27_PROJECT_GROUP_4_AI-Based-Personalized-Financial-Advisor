@@ -6,8 +6,8 @@ import fitz
 import pytest
 from openpyxl import Workbook, load_workbook
 
-from app.services.individual_tax import TaxRequest
-from app.services.tax_analysis import analyse
+from app.services.individual_tax import StatementScope, TaxRequest
+from app.services.tax_analysis import analyse, statement_income
 from app.services.tax_report import pdf_report, excel_report
 
 
@@ -85,6 +85,28 @@ def test_unsupported_or_inconsistent(changes):
     assert r["blockers"] and not r["comparison"]
 
 
+def test_preview_matches_year_and_reviewed_credits_without_overriding_manual_inputs():
+    rows = [entry("a", 110000), entry("b", 3000.25, "Interest & Cashback", "SB INT"),
+            entry("c", 500, "Transfer", "FD INTEREST", day="2026-03-31"),
+            entry("d", 110000, day="2026-04-01"), entry("e", 1500, "Investment Income", "DIVIDEND"),
+            entry("f", 20000, "Business Income", "UPI"), entry("g", 600, "Interest & Cashback", "Cashback"),
+            entry("h", 900, "Transfer", "Own", is_internal_transfer=True),
+            entry("i", 500, "Transfer", "Interest credit", debit=True), entry("j", day="broken")]
+    before = statement_income(StatementScope(year=2025), rows)
+    assert before == dict(months=2, salary=110000, bank_interest=3000.25, deposit_interest=500,
+                          interest=3500.25, other_income=1500, business_receipts=20000)
+    assert report(rows=rows)["statement_income"] == before
+    changes = {"g": "Other income", "a": "Review"}
+    after = statement_income(StatementScope(year=2025, overrides=changes), rows)
+    assert after["salary"] == 0 and after["other_income"] == 2100
+    r = report(rows=rows, salary=130000, interest=0, overrides=changes)
+    assert r["statement_income"] == after
+    assert r["inputs"] == dict(salary=130000, interest=0, profit=None, other_income=2100)
+    assert r["input_sources"]["interest"] == "Entered" and r["input_sources"]["other_income"] == "Statement"
+    with pytest.raises(ValueError):
+        statement_income(StatementScope(year=2025, overrides={"d": "Salary"}), rows)
+
+
 def test_documents():
     r = report(rows=[entry(description="=2+3")])
     doc = fitz.open(stream=pdf_report(r), filetype="pdf")
@@ -122,6 +144,10 @@ def test_excel_invalid_entries(tmp_path, bad):
 
 def test_tax_request_and_excel_upload(client, auth_headers):
     url = "/tax/analysis"
+    preview = "/tax/statement-income"
+    assert client.post(preview, json={"year": 2025}).status_code in (401, 403)
+    assert client.post(preview, headers=auth_headers, json={"year": 2025, "user_id": "other"}).status_code == 422
+    assert client.post(preview, headers=auth_headers, json={"year": 2025}).json()["months"] == 0
     p = dict(year=2025, occupation="Salaried")
     assert client.post(url, json=p).status_code in (401, 403)
     assert client.post(url, headers=auth_headers, json=p).status_code == 404
@@ -134,6 +160,10 @@ def test_tax_request_and_excel_upload(client, auth_headers):
     book.save(buf)
     result = client.post("/statements/upload", headers=auth_headers, files={"file": ("test.xlsx", buf.getvalue())})
     assert result.status_code == 202
+    defaults = client.post(preview, headers=auth_headers, json={"year": 2025})
+    assert "no-store" in defaults.headers["Cache-Control"]
+    assert defaults.json()["salary"] == 100000 and "transactions" not in defaults.json()
+    assert client.post(preview, headers=auth_headers, json={"year": 2026}).json()["salary"] == 0
     response = client.post(url, headers=auth_headers, json=p)
     assert response.status_code == 200, response.text
     assert "no-store" in response.headers["Cache-Control"]

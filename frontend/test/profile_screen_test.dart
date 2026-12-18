@@ -59,6 +59,7 @@ void main() {
       child: const MaterialApp(home: ProfileScreen()),
     ));
     await tester.pumpAndSettle();
+    expect(find.text('Tax analysis'), findsOneWidget);
     final open = find.text('View all statements by month');
     await tester.ensureVisible(open);
     await tester.tap(open);

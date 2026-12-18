@@ -7,7 +7,7 @@ from statistics import median
 from typing import get_args
 
 from app.ml.parser.amount_normalizer import parse_date
-from app.services.individual_tax import Receipt, TaxRequest, TAX_LINES, estimate
+from app.services.individual_tax import Receipt, StatementScope, TaxRequest, TAX_LINES, estimate, income_defaults
 
 
 def _receipt(t, text):
@@ -52,18 +52,11 @@ def _day(raw):
         return date.fromisoformat(parse_date(text))
 
 
-def analyse(p: TaxRequest, rows: list[dict]):
+def _year_entries(p: StatementScope, rows: list[dict]):
+    """Share year boundaries, validation and receipt classifications with the preview."""
     start = date(p.year, 4, 1)
     end = date(p.year + 1, 4, 1)
-    months = {f"{p.year + i // 12}-{i % 12 + 1:02}": dict(count=0, credits=0, debits=0,
-              income=0, spending=0, business=0) for i in range(3, 15)}
-    receipts = dict.fromkeys(get_args(Receipt), Decimal(0))
-    methods = defaultdict(lambda: dict(count=0, credits=0, debits=0))
-    groups = defaultdict(set)
-    amounts = defaultdict(list)
-    transactions = []
-    accounts = set()
-    invalid = 0
+    unmatched = set(p.overrides)
     for t in rows:
         try:
             day = _day(t.get("date"))
@@ -73,14 +66,57 @@ def analyse(p: TaxRequest, rows: list[dict]):
             if not value.is_finite() or not isinstance(t.get("is_expense"), bool):
                 raise ValueError
         except (ValueError, KeyError, InvalidOperation):
+            yield None  # Count skipped rows in the full report.
+            continue
+        text = str(t.get("description") or "").lower().replace("_", " ").strip()
+        kind = None
+        if not t["is_expense"]:
+            key = str(t["transaction_id"])
+            unmatched.discard(key)
+            kind = p.overrides.get(key) or _receipt(t, text)
+        yield t, day, value, text, kind
+    if unmatched:
+        raise ValueError("A selected receipt is unavailable for this year. Reload the report.")
+
+
+def _preview(receipts, months):
+    return dict(months=months, **income_defaults(receipts), bank_interest=receipts["Bank interest"],
+                deposit_interest=receipts["Deposit interest"], business_receipts=receipts["Business receipts"])
+
+
+def statement_income(p: StatementScope, rows: list[dict]):
+    """Return only editable defaults, without building the transaction report."""
+    receipts = dict.fromkeys(get_args(Receipt), Decimal(0))
+    months = set()
+    for entry in _year_entries(p, rows):
+        if entry is not None:
+            _, day, value, _, kind = entry
+            months.add(day.month)
+            if kind is not None:
+                receipts[kind] += value
+    return _preview(receipts, len(months))
+
+
+def analyse(p: TaxRequest, rows: list[dict]):
+    months = {f"{p.year + i // 12}-{i % 12 + 1:02}": dict(count=0, credits=0, debits=0,
+              income=0, spending=0, business=0) for i in range(3, 15)}
+    receipts = dict.fromkeys(get_args(Receipt), Decimal(0))
+    methods = defaultdict(lambda: dict(count=0, credits=0, debits=0))
+    groups = defaultdict(set)
+    amounts = defaultdict(list)
+    transactions = []
+    accounts = set()
+    invalid = 0
+    for entry in _year_entries(p, rows):
+        if entry is None:
             invalid += 1
             continue
+        t, day, value, text, kind = entry
         debit = t["is_expense"]
         account = t.get("account_id") or ""
         accounts.add(account)
         month = day.isoformat()[:7]
         description = str(t.get("description") or "")
-        text = description.lower().replace("_", " ").strip()
         key = str(t["transaction_id"])
         category = t.get("category") or "Uncategorized"
         method = _method(t, text)
@@ -100,7 +136,6 @@ def analyse(p: TaxRequest, rows: list[dict]):
                 kind = "Spending"
                 m["spending"] += value
         else:
-            kind = p.overrides.get(key) or _receipt(t, text)
             receipts[kind] += value
             if kind in {"Salary", "Bank interest", "Deposit interest", "Other income"}:
                 m["income"] += value
@@ -128,8 +163,6 @@ def analyse(p: TaxRequest, rows: list[dict]):
                                  adjusted=key in p.overrides,
                                  amount=value, debit=debit, category=category, method=method, kind=kind,
                                  reasons=reasons, group=group, recurring=t.get("expense_pattern") == "recurring"))
-    if set(p.overrides) - {t["id"] for t in transactions if not t["debit"]}:
-        raise ValueError("A selected receipt is unavailable for this year. Reload the report.")
     thresholds = {d: max(25000, median(a) * 5) for d, a in amounts.items() if len(a) >= 5}
     unusual = 0
     for t in transactions:
@@ -172,4 +205,4 @@ def analyse(p: TaxRequest, rows: list[dict]):
     ])
     return dict(year=p.year, occupation=p.occupation, age=p.age, rebate_section="156" if p.year == 2026 else "87A",
                 totals=totals, monthly=months, methods=methods, receipts=receipts, transactions=transactions,
-                notes=notes, tax_lines=TAX_LINES, **tax)
+                statement_income=_preview(receipts, totals["months"]), notes=notes, tax_lines=TAX_LINES, **tax)

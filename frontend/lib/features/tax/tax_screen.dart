@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/network/api_client.dart';
 import '../../core/network/api_exceptions.dart';
+import '../../core/providers/financial_data_provider.dart';
 import '../auth/providers/auth_provider.dart';
 import 'save_report.dart' if (dart.library.js_interop) 'save_report_web.dart';
 import 'tax_results.dart';
@@ -21,18 +22,27 @@ class _TaxScreenState extends ConsumerState<TaxScreen> {
     2025: 'FY 2025–26 · AY 2026–27',
     2024: 'FY 2024–25 · AY 2025–26',
   };
-  static const fields = {
-    'salary': 'Gross salary before deductions',
-    'interest': 'Gross bank and deposit interest',
-    'profit': 'Taxable business profit',
+  static const incomeFields = {
+    'salary': 'Salary',
+    'interest': 'Bank and deposit interest',
     'other_income': 'Other ordinary income',
+  };
+  static const fields = {
+    'profit': 'Taxable business profit',
     'old_exemptions': 'Salary exemptions · old regime',
     'old_deductions': 'Eligible deductions · old regime',
     'new_deductions': 'Eligible deductions · new regime',
     'tds': 'TDS from Form 26AS',
     'prepaid': 'Advance and self-assessment tax',
   };
-  final amounts = {for (final k in fields.keys) k: TextEditingController()};
+  final amounts = {
+    for (final k in [...incomeFields.keys, ...fields.keys])
+      k: TextEditingController()
+  };
+  final edited = <String>{};
+  Map<String, dynamic>? statement;
+  bool loadingIncome = false, incomeFailed = false;
+  int incomeRequest = 0;
   final form = GlobalKey<FormState>();
   int year = 2026;
   String? occupation;
@@ -42,6 +52,70 @@ class _TaxScreenState extends ConsumerState<TaxScreen> {
   Map<String, dynamic>? report;
   String? error;
   final scroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    ref.listenManual(financialDataVersionProvider, (previous, next) {
+      if (previous != null && previous.token != next.token) {
+        setState(() {
+          clearInputs();
+          occupation = null;
+          age = 'Under 60';
+        });
+      }
+      if (next.token != null) loadIncome();
+    }, fireImmediately: true);
+  }
+
+  void clearInputs() {
+    incomeRequest++;
+    edited.clear();
+    statement = null;
+    loadingIncome = incomeFailed = false;
+    report = null;
+    overrides = {};
+    error = null;
+    ordinary = false;
+    for (final c in amounts.values) {
+      c.clear();
+    }
+  }
+
+  String detected(String key) {
+    final value = statement?[key] as num?;
+    if (value == null || value == 0) return '';
+    return value.toStringAsFixed(value % 1 == 0 ? 0 : 2);
+  }
+
+  void applyIncome(Map<String, dynamic> data) {
+    statement = data;
+    loadingIncome = incomeFailed = false;
+    for (final key in incomeFields.keys) {
+      if (!edited.contains(key)) amounts[key]!.text = detected(key);
+    }
+  }
+
+  Future<void> loadIncome() async {
+    final request = ++incomeRequest;
+    setState(() {
+      loadingIncome = true;
+      incomeFailed = false;
+    });
+    try {
+      final result = await ref.read(apiClientProvider).post(
+          '/tax/statement-income',
+          data: {'year': year, 'overrides': overrides});
+      if (!mounted || request != incomeRequest) return;
+      setState(() => applyIncome(result));
+    } catch (_) {
+      if (!mounted || request != incomeRequest) return;
+      setState(() {
+        applyIncome({});
+        incomeFailed = true;
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -63,8 +137,11 @@ class _TaxScreenState extends ConsumerState<TaxScreen> {
       'occupation': occupation,
       'ordinary_resident': ordinary,
       'overrides': adjustments ?? overrides,
+      // Omit untouched defaults so receipt edits and exports use current ledger data.
       for (final e in amounts.entries)
-        if (e.value.text.trim().isNotEmpty) e.key: e.value.text.trim()
+        if (e.value.text.trim().isNotEmpty &&
+            (!incomeFields.containsKey(e.key) || edited.contains(e.key)))
+          e.key: e.value.text.trim()
     };
     setState(() {
       busy = true;
@@ -88,6 +165,10 @@ class _TaxScreenState extends ConsumerState<TaxScreen> {
         setState(() {
           report = result;
           overrides = adjustments ?? overrides;
+          if (result['statement_income'] != null) {
+            incomeRequest++;
+            applyIncome(result['statement_income']);
+          }
         });
         scroll.jumpTo(0);
       }
@@ -185,6 +266,107 @@ class _TaxScreenState extends ConsumerState<TaxScreen> {
                     ])))));
   }
 
+  Widget incomeSection(ThemeData theme) {
+    final months = statement?['months'] as int? ?? 0;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('Annual income', style: theme.textTheme.titleMedium),
+      const SizedBox(height: 6),
+      if (loadingIncome) ...[
+        const LinearProgressIndicator(),
+        const SizedBox(height: 6),
+        const Text('Reading statement credits…'),
+      ] else if (incomeFailed)
+        Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+          const Text(
+              'Could not load statement amounts. You can enter them manually.'),
+          TextButton(onPressed: loadIncome, child: const Text('Retry')),
+        ])
+      else if (months == 0)
+        const Text(
+            'No statement activity for this year. Add a statement or select another year.')
+      else ...[
+        Text(
+            'Statement activity in $months of 12 months.${months < 12 ? ' No projection for missing months.' : ''}'),
+        const SizedBox(height: 4),
+        const Text(
+            'Salary credits may be take-home pay. Check gross salary against Form 16 and gross interest against your bank certificates.'),
+        if ((statement?['interest'] ?? 0) > 0)
+          Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                  'Bank interest ${rupees(statement!['bank_interest'])}  ·  Deposit interest ${rupees(statement!['deposit_interest'])}',
+                  style: theme.textTheme.bodySmall)),
+        if ((statement?['business_receipts'] ?? 0) > 0)
+          Text(
+              'Business receipts ${rupees(statement!['business_receipts'])}. Enter profit separately below.'),
+      ],
+      const SizedBox(height: 18),
+      amountFields(incomeFields),
+      const SizedBox(height: 8),
+      Text(
+          'Edits replace the statement amount for this year. Enter 0 to exclude an amount or leave it blank to use the statement.',
+          style: theme.textTheme.bodySmall),
+    ]);
+  }
+
+  Widget amountFields(Map<String, String> labels) => LayoutBuilder(
+        builder: (context, b) => Wrap(spacing: 16, runSpacing: 18, children: [
+          for (final entry in labels.entries)
+            SizedBox(
+                width: b.maxWidth >= 570 ? (b.maxWidth - 16) / 2 : b.maxWidth,
+                child: amountField(entry.key, entry.value)),
+        ]),
+      );
+
+  Widget amountField(String key, String label) {
+    final fromLedger = incomeFields.containsKey(key);
+    final changed = edited.contains(key);
+    final found = detected(key).isNotEmpty;
+    String? source;
+    if (fromLedger && !loadingIncome && !incomeFailed && statement != null) {
+      source = found
+          ? 'Statement · ${rupees(statement![key])}'
+          : 'No matching credits';
+    }
+    return TextFormField(
+      controller: amounts[key],
+      key: ValueKey(key),
+      onChanged: fromLedger
+          ? (value) => setState(() {
+                if (value.trim().isEmpty) {
+                  edited.remove(key);
+                } else {
+                  edited.add(key);
+                }
+              })
+          : null,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      decoration: InputDecoration(
+        labelText: label,
+        prefixText: '₹ ',
+        helperText: source,
+        suffixIcon: (changed || amounts[key]!.text.isEmpty) && found
+            ? IconButton(
+                tooltip: 'Restore statement amount for $label',
+                icon: const Icon(Icons.restore_rounded),
+                onPressed: () => setState(() {
+                      edited.remove(key);
+                      amounts[key]!.text = detected(key);
+                    }))
+            : null,
+        border: const OutlineInputBorder(),
+      ),
+      validator: (value) {
+        final text = value?.trim() ?? '';
+        if (text.isEmpty) return null;
+        return RegExp(r'^\d{1,11}(\.\d{1,2})?$').hasMatch(text) &&
+                double.parse(text) <= 1e10
+            ? null
+            : 'Enter a positive amount or zero';
+      },
+    );
+  }
+
   Widget setup(ThemeData theme) => Form(
       key: form,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -224,13 +406,9 @@ class _TaxScreenState extends ConsumerState<TaxScreen> {
                     if (v == null || v == year) return;
                     setState(() {
                       year = v;
-                      overrides = {};
-                      error = null;
-                      ordinary = false;
-                      for (final c in amounts.values) {
-                        c.clear();
-                      }
+                      clearInputs();
                     });
+                    loadIncome();
                   }),
               const SizedBox(height: 18),
               DropdownButtonFormField<String>(
@@ -268,45 +446,24 @@ class _TaxScreenState extends ConsumerState<TaxScreen> {
                   subtitle: const Text(
                       'Leave unchecked for statement analysis only. Estimates cover gross income up to ₹50 lakh.')),
               const Divider(height: 28),
+              incomeSection(theme),
+              const SizedBox(height: 12),
               ExpansionTile(
                   tilePadding: EdgeInsets.zero,
+                  maintainState: true,
                   childrenPadding: const EdgeInsets.only(bottom: 12),
                   initiallyExpanded:
-                      amounts.values.any((c) => c.text.isNotEmpty),
-                  title: const Text('Annual income, deductions and TDS'),
+                      fields.keys.any((k) => amounts[k]!.text.isNotEmpty) ||
+                          occupation == 'Both' ||
+                          occupation == 'Business',
+                  title: const Text('Business profit, deductions and TDS'),
                   subtitle: const Text(
                       'Use Form 16, AIS, Form 26AS and your accounts.'),
                   children: [
                     const Text(
-                        'Annual amounts replace the corresponding bank totals, including when you enter zero. Include all accounts. Supply net taxable profit for business income. Blank tax credits and deductions count as zero.'),
+                        'Enter verified annual business profit. Blank tax credits and deductions count as zero.'),
                     const SizedBox(height: 16),
-                    LayoutBuilder(
-                        builder: (context, b) =>
-                            Wrap(spacing: 16, runSpacing: 16, children: [
-                              for (final e in fields.entries)
-                                SizedBox(
-                                    width: b.maxWidth >= 570
-                                        ? (b.maxWidth - 16) / 2
-                                        : b.maxWidth,
-                                    child: TextFormField(
-                                        controller: amounts[e.key],
-                                        key: ValueKey(e.key),
-                                        keyboardType: const TextInputType
-                                            .numberWithOptions(decimal: true),
-                                        decoration: InputDecoration(
-                                            labelText: e.value,
-                                            prefixText: '₹ ',
-                                            border: const OutlineInputBorder()),
-                                        validator: (v) {
-                                          final text = v?.trim() ?? '';
-                                          if (text.isEmpty) return null;
-                                          return RegExp(r'^\d{1,11}(\.\d{1,2})?$')
-                                                      .hasMatch(text) &&
-                                                  double.parse(text) <= 1e10
-                                              ? null
-                                              : 'Enter a positive amount or zero';
-                                        })),
-                            ])),
+                    amountFields(fields),
                     const SizedBox(height: 14),
                     const Text(
                         'Enter only verified amounts allowed in each regime. Exclude the automatic salary standard deduction.'),

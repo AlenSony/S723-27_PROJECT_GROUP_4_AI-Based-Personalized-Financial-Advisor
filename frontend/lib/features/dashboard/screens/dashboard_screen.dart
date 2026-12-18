@@ -66,11 +66,6 @@ class DashboardScreen extends ConsumerWidget {
                                     style: theme.textTheme.bodyMedium),
                               ]),
                           OutlinedButton.icon(
-                            onPressed: () => context.pushNamed('taxAnalysis'),
-                            icon: const Icon(Icons.receipt_long_outlined, size: 18),
-                            label: const Text('Tax analysis'),
-                          ),
-                          OutlinedButton.icon(
                             onPressed: () => context.go('/profile'),
                             icon: const Icon(Icons.add_rounded, size: 18),
                             label: const Text('Add statement'),

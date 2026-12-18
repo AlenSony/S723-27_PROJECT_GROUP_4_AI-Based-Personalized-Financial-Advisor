@@ -75,6 +75,7 @@ void main() {
     ], child: const MaterialApp(home: DashboardScreen())));
     await tester.pumpAndSettle();
     expect(find.text('₹2,00,000'), findsOneWidget);
+    expect(find.text('Tax analysis'), findsNothing);
     final spendingCard = find.ancestor(
         of: find.text('Total spending'), matching: find.byType(DashboardPanel));
     expect(find.descendant(of: spendingCard, matching: find.text('₹50,000')),

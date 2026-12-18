@@ -24,8 +24,21 @@ MonthlyReport sampleReport(
       ],
     });
 
+MonthlyReport multiYearReport() => MonthlyReport.fromJson({
+      'monthly': [
+        for (var i = 20; i >= 0; i--)
+          {
+            'month': DateTime(2025, 4 + i).toIso8601String().substring(0, 7),
+            'total_income': 110000 + i,
+            'total_expenditure': 71000 + i,
+            'expenditure_by_category': {'Groceries': 71000 + i},
+            'is_partial_month': i == 0 || i == 20,
+          }
+      ],
+    });
+
 void main() {
-  testWidgets('chart orders and limits months without changing amounts',
+  testWidgets('chart starts with the latest months in chronological order',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
         theme: AppTheme.light,
@@ -38,8 +51,81 @@ void main() {
     expect(find.text('Mar 26'), findsOneWidget);
     expect(find.text('Aug 26*'), findsOneWidget);
     expect(find.text('Jan 26'), findsNothing);
-    expect(find.text('Showing the latest 6 statement months.'), findsOneWidget);
+    expect(find.text('Mar 2026 – Aug 2026'), findsOneWidget);
     expect(chart.data.maxY, greaterThan(1000));
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final width in [224.0, 700.0]) {
+    testWidgets('both bars are reachable for all 21 months at width $width',
+        (tester) async {
+      final report = multiYearReport();
+      await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+              body: SizedBox(
+                  width: width,
+                  child: DashboardCashflowChart(months: report.monthly)))));
+      await tester.pumpAndSettle();
+      expect(find.text('Dec 26*'), findsOneWidget);
+
+      var remaining = report.monthly.length;
+      while (remaining > 0) {
+        final groups =
+            tester.widget<BarChart>(find.byType(BarChart)).data.barGroups;
+        expect(groups, isNotEmpty);
+        for (final group in groups.reversed) {
+          remaining--;
+          expect(group.barRods.map((r) => r.toY),
+              [110000 + remaining, 71000 + remaining]);
+        }
+        if (remaining > 0) {
+          await tester.tap(find.byTooltip('Earlier months'));
+          await tester.pumpAndSettle();
+        }
+      }
+      expect(find.text('Apr 25*'), findsOneWidget);
+      final earlier = find.byWidgetPredicate((widget) =>
+          widget is IconButton && widget.tooltip == 'Earlier months');
+      expect(tester.widget<IconButton>(earlier).onPressed, isNull);
+      await tester.tap(find.byTooltip('Later months'));
+      await tester.pumpAndSettle();
+      expect(find.text('Jul 25'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('Expenses and cash flow select the right April across years',
+      (tester) async {
+    tester.view.physicalSize = const Size(1440, 1100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final report = multiYearReport();
+    await tester.pumpWidget(ProviderScope(
+      overrides: [cumulativeReportProvider.overrideWith((ref) async => report)],
+      child: MaterialApp(theme: AppTheme.light, home: const DashboardScreen()),
+    ));
+    await tester.pumpAndSettle();
+    double spending() =>
+        tester.widget<ExpensesPieChart>(find.byType(ExpensesPieChart)).total;
+    final allSpending = spending();
+    await tester.tap(find.text('Apr 25'));
+    await tester.pumpAndSettle();
+    expect(find.text('Apr 25*'), findsOneWidget);
+    expect(find.text('Filtering: Apr 25'), findsOneWidget);
+    expect(spending(), 71000);
+
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.byTooltip('Later months'));
+      await tester.pumpAndSettle();
+    }
+    expect(spending(), allSpending);
+    await tester.tap(find.descendant(
+        of: find.byType(DashboardCashflowChart),
+        matching: find.text('Apr 26')));
+    await tester.pumpAndSettle();
+    expect(find.text('Filtering: Apr 26'), findsOneWidget);
+    expect(spending(), 71012);
     expect(tester.takeException(), isNull);
   });
 

@@ -55,9 +55,9 @@ The parser joins wrapped rows before reading payee details. It keeps the origina
 
 ### Tax analysis
 
-Open **Tax analysis** from Dashboard or Profile after uploading statements. Select the April–March year, income source and age at year end. Add separate labels for other accounts. PDF imports use the statement parser. CSV and Excel (.xlsx) imports need `transaction_date`, `description`, `debit_amount` and `credit_amount`. Use the first worksheet, plain values, ISO dates or Excel dates, and one positive amount per row.
+Open **Profile → Tax analysis** after uploading statements. Select the April–March year, income source and age at year end. Add separate labels for other accounts. PDF imports use the statement parser. CSV and Excel (.xlsx) imports need `transaction_date`, `description`, `debit_amount` and `credit_amount`. Use the first worksheet, plain values, ISO dates or Excel dates, and one positive amount per row.
 
-Review unclear credits and unusual amounts before comparing regimes. Annual figures override corresponding statement totals. Check gross pay and interest against Form 16, bank certificates, AIS and Form 26AS. Enter verified business profit, eligible deductions and tax paid separately. No PAN is collected for this report. Edits last only for the open analysis.
+The form fills salary, combined bank and deposit interest, and other identified ordinary income from the selected year's statements. Partial years show only recorded credits. Check gross pay and interest against Form 16, bank certificates, AIS and Form 26AS. Edit an amount to replace it, enter zero to exclude it, or use the restore icon to return to statement totals. Unedited amounts follow receipt reviews. Enter verified business profit, eligible deductions and tax paid separately. No PAN is collected for this report. Switching years or leaving the analysis clears edits.
 
 Export the comparison and transactions as PDF or Excel. These files contain personal financial information. The [calculation scope and sources](backend/README.md#individual-tax-analysis) explain the supported years and limits. Have a Chartered Accountant verify the results before filing.
 

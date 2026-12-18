@@ -28,14 +28,63 @@ class DashboardCashflowChart extends StatefulWidget {
 
 class _DashboardCashflowChartState extends State<DashboardCashflowChart> {
   int? _lastTappedIndex;
+  String? _anchor;
+
+  @override
+  void didUpdateWidget(DashboardCashflowChart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.selectedMonth != null &&
+        widget.selectedMonth != oldWidget.selectedMonth) {
+      _anchor = widget.selectedMonth;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    if (widget.months.isEmpty) return const SizedBox.shrink();
+    final sorted = [...widget.months]
+      ..sort((a, b) => a.month.compareTo(b.month));
+    return LayoutBuilder(builder: (context, constraints) {
+      final scale = MediaQuery.textScalerOf(context).scale(11) / 11;
+      final axisWidth = 58.0 * scale.clamp(1.0, 1.5);
+      final width = math.max(1.0, constraints.maxWidth - axisWidth);
+      final pageSize = (width / (55 * scale)).floor().clamp(1, 6);
+      // Count pages back from the newest month. The full year-month key
+      // keeps e.g. April 2025 distinct from April 2026, even across gaps.
+      final anchor = widget.selectedMonth ?? _anchor;
+      final index = sorted.indexWhere((m) => m.month == anchor);
+      final page = index < 0 ? 0 : (sorted.length - index - 1) ~/ pageSize;
+      final end = sorted.length - page * pageSize;
+      final start = math.max(0, end - pageSize);
+      final visible = sorted.sublist(start, end);
+
+      void moveTo(int i) {
+        setState(() {
+          _lastTappedIndex = null;
+          _anchor = i == sorted.length - 1 ? null : sorted[i].month;
+        });
+        if (widget.selectedMonth != null) widget.onMonthSelected?.call(null);
+      }
+
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (sorted.length > pageSize) ...[
+          _PeriodControls(
+              months: visible,
+              previous: start > 0 ? () => moveTo(start - 1) : null,
+              next: end < sorted.length
+                  ? () => moveTo(end + pageSize - 1)
+                  : null),
+          const SizedBox(height: 14),
+        ],
+        _chart(context, visible, axisWidth, width / visible.length),
+      ]);
+    });
+  }
+
+  Widget _chart(BuildContext context, List<MonthlyIncomeExpense> visible,
+      double axisWidth, double monthWidth) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final sorted = [...widget.months]..sort((a, b) => a.month.compareTo(b.month));
-    final visible =
-        sorted.length > 6 ? sorted.sublist(sorted.length - 6) : sorted;
     double safe(double value) => value.isFinite ? math.max(0, value) : 0;
     final peak = visible.fold(
         0.0,
@@ -55,7 +104,7 @@ class _DashboardCashflowChartState extends State<DashboardCashflowChart> {
             '${DashboardCashflowChart.monthLabel(m.month)}: income ${CurrencyFormatter.formatRupees(m.totalIncome)}, spending ${CurrencyFormatter.formatRupees(m.totalExpenditure)}${m.isPartialMonth ? ', partial month' : ''}')
         .join('. ');
 
-    final isAnySelected = widget.selectedMonth != null;
+    final isAnySelected = visible.any((m) => m.month == widget.selectedMonth);
 
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Wrap(
@@ -76,13 +125,14 @@ class _DashboardCashflowChartState extends State<DashboardCashflowChart> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
+                  Flexible(
+                      child: Text(
                     'Filtering: ${DashboardCashflowChart.monthLabel(widget.selectedMonth!)}',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: colors.primary,
                       fontWeight: FontWeight.w600,
                     ),
-                  ),
+                  )),
                   const SizedBox(width: 4),
                   GestureDetector(
                     onTap: () => widget.onMonthSelected?.call(null),
@@ -128,7 +178,7 @@ class _DashboardCashflowChartState extends State<DashboardCashflowChart> {
                     leftTitles: AxisTitles(
                         sideTitles: SideTitles(
                             showTitles: true,
-                            reservedSize: 58,
+                            reservedSize: axisWidth,
                             interval: step,
                             getTitlesWidget: (value, _) => Text(
                                 CurrencyFormatter.formatCompact(value),
@@ -161,7 +211,7 @@ class _DashboardCashflowChartState extends State<DashboardCashflowChart> {
                                       duration:
                                           const Duration(milliseconds: 200),
                                       padding: const EdgeInsets.symmetric(
-                                          horizontal: 8, vertical: 3),
+                                          horizontal: 4, vertical: 3),
                                       decoration: BoxDecoration(
                                         color: isSelected
                                             ? colors.primary
@@ -199,8 +249,7 @@ class _DashboardCashflowChartState extends State<DashboardCashflowChart> {
                       handleBuiltInTouches: true,
                       touchCallback:
                           (FlTouchEvent event, BarTouchResponse? response) {
-                        if (event is FlTapDownEvent &&
-                            response?.spot != null) {
+                        if (event is FlTapDownEvent && response?.spot != null) {
                           _lastTappedIndex =
                               response!.spot!.touchedBarGroupIndex;
                         } else if (event is FlTapUpEvent) {
@@ -225,8 +274,7 @@ class _DashboardCashflowChartState extends State<DashboardCashflowChart> {
                         getTooltipColor: (_) => colors.surface,
                         getTooltipItem: (group, _, rod, rodIndex) {
                           final item = visible[group.x];
-                          final isSelected =
-                              widget.selectedMonth == item.month;
+                          final isSelected = widget.selectedMonth == item.month;
                           final action = isSelected
                               ? '\n(Tap to reset)'
                               : '\n(Tap to view expenses)';
@@ -247,13 +295,13 @@ class _DashboardCashflowChartState extends State<DashboardCashflowChart> {
                         final dim = isAnySelected && !isSelected;
 
                         final curIncomeColor = dim
-                            ? incomeColor.withValues(alpha: 0.3)
+                            ? incomeColor.withValues(alpha: 0.55)
                             : incomeColor;
                         final curSpendingColor = dim
-                            ? spendingColor.withValues(alpha: 0.2)
+                            ? spendingColor.withValues(alpha: 0.55)
                             : spendingColor;
 
-                        final barWidth = visible.length > 4 ? 12.0 : 24.0;
+                        final barWidth = (monthWidth * 0.22).clamp(8.0, 24.0);
 
                         return BarChartGroupData(
                           x: i,
@@ -266,8 +314,7 @@ class _DashboardCashflowChartState extends State<DashboardCashflowChart> {
                               borderRadius: const BorderRadius.vertical(
                                   top: Radius.circular(6)),
                               borderSide: isSelected
-                                  ? BorderSide(
-                                      color: colors.primary, width: 2)
+                                  ? BorderSide(color: colors.primary, width: 2)
                                   : BorderSide.none,
                             ),
                             BarChartRodData(
@@ -287,6 +334,7 @@ class _DashboardCashflowChartState extends State<DashboardCashflowChart> {
                     ],
                   ],
                 ),
+                key: ValueKey(visible.first.month),
                 duration: MediaQuery.disableAnimationsOf(context)
                     ? Duration.zero
                     : const Duration(milliseconds: 200)),
@@ -297,8 +345,8 @@ class _DashboardCashflowChartState extends State<DashboardCashflowChart> {
           Expanded(
             child: Text(
               visible.any((m) => m.isPartialMonth)
-                  ? '* Partial statement month. Click any month to view its spending breakdown.'
-                  : 'Click any month bar to filter the expense pie chart below.',
+                  ? '* Partial month. Tap a month to view expenses.'
+                  : 'Tap a month to view expenses.',
               style: theme.textTheme.bodySmall,
             ),
           ),
@@ -322,11 +370,42 @@ class _DashboardCashflowChartState extends State<DashboardCashflowChart> {
           ],
         ],
       ),
-      if (sorted.length > 6) ...[
-        const SizedBox(height: 4),
-        Text('Showing the latest 6 statement months.',
-            style: theme.textTheme.bodySmall),
-      ],
+    ]);
+  }
+}
+
+class _PeriodControls extends StatelessWidget {
+  const _PeriodControls({required this.months, this.previous, this.next});
+
+  final List<MonthlyIncomeExpense> months;
+  final VoidCallback? previous;
+  final VoidCallback? next;
+
+  @override
+  Widget build(BuildContext context) {
+    String label(String key) {
+      final date = DateTime.tryParse('$key-01');
+      return date == null ? key : DateFormat('MMM yyyy').format(date);
+    }
+
+    final range = months.length == 1
+        ? label(months.first.month)
+        : '${label(months.first.month)} – ${label(months.last.month)}';
+    final theme = Theme.of(context);
+    return Row(children: [
+      IconButton.outlined(
+        tooltip: 'Earlier months',
+        onPressed: previous,
+        icon: const Icon(Icons.chevron_left_rounded),
+      ),
+      Expanded(
+          child: Text(range,
+              textAlign: TextAlign.center, style: theme.textTheme.titleSmall)),
+      IconButton.outlined(
+        tooltip: 'Later months',
+        onPressed: next,
+        icon: const Icon(Icons.chevron_right_rounded),
+      ),
     ]);
   }
 }

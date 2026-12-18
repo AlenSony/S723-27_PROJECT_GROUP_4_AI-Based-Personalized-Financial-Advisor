@@ -62,6 +62,8 @@ Run `python -m pytest tests/test_payment_context.py tests/test_transfer_review.p
 
 ## Individual tax analysis
 
+`POST /tax/statement-income` takes a financial year such as `{"year":2025}` and optional receipt overrides. It returns the owner's statement totals and count of active months, without transaction details. It shares classification and date handling with the full report. The app submits only edited income values to the analysis endpoint so receipt corrections flow into unedited fields and exports. A manual zero overrides the detected amount.
+
 `POST /tax/analysis` requires a signed-in user and reads their deduplicated ledger across account labels. Send a JSON body such as `{"year":2025,"occupation":"Salaried","age":"Under 60","ordinary_resident":true,"salary":1350000,"tds":50000}`. The starting year is 2024, 2025 or 2026. Occupation accepts Salaried, Business, Both or Other. Omit the residency and ordinary-income confirmation to get statement analysis alone. The optional `export=pdf` or `export=xlsx` query returns base64 document content. Each request rebuilds the report. The server does not save annual inputs, report adjustments or generated files.
 
 - `tax_analysis.py` classifies April–March transactions by payment method and direction. Activity in a month does not establish complete coverage. No missing income is projected. The report excludes unverified receipts from the estimate. It distinguishes turnover from profit and principal from income. Credit overrides must reference the owner's selected-year credits. Review an exemption against records before selecting it.

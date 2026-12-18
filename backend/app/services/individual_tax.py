@@ -9,9 +9,13 @@ Receipt = Literal["Salary", "Bank interest", "Deposit interest", "Business recei
                   "Other income", "Own transfer", "Loan principal", "Exempt gift",
                   "Refund", "Review"]
 
-class TaxRequest(BaseModel):
+class StatementScope(BaseModel):
     model_config = ConfigDict(extra="forbid")
     year: Literal[2024, 2025, 2026]
+    overrides: dict[str, Receipt] = Field(default_factory=dict, max_length=10000)
+
+
+class TaxRequest(StatementScope):
     occupation: Literal["Salaried", "Business", "Both", "Other"]
     age: Literal["Under 60", "60–79", "80+"] = "Under 60"
     ordinary_resident: bool = False
@@ -24,7 +28,6 @@ class TaxRequest(BaseModel):
     new_deductions: Money = Decimal(0)
     tds: Money = Decimal(0)
     prepaid: Money = Decimal(0)
-    overrides: dict[str, Receipt] = Field(default_factory=dict, max_length=10000)
 
 # Lower bounds, then marginal rates in percent. Year means April start year.
 _NEW = {
@@ -66,11 +69,19 @@ def _regime(p, salary, gross, new):
                 payable=max(0, balance), refund=max(0, -balance))
 
 
+def income_defaults(receipts: dict):
+    return dict(salary=receipts["Salary"],
+                interest=receipts["Bank interest"] + receipts["Deposit interest"],
+                other_income=receipts["Other income"])
+
+
 def estimate(p: TaxRequest, receipts: dict):
-    salary = receipts["Salary"] if p.salary is None else p.salary
-    interest = receipts["Bank interest"] + receipts["Deposit interest"] if p.interest is None else p.interest
-    other = receipts["Other income"] if p.other_income is None else p.other_income
-    amounts = dict(salary=salary, interest=interest, profit=p.profit, other_income=other)
+    amounts = income_defaults(receipts)
+    for field in amounts:
+        if (entered := getattr(p, field)) is not None:
+            amounts[field] = entered
+    amounts["profit"] = p.profit
+    salary = amounts["salary"]
     errors = []
     if not p.ordinary_resident:
         errors.append("Confirm Indian tax residency and ordinary slab-rate income to compare regimes. "
@@ -79,7 +90,7 @@ def estimate(p: TaxRequest, receipts: dict):
         errors.append("Enter verified taxable business profit, including zero if applicable. Turnover is excluded.")
     if p.occupation in {"Salaried", "Both"} and not salary and p.salary is None:
         errors.append("No salary was identified. Enter gross salary from your records.")
-    gross = salary + interest + other + (p.profit or 0)
+    gross = salary + amounts["interest"] + amounts["other_income"] + (p.profit or 0)
     if not gross and receipts["Review"]:
         errors.append("No income identified. Review unresolved credits or enter annual income first.")
     if p.old_exemptions > salary:
