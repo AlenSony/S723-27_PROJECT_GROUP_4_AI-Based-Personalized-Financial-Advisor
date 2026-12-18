@@ -40,6 +40,18 @@ how often those assignments are correct. The report also counts ambiguous
 payments assigned a specific category. These checks run before any LLM,
 transaction-history or personalized correction logic.
 
+### Context and financial event rules
+
+`financial_events.py` reads bank fields before generic text matching. The statement route checks the actual debit or credit column. It keeps probability estimates from the shared text model separate from explicit event rules. Dividend credits count as other income. Card repayments reduce statement net cash flow through `card_repayments` and stay out of purchase charts and loan EMIs.
+
+`payment_context.py` runs against the owner's deduplicated ledger during reconciliation. It rebuilds reversible `payment_context` evidence independently of `manual_category`. Each qualifying window contains three payments. Daily intervals span 1–2 days, weekly intervals 6–8 days and monthly intervals 25–35 days with at most four days of calendar drift from the first payment. UPI payments require the same account, full payee address, one consistent purpose marker and amounts within 15% of their median. Generic clearing mandates require an identified clearing provider, the same account, equal amounts and monthly timing. The resulting label denotes an inferred settlement. It does not identify the security or verify a purchase.
+
+For learned payees with at least three manual examples, an amount more than 50% from a stable median or a date more than seven days from every established monthly payment day goes back to review. Automatic assignments never train the model. Paused or conflicting preferences suppress contextual matching for that payee. Review rows can include a `context_note` explaining an exception.
+
+Cross-account matches require a unique opposite-direction pair with a shared reference (including structured UPI references), equal amounts and different non-default accounts within three days. A branch migration is a separate case. Both sides must share the explicit branch change, owner, account, statement, day and amount. An unmatched entry stays in review.
+
+Run `python -m pytest tests/test_payment_context.py tests/test_transfer_review.py tests/test_statements_api.py -q` to verify recognition, history, reconciliation and totals.
+
 ## Loan Recommendation System
 
 The application uses a **FOIR (Fixed Obligation to Income Ratio)** based loan affordability system. 
@@ -85,7 +97,7 @@ The `user_id` parameter is structurally stripped from all LLM-facing schemas usi
 
 The [categorizer architecture](../README.md#2-expense-categorization) covers the full upload path. Personalization happens after the base classification, during ledger reconciliation.
 
-- `category_suggestions.py` derives owner-specific rules from distinct manually corrected debit rows. Eligible keys are complete UPI addresses parsed from the narration and case-folded POS merchant names. Eligible categories have an Essential, Discretionary or Savings role. One or two confirmations suggest a category. Three matching confirmations enable automatic application. Conflicting choices, including a different explicit preference, block matching.
+- `category_suggestions.py` derives owner-specific rules from distinct manually corrected debit rows. Eligible keys are complete UPI addresses parsed from the narration and case-folded POS merchant names. Eligible categories have an Essential, Discretionary, Savings or Card Repayment role. One or two confirmations suggest a category. Three matching confirmations enable automatic application. Conflicting choices, including a different explicit preference, block matching.
 - `transactions_repository.py` passes only newly inserted IDs to `transaction_review_service.py`. It reconciles transfer pairs first. A new unresolved debit can receive a reversible `learned_category` alongside its base category. A duplicate upload cannot generate another confirmation or silently clear old pending rows. A new transfer pair, conflicting correction or paused rule removes affected automatic assignments.
 - `transfer_review.py` resolves effective categories on reads. Manual corrections take precedence. Matched transfers cannot receive automatic expense labels. Automatic assignments have source `payee_rule` and never count as manual votes. Preference changes and corrections invalidate spending caches and refresh summaries and risk calculations.
 

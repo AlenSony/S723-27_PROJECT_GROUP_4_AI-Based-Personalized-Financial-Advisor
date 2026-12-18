@@ -249,6 +249,8 @@ class _MonthlyReportScreenState extends ConsumerState<MonthlyReportScreen> {
                           )
                       ],
                     ),
+                    if (selectedMonthData.cardRepayments > 0)
+                      Text('Card repayments of ${formatINR(selectedMonthData.cardRepayments)} reduce your balance and are excluded from expenses.'),
                     if (selectedMonthData.isPartialMonth) ...[
                       const SizedBox(height: 8),
                       Text(

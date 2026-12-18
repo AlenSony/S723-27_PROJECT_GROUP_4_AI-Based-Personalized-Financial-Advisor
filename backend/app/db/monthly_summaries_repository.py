@@ -99,6 +99,7 @@ async def recompute_monthly_summaries(user_id: ObjectId | str, affected_months: 
                     "total_essential": summary_doc["total_essential"],
                     "total_discretionary": summary_doc["total_discretionary"],
                     "total_savings": summary_doc["total_savings"],
+                    "card_repayments": summary_doc.get("card_repayments", 0.0),
                     "total_recurring_obligation": summary_doc["total_recurring_obligation"],
                     "total_social_transfer": summary_doc["total_social_transfer"],
                     "total_unclassified_cash": summary_doc["total_unclassified_cash"],

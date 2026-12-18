@@ -10,7 +10,7 @@ from app.ml.upi_review import UPI_MARKER, review_transfer_label, review_upi_paye
 Identity = tuple[str, str]
 AUTO_THRESHOLD = 3
 EXPENSE_CATEGORIES = {name for name, role in _CATEGORY_TO_ROLE.items()
-                      if role in {"Essential", "Discretionary", "Savings"}}
+                      if role in {"Essential", "Discretionary", "Savings", "Card Repayment"}}
 
 
 def expense_identity(row: dict) -> Identity | None:

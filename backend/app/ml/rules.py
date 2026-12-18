@@ -39,6 +39,8 @@ transaction datasets):
 import logging
 import re
 
+from .financial_events import ADVERTISING, CARD_REPAYMENT, DIVIDEND, SETTLEMENT
+
 logger = logging.getLogger(__name__)
 
 CASH_DEPOSIT_CATEGORY = "Cash Deposit"
@@ -143,6 +145,10 @@ _COMPILED_RULES = [(re.compile(pattern), category) for pattern, category, _, _ i
 
 _CATEGORY_TO_ROLE = {category: role for _, category, role, _ in RULES}
 _CATEGORY_TO_ROLE.update({
+    DIVIDEND: "Income",
+    SETTLEMENT: "Savings",
+    CARD_REPAYMENT: "Card Repayment",
+    ADVERTISING: "Discretionary",
     "Own Account Transfer": "Internal Transfer",
     "Salary/Income": "Income",
     "Recurring Income": "Income",
@@ -152,6 +158,10 @@ _CATEGORY_TO_ROLE.update({
 
 _CATEGORY_TO_SPEND_TYPE = {category: spend_type for _, category, _, spend_type in RULES}
 _CATEGORY_TO_SPEND_TYPE.update({
+    DIVIDEND: "non_discretionary",
+    SETTLEMENT: "non_discretionary",
+    CARD_REPAYMENT: "non_discretionary",
+    ADVERTISING: "discretionary",
     "Own Account Transfer": "non_discretionary",
     "Salary/Income": "non_discretionary",
     "Recurring Income": "non_discretionary",
@@ -235,4 +245,4 @@ def get_trust_tier(source: str, confidence: float) -> str:
         return TRUST_TIER_TOTALS_ONLY
 
 # Identifies the version of rules logic for future schema recategorizations
-RULES_VERSION = "1.8.0"
+RULES_VERSION = "1.9.0"

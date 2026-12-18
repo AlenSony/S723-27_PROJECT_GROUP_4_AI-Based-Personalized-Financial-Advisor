@@ -5,6 +5,31 @@ import 'package:frontend/features/monthly_report/widgets/monthly_expense_chart.d
 import 'package:frontend/features/statement_upload/providers/statement_upload_provider.dart';
 
 void main() {
+  testWidgets('card repayments appear separately from purchase spending',
+      (tester) async {
+    final result = StatementResult.fromJson({
+      'monthly_report': {
+        'monthly': [
+          {
+            'month': '2026-06',
+            'total_income': 10000,
+            'total_expenditure': 4500,
+            'card_repayments': 1200,
+            'net': 4300,
+            'expenditure_by_category': {'Groceries': 4500},
+          },
+        ],
+      },
+    });
+    await tester.pumpWidget(MaterialApp(home: StatementMonths(result: result)));
+    expect(find.text('Card repayments'), findsOneWidget);
+    expect(result.monthlyReport!.monthly.single.cardRepayments, 1200);
+    final chart =
+        tester.widget<MonthlyExpenseChart>(find.byType(MonthlyExpenseChart));
+    expect(chart.total, 4500);
+    expect(chart.expenses, {'Groceries': 4500.0});
+  });
+
   testWidgets(
       'statement history switches months and opens scoped category rows',
       (tester) async {

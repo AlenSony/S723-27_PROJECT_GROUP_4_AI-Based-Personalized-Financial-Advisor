@@ -14,6 +14,7 @@ import os
 import joblib
 
 from .normalize import normalize_merchant
+from .financial_events import financial_event
 from .rules import match_rule
 
 _ML_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -33,7 +34,7 @@ class ExpenseCategorizer:
         """
         normalized = normalize_merchant(raw_description)
 
-        rule_category = match_rule(normalized)
+        rule_category = financial_event(raw_description or "") or match_rule(normalized)
         if rule_category:
             from .rules import get_spend_type
             return {

@@ -19,6 +19,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from app.ml.categorizer import CONFIDENCE_THRESHOLD, DEFAULT_MODEL_PATH
+from app.ml.financial_events import financial_event
 from app.ml.normalize import normalize_merchant
 from app.ml.rules import _CATEGORY_TO_ROLE, match_rule
 
@@ -41,7 +42,10 @@ def load_data(training_path=DATA_PATH, holdout_path=HOLDOUT_PATH):
         frame["normalized"] = frame["description"].map(normalize_merchant)
         if frame["normalized"].eq("").any():
             raise ValueError("Empty normalized description")
-        frame["rule"] = frame["normalized"].map(match_rule)
+        frame["rule"] = [
+            financial_event(raw) or match_rule(norm)
+            for raw, norm in zip(frame["description"], frame["normalized"])
+        ]
 
     # Prevent near duplicates differing only in references or card endings.
     descriptions = pd.concat([training, holdout], ignore_index=True)["normalized"]

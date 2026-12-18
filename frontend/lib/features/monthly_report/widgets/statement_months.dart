@@ -129,6 +129,9 @@ class _StatementMonthsState extends State<StatementMonths> {
                   _AmountLine(label: 'Income', amount: month.totalIncome),
                   _AmountLine(
                       label: 'Expenses', amount: month.totalExpenditure),
+                  if (month.cardRepayments > 0)
+                    _AmountLine(
+                        label: 'Card repayments', amount: month.cardRepayments),
                   const Divider(),
                   _AmountLine(label: 'Net cash flow', amount: month.net),
                 ],

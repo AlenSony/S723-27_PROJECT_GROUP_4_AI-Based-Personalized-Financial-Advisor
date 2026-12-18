@@ -50,6 +50,7 @@ from app.core.security import get_current_user
 from app.db.mongo import get_database
 from app.ml.categorizer import ExpenseCategorizer
 from app.ml.enrichment import enrich_categorized_transactions
+from app.ml.financial_events import excluded_from_spending, financial_event
 from app.ml.llm_fallback import get_llm_fallback_provider
 from app.ml.upi_review import UPI_MARKER, extract_upi_debit_memo, upi_memo_categories
 from app.ml.payee_temporal_profile import (
@@ -200,6 +201,7 @@ class MonthlySummary(BaseModel):
     is_partial_month: bool
     total_income: float
     total_savings: float
+    card_repayments: float = 0.0
     total_essential: float
     total_discretionary: float
     total_recurring_obligation: float
@@ -217,6 +219,7 @@ class MonthlyIncomeExpense(BaseModel):
     salary_income: float
     other_income: float
     total_expenditure: float
+    card_repayments: float = 0.0
     expenditure_by_category: dict[str, float]
     net: float
 
@@ -454,7 +457,8 @@ def _categorize(df: pd.DataFrame, job_id: str) -> Optional[pd.DataFrame]:
     # Build a transaction lookup for temporal profile building.
     transactions_by_payee = defaultdict(list)
     for _, r in df.iterrows():
-        transactions_by_payee[str(r.get("payee_id", "") or "").strip()].append({
+        key = (str(r.get("payee_id", "") or "").strip(), float(r["debit_amount"]) > 0)
+        transactions_by_payee[key].append({
             "payee_id": str(r.get("payee_id", "") or ""),
             "transaction_date": str(r.get("transaction_date", "")),
             "debit_amount": float(r.get("debit_amount", 0)),
@@ -492,7 +496,10 @@ def _categorize(df: pd.DataFrame, job_id: str) -> Optional[pd.DataFrame]:
             state["confidence"] = result.get("confidence", 0.0)
             state["normalized_text"] = result.get("normalized_text", "")
 
-            if state["source"] in ("rule", "ml"):
+            event = financial_event(desc, is_expense)
+            if event:
+                state.update(category=event, source="rule", confidence=1.0)
+            elif state["source"] in ("rule", "ml"):
                 state["category"] = result.get("category", "Uncategorized") or "Uncategorized"
             elif state["source"] == "needs_llm_fallback":
                 state["category"] = None
@@ -519,16 +526,17 @@ def _categorize(df: pd.DataFrame, job_id: str) -> Optional[pd.DataFrame]:
 
     # Pass 2: Transfer Resolution
     unmatched_rows = [s for s in row_states if s["source"] == "needs_llm_fallback"]
-    if unmatched_rows:
-        unmatched_rows = resolve_unmatched_transactions(unmatched_rows)
-        for resolved in unmatched_rows:
+    for direction in (True, False):
+        directional = [s for s in unmatched_rows if s["is_expense"] == direction]
+        for resolved in resolve_unmatched_transactions(directional):
             idx = resolved["index"]
             row_states[idx]["category"] = resolved["category"]
             row_states[idx]["source"] = resolved["source"]
             row_states[idx]["confidence"] = resolved["confidence"]
-            # If resolved by recurring pattern, let's map it roughly to a known pattern
             if resolved["source"] == "recurring_pattern":
-                row_states[idx]["expense_pattern"] = "monthly_recurring" # Assumption for now, or just leave one_off
+                # Frequency alone is not evidence of the payment purpose.
+                row_states[idx]["category"] = "Transfer"
+                row_states[idx]["expense_pattern"] = "recurring"
 
     # Build each required profile once using only that payee's transactions.
     profiles = {}
@@ -538,9 +546,10 @@ def _categorize(df: pd.DataFrame, job_id: str) -> Optional[pd.DataFrame]:
             key = PayeeLLMCache.key_for(None, f"upi-debit:{memo.casefold()}")
         elif state["source"] == "needs_llm_fallback":
             payee = state["payee_id"].strip()
-            if payee not in profiles:
-                profiles[payee] = build_payee_profile(transactions_by_payee[payee], payee)
-            key = PayeeLLMCache.key_for(state["payee_id"], state["normalized_text"])
+            profile_key = (payee, state["is_expense"])
+            if payee and profile_key not in profiles:
+                profiles[profile_key] = build_payee_profile(transactions_by_payee[profile_key], payee)
+            key = (state["is_expense"], PayeeLLMCache.key_for(payee, state["normalized_text"]))
         else:
             continue
         groups[key].append(state)
@@ -586,11 +595,11 @@ def _categorize(df: pd.DataFrame, job_id: str) -> Optional[pd.DataFrame]:
             pattern_summary = None
             stage2_resolved = False
 
-            profile = profiles.get(payee_id.strip())
+            profile = profiles.get((payee_id.strip(), state["is_expense"]))
             if profile is not None:
                 det_match = match_deterministic_pattern(profile)
                 if det_match is not None:
-                    state["category"] = det_match["category"]
+                    state["category"] = "Transfer"
                     state["confidence"] = det_match["confidence"]
                     state["source"] = "temporal_pattern"
                     state["expense_pattern"] = "monthly_recurring" if profile.interval_pattern == "monthly" else "daily_routine" if profile.interval_pattern == "daily" else "one_off"
@@ -659,7 +668,7 @@ def _build_result(transactions: list[dict]) -> dict:
         if "spend_type" not in txn:
             txn["spend_type"] = get_spend_type(cat)
             
-        if txn.get('is_internal_transfer') or txn.get('category') == 'Own Account Transfer':
+        if excluded_from_spending(txn):
             continue
         amt = float(txn.get("amount", 0.0))
         if txn.get("is_expense", True):

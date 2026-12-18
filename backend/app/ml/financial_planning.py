@@ -204,6 +204,7 @@ def compute_monthly_summary(
         total_social_transfer = 0.0
         total_unclassified_cash = 0.0
         total_unclassified = 0.0
+        card_repayments = 0.0
         loan_reliable_income = 0.0
         existing_emi = 0.0
         essential_excluding_emi = 0.0
@@ -230,6 +231,9 @@ def compute_monthly_summary(
                     # Debit to a "recurring income" payee is unusual;
                     # treat as social transfer.
                     total_social_transfer += amount
+            elif bucket == "Card Repayment":
+                if is_expense:
+                    card_repayments += amount
             elif bucket == "Savings":
                 # Debits = new investments; credits = redemptions/returns.
                 if is_expense:
@@ -319,6 +323,7 @@ def compute_monthly_summary(
             "total_social_transfer": round(total_social_transfer, 2),
             "total_unclassified_cash": round(total_unclassified_cash, 2),
             "total_unclassified": round(total_unclassified, 2),
+            **({"card_repayments": round(card_repayments, 2)} if card_repayments else {}),
             "net_expense": round(net_expense, 2),
             "savings_rate": savings_rate,
         })

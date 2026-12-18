@@ -3,6 +3,7 @@ from statistics import mean, pstdev
 from datetime import datetime
 from typing import Dict, List, Any
 from .rules import NON_INCOME_CREDIT_TYPES
+from .financial_events import CARD_REPAYMENT, DIVIDEND
 
 def detect_recurring_income_sources(
     transactions: List[Dict[str, Any]],
@@ -30,7 +31,7 @@ def detect_recurring_income_sources(
     by_payee = defaultdict(list)
     for t in transactions:
         if (t.get('needs_review') or t.get('is_internal_transfer')
-                or t.get('category') in NON_INCOME_CREDIT_TYPES):
+                or t.get('category') == DIVIDEND or t.get('category') in NON_INCOME_CREDIT_TYPES):
             continue
         payee_id = t.get("payee_id")
         if payee_id and not t.get("is_expense", True):
@@ -116,6 +117,8 @@ def classify_income(transactions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             t['income_type'] = non_income_type
         elif t.get('needs_review'):
             t['income_type'] = 'unverified_credit'
+        elif t.get('category') == DIVIDEND:
+            t['income_type'] = 'investment_income'
         elif t.get("category") == "Salary/Income":
             t["income_type"] = "salary_labeled"
         elif t.get("payee_id") in recurring_sources:
@@ -146,6 +149,7 @@ def compute_monthly_income_expenditure(transactions: List[Dict[str, Any]]) -> Li
         "salary_income": 0.0,
         "other_income": 0.0,
         "total_expenditure": 0.0,
+        "card_repayments": 0.0,
         "expenditure_by_category": defaultdict(float)
     })
 
@@ -164,6 +168,9 @@ def compute_monthly_income_expenditure(transactions: List[Dict[str, Any]]) -> Li
         amount = t.get("amount", 0.0)
         
         if t.get("is_expense", True):
+            if t.get("category") == CARD_REPAYMENT:
+                by_month[month_key]["card_repayments"] += amount
+                continue
             by_month[month_key]["total_expenditure"] += amount
             cat = t.get("category", "Uncategorized")
             by_month[month_key]["expenditure_by_category"][cat] += amount
@@ -194,7 +201,8 @@ def compute_monthly_income_expenditure(transactions: List[Dict[str, Any]]) -> Li
 
         total_income = round(data["total_income"], 2)
         total_expenditure = round(data["total_expenditure"], 2)
-        net = round(total_income - total_expenditure, 2)
+        card_repayments = round(data["card_repayments"], 2)
+        net = round(total_income - total_expenditure - card_repayments, 2)
         
         result.append({
             "month": m,
@@ -203,6 +211,7 @@ def compute_monthly_income_expenditure(transactions: List[Dict[str, Any]]) -> Li
             "salary_income": round(data["salary_income"], 2),
             "other_income": round(data["other_income"], 2),
             "total_expenditure": total_expenditure,
+            "card_repayments": card_repayments,
             "expenditure_by_category": exp_by_cat,
             "net": net
         })

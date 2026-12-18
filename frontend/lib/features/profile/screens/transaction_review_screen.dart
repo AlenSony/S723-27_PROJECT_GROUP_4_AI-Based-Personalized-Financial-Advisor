@@ -791,6 +791,7 @@ class _TransactionReviewScreenState
               else ...[
                 currentCategory ?? 'Uncategorized',
                 if (suggestedCategory != null) 'Suggested · $suggestedCategory',
+                if (row['context_note'] is String) row['context_note'] as String,
               ],
             ].join(' · ')),
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [

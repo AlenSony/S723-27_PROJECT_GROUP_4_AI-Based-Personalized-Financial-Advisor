@@ -230,7 +230,7 @@ async def _review_page(user_id: str, group_upi: bool, offset: int, limit: int, q
             and (t.get('needs_review') or t.get('is_internal_transfer'))]
     rows.sort(key=lambda t: (str(t.get('date') or ''), str(t.get('transaction_id') or '')), reverse=True)
     fields = ('transaction_id', 'date', 'description', 'amount', 'is_expense', 'account_id', 'category',
-              'needs_review', 'is_internal_transfer', 'matched_transfer_id', 'manual_category')
+              'needs_review', 'is_internal_transfer', 'matched_transfer_id', 'manual_category', 'context_note')
     categories = sorted(_CATEGORY_TO_ROLE)
     if not group_upi:
         page = [{k: t.get(k) for k in fields} for t in rows[offset:offset + limit]]

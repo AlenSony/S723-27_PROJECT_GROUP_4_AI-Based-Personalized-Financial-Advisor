@@ -56,14 +56,15 @@ Dated rows with a nonzero debit or credit survive boilerplate filters, including
 ```mermaid
 flowchart TD
     A[PDF or CSV upload] --> B[Parse narration and identify payee]
-    B --> C[Merchant and bank rules]
+    B --> C[Directional financial events and merchant rules]
     C -->|No match| D[TF-IDF and logistic regression]
     D -->|Low confidence| E[Transfer checks and eligible fallback]
     C -->|Match| F[Owner-scoped ledger upsert]
     D -->|Confident| F
     E --> F
     F --> G[Keep manual corrections and reconcile own-account transfers]
-    G --> H[Apply owner-specific payee rules to new unresolved debits]
+    G --> K[Check payment history, cadence and amount consistency]
+    K --> H[Resolve eligible debits with contextual and personal rules]
     H --> I[Effective ledger and financial summaries]
     H -->|Still unresolved| J[Review largest payee groups first]
     J -->|User corrections or rule changes| G
@@ -72,7 +73,21 @@ flowchart TD
 1. **Identify the payee.** The parser repairs line breaks inside compact UPI addresses such as `UPIOUT` and `UPI_IN`. Merchant extraction ignores references and payment processors. A partial address can identify a merchant but cannot serve as an automatic payee rule.
 2. **Classify the description.** Merchant and bank rules run first. The classifier handles rule misses with a confidence threshold of 0.55. See the [training and evaluation guide](backend/README.md#transaction-categorizer) for grouped validation and the separate synthetic checks.
 3. **Resolve ambiguity.** Transfer codes, recurring patterns and eligible LLM fallback handle uncertain results. Ambiguous UPI payments follow the stricter memo checks below.
-4. **Personalize after storage.** The ledger deduplicates rows by owner and transaction identity, preserves manual decisions and matches own-account transfers. Personal rules can fill remaining debit categories. The standalone description endpoint has no ledger context and does not apply personal rules.
+4. **Personalize after storage.** The ledger deduplicates rows by owner and transaction identity, preserves manual decisions and matches own-account transfers. Context and personal rules can fill remaining debit categories. The standalone description endpoint has no ledger history.
+
+#### Context and financial events
+
+The statement pipeline separates debits and credits before comparing payment patterns. It checks dates, frequency and amounts against the owner's history. A recurring debit can be inferred from three consistent payments with the same explicit UPI purpose. A generic QR payment stays in review. When an automatically learned category encounters an unusual amount or payment date, the review screen explains the exception. An explicit **Always apply** preference takes precedence over those pattern checks.
+
+| Evidence | Treatment |
+| --- | --- |
+| Explicit dividend credit | Investment Income, excluded from salary and reliable loan income |
+| Clearing debit with a fund marker or a consistent monthly clearing mandate | Investment Settlement in the savings bucket. A single unmarked clearing debit needs review. |
+| Explicit card bill repayment | Separate cash outflow, excluded from purchase totals and EMIs. A generic payment app address alone is insufficient. |
+| Identifiable advertising payment | Advertising under discretionary spending |
+| Unique matched transfers or paired branch migrations | Own Account Transfer, excluded from income and spending |
+
+See the [backend matching criteria](backend/README.md#context-and-financial-event-rules) for thresholds and limitations. The rules are evaluated on import. Reuploading the same statement with the same account label refreshes the rules and keeps saved manual corrections.
 
 Rules recognize cash deposits, UPI reversals, ATM maintenance fees, and specific education and dining payees, including abbreviated bank narrations. Payment handles alone do not establish a subscription or the source of a credit. Cash deposits and UPI reversals remain visible as credits and are excluded from income.
 

@@ -14,6 +14,7 @@ from decimal import Decimal, ROUND_HALF_UP
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 from app.ml.liquidity import emergency_fund_months
+from app.ml.financial_events import CARD_REPAYMENT
 
 from app.schemas.dashboard import (
     AlertItem,
@@ -78,6 +79,8 @@ def transaction_amounts(txn: Dict[str, Any]) -> Tuple[Decimal, Decimal]:
 
 
 def transaction_debit(txn: Dict[str, Any]) -> Decimal:
+    if txn.get('category') == CARD_REPAYMENT:
+        return Decimal("0.00")
     return transaction_amounts(txn)[0]
 
 

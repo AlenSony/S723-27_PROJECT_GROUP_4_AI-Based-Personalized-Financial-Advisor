@@ -27,6 +27,10 @@ class CategoryColors {
     'Healthcare': Color(0xFF00B894),            // Emerald
     'Education': Color(0xFF0984E3),             // Blue
     'Investments': Color(0xFF00CEC9),           // Cyan
+    'Investment Settlement': Color(0xFF148478),
+    'Investment Income': Color(0xFF329861),
+    'Credit Card Repayment': Color(0xFF7484C5),
+    'Advertising': Color(0xFFCD6745),
     'Insurance': Color(0xFF74B9FF),             // Light blue
     'Loan/EMI': Color(0xFFE17055),              // Burnt orange
     'Rent': Color(0xFFFDCB6E),                  // Golden yellow
