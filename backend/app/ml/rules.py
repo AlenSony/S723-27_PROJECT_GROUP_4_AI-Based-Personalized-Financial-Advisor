@@ -45,7 +45,17 @@ logger = logging.getLogger(__name__)
 
 CASH_DEPOSIT_CATEGORY = "Cash Deposit"
 UPI_REVERSAL_CATEGORY = "UPI Reversal"
+PERSONAL_CREDITS = {
+    "Family Support": "family_support",
+    "Reimbursement": "reimbursement",
+    "Shared Expense Settlement": "shared_expense_settlement",
+    "Refund": "refund",
+    "Personal Transfer": "personal_transfer",
+}
+VARIABLE_INCOME = {"Business Income", "Freelance Income"}
+CREDIT_CATEGORIES = set(PERSONAL_CREDITS) | VARIABLE_INCOME
 NON_INCOME_CREDIT_TYPES = {
+    **PERSONAL_CREDITS,
     CASH_DEPOSIT_CATEGORY: "cash_deposit",
     UPI_REVERSAL_CATEGORY: "upi_reversal",
 }
@@ -145,6 +155,8 @@ _COMPILED_RULES = [(re.compile(pattern), category) for pattern, category, _, _ i
 
 _CATEGORY_TO_ROLE = {category: role for _, category, role, _ in RULES}
 _CATEGORY_TO_ROLE.update({
+    **dict.fromkeys(PERSONAL_CREDITS, "Non-income Credit"),
+    **dict.fromkeys(VARIABLE_INCOME, "Income"),
     DIVIDEND: "Income",
     SETTLEMENT: "Savings",
     CARD_REPAYMENT: "Card Repayment",
@@ -158,6 +170,7 @@ _CATEGORY_TO_ROLE.update({
 
 _CATEGORY_TO_SPEND_TYPE = {category: spend_type for _, category, _, spend_type in RULES}
 _CATEGORY_TO_SPEND_TYPE.update({
+    **dict.fromkeys(CREDIT_CATEGORIES, "non_discretionary"),
     DIVIDEND: "non_discretionary",
     SETTLEMENT: "non_discretionary",
     CARD_REPAYMENT: "non_discretionary",

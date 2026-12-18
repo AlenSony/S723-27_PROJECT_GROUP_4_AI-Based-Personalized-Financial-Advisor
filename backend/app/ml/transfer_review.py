@@ -60,19 +60,17 @@ def apply_review_fields(txn):
     """Apply persisted user decisions without changing transaction identity."""
     manual = txn.get('manual_category')
     evidence = txn.get('payment_context') or {}
-    learned = (txn.get('learned_category') if txn.get('is_expense') is True
-               and not txn.get('matched_transfer_id') and txn.get('category') in {'Transfer', 'Uncategorized'}
-               else None)
-    inferred = (evidence.get('category') if txn.get('is_expense') is True
-                and not txn.get('matched_transfer_id') and txn.get('category') in {'Transfer', 'Uncategorized'}
-                else None)
+    eligible = (not txn.get('matched_transfer_id') and txn.get('category') in {'Transfer', 'Uncategorized'}
+                and isinstance(txn.get('is_expense'), bool))
+    learned = txn.get('learned_category') if eligible else None
+    inferred = evidence.get('category') if eligible else None
     if manual or learned or inferred:
         from app.ml.rules import get_financial_role, get_spend_type
         txn['category'] = manual or learned or inferred
         txn['financial_role'] = get_financial_role(txn['category'])
         txn['spend_type'] = get_spend_type(txn['category'])
         txn['source'] = 'user_correction' if manual else 'payee_rule' if learned else 'payment_context'
-        txn['confidence'] = 1.0 if manual or learned else 0.85
+        txn['confidence'] = 1.0 if manual else 0.85
         txn['trust_tier'] = 'full_weight'
         if not manual and evidence.get('pattern'):
             txn['expense_pattern'] = evidence['pattern']
@@ -85,6 +83,7 @@ def apply_review_fields(txn):
     elif txn['needs_review']:
         if evidence.get('note'):
             txn['context_note'] = evidence['note']
+            txn['block_suggestion'] = evidence.get('block_suggestion', False)
         txn['financial_role'] = 'Unclassified' if txn.get('is_expense') else 'Unverified Credit'
         txn['trust_tier'] = 'totals_only'
     return txn

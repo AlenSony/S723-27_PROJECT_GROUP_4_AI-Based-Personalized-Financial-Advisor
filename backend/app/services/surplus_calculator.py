@@ -87,7 +87,8 @@ def _average_complete_months(summaries: List[Dict[str, Any]]) -> Dict[str, Any]:
             "total_savings_cumulative": 0.0,
         }
 
-    avg_income = sum(float(s.get("total_income", 0.0)) for s in complete) / n
+    avg_income = sum(float(s.get("total_income", 0.0)) - float(s.get("variable_income") or 0)
+                     for s in complete) / n
     avg_essential = sum(float(s.get("total_essential", 0.0)) for s in complete) / n
     avg_discretionary = sum(float(s.get("total_discretionary", 0.0)) for s in complete) / n
     avg_obligation = sum(float(s.get("total_recurring_obligation", 0.0)) for s in complete) / n

@@ -93,6 +93,7 @@ async def recompute_monthly_summaries(user_id: ObjectId | str, affected_months: 
                 {"$set": {
                     "is_partial_month": is_partial,
                     "total_income": summary_doc["total_income"],
+                    "variable_income": summary_doc.get("variable_income", 0.0),
                     **{field: summary_doc[field] for field in LOAN_SUMMARY_FIELDS},
                     "salary_income": summary_doc.get("salary_income", 0.0), # compute_monthly_summary does not split this currently, we use total_income
                     "other_income": summary_doc.get("other_income", 0.0),

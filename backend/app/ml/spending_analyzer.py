@@ -30,6 +30,7 @@ from typing import Any, Optional
 
 from app.utils.currency import format_inr
 from .financial_events import DIVIDEND, excluded_from_spending
+from .rules import CREDIT_CATEGORIES
 
 logger = logging.getLogger(__name__)
 
@@ -137,7 +138,7 @@ def aggregate_monthly(
     )
 
     for txn in month_txns:
-        if excluded_from_spending(txn) or txn.get('category') == DIVIDEND:
+        if excluded_from_spending(txn) or txn.get('category') == DIVIDEND or txn.get('category') in CREDIT_CATEGORIES:
             continue
         if txn.get('needs_review') and txn.get('is_expense') is False:
             continue

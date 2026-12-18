@@ -1,13 +1,14 @@
 """Evaluate payment patterns within one owner's deduplicated ledger."""
 
+from bisect import bisect_left
 from collections import defaultdict
 from datetime import date
 from math import isfinite
 from statistics import median
 
-from .category_suggestions import expense_identity
+from .category_suggestions import AUTO_THRESHOLD, payee_identity
 from .financial_events import SETTLEMENT, is_clearing_debit, is_reversed_payment
-from .upi_review import extract_upi_debit_memo, upi_memo_categories
+from .upi_review import credit_memo_category, extract_upi_debit_memo, upi_memo_categories
 
 
 def _sample(row):
@@ -57,57 +58,88 @@ def payment_context(rows, rules, pairs):
     candidates = defaultdict(list)
     evidence = {}
     for row in rows:
-        if row.get("is_expense") is not True or row["_id"] in pairs:
+        debit = row.get("is_expense")
+        if not isinstance(debit, bool) or row["_id"] in pairs:
             continue
         sample = _sample(row)
-        if not sample:
-            continue
+        identity = payee_identity(row)
+        rule = rules.get(identity)
         if row.get("manual_category"):
-            identity = expense_identity(row)
-            if identity and rules[identity].mode == "learned":
-                confirmed[identity].append(sample)
+            if sample and rule and rule.mode in {"learned", "mixed"}:
+                confirmed[(identity, row["manual_category"])].append(sample)
             continue
         if row.get("category") not in {"Transfer", "Uncategorized"}:
             continue
         txid = row["_id"]
+        if not sample:
+            if rule:
+                evidence[txid] = {"note": "Check the payment date and amount.", "block_suggestion": True}
+            continue
         day, amount = sample
         description = row.get("description") or ""
         account = row.get("account_id") or ""
-        if is_reversed_payment(description):
-            evidence[txid] = {"note": "Check this possible refund, reversal or failed payment."}
+        if not debit and (purpose := credit_memo_category(description)):
+            # Explicit non-income evidence wins over a sender's default.
+            evidence[txid] = {"category": purpose}
             continue
-        if is_clearing_debit(description):
+        if is_reversed_payment(description):
+            evidence[txid] = {"note": "Check this possible refund, reversal or failed payment.",
+                              "block_suggestion": True}
+            continue
+        if debit and is_clearing_debit(description):
             # Different mandates often share the clearing house. Keep their
             # payment amounts separate, even when charged on adjacent days.
             key = (account, "clearing", round(amount, 2), SETTLEMENT)
             candidates[key].append((txid, day, amount))
             evidence[txid] = {"note": "Clearing debit. Confirm whether this was an investment."}
             continue
-        identity = expense_identity(row)
         if not identity:
             continue
-        rule = rules.get(identity)
-        if rule and rule.mode in {"always", "conflict", "paused"}:
-            continue
-        if rule and rule.mode == "learned":
-            candidates[(account, "personal", identity, rule.category)].append((txid, day, amount))
-            continue
-        memo = extract_upi_debit_memo(description)
+        memo = extract_upi_debit_memo(description) if debit else None
         labels = upi_memo_categories(memo) if memo else []
+        if rule and rule.mode in {"conflict", "paused"}:
+            continue
+        if rule and labels and labels != [rule.match(row)]:
+            evidence[txid] = {"note": "Payment details differ from your saved category.",
+                              "block_suggestion": True}
+            continue
+        if rule and rule.mode == "always":
+            continue
+        if identity[1].partition("@")[0] in {"cred.club", "gokiwitech.bdpg"}:
+            if rule:
+                evidence[txid] = {"note": "This payment service can handle several merchants."}
+            continue
+        if rule and rule.automatic:
+            label = rule.match(row)
+            if label:
+                candidates[(account, "personal", identity, label)].append((txid, day, amount))
+            else:
+                evidence[txid] = {"note": "Amount falls outside your confirmed categories."}
+            continue
         if len(labels) == 1 and (not rule or rule.category == labels[0]):
             candidates[(account, "memo", identity, labels[0])].append((txid, day, amount))
 
     for (_, kind, identity, category), payments in candidates.items():
         if kind == "personal":
-            history = confirmed[identity]
-            if len(history) < 3:
+            history = confirmed[(identity, category)]
+            if len(history) < AUTO_THRESHOLD:
+                for txid, _, _ in payments:
+                    evidence[txid] = {"note": "Not enough valid payment examples."}
                 continue
             dates, amounts = zip(*history)
             cadence = _cadence(dates)
             stable = _stable(amounts)
             typical = median(amounts)
+            ordered = sorted(amounts)
             for txid, day, amount in payments:
-                if stable and abs(amount - typical) > typical * 0.5:
+                # For variable histories, require a nearby example. Two widely
+                # separated amounts do not justify every value in between.
+                if stable:
+                    similar = abs(amount - typical) <= typical * 0.5
+                else:
+                    i = bisect_left(ordered, amount / 1.25)
+                    similar = i < len(ordered) and ordered[i] * 0.75 <= amount
+                if not similar:
                     evidence[txid] = {"note": "Amount differs from your usual payments to this payee."}
                 elif cadence == "monthly_recurring" and all(
                     _month_distance(day.day, d.day) > 7 for d in dates

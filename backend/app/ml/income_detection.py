@@ -2,7 +2,7 @@ from collections import defaultdict
 from statistics import mean, pstdev
 from datetime import datetime
 from typing import Dict, List, Any
-from .rules import NON_INCOME_CREDIT_TYPES
+from .rules import NON_INCOME_CREDIT_TYPES, VARIABLE_INCOME
 from .financial_events import CARD_REPAYMENT, DIVIDEND
 
 def detect_recurring_income_sources(
@@ -31,7 +31,8 @@ def detect_recurring_income_sources(
     by_payee = defaultdict(list)
     for t in transactions:
         if (t.get('needs_review') or t.get('is_internal_transfer')
-                or t.get('category') == DIVIDEND or t.get('category') in NON_INCOME_CREDIT_TYPES):
+                or t.get('category') == DIVIDEND or t.get('category') in VARIABLE_INCOME
+                or t.get('category') in NON_INCOME_CREDIT_TYPES):
             continue
         payee_id = t.get("payee_id")
         if payee_id and not t.get("is_expense", True):
@@ -117,6 +118,8 @@ def classify_income(transactions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             t['income_type'] = non_income_type
         elif t.get('needs_review'):
             t['income_type'] = 'unverified_credit'
+        elif t.get('category') in VARIABLE_INCOME:
+            t['income_type'] = 'variable_income'
         elif t.get('category') == DIVIDEND:
             t['income_type'] = 'investment_income'
         elif t.get("category") == "Salary/Income":

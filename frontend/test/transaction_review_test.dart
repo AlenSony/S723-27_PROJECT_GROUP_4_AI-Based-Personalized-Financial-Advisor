@@ -94,6 +94,60 @@ Future<void> saveChanges(WidgetTester tester) async {
 
 void main() {
   testWidgets(
+      'incoming rules offer only credit labels and keep outliers out of bulk suggestions',
+      (tester) async {
+    tester.view.physicalSize = const Size(820, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(reviewApp(
+        home: TransactionReviewScreen(
+      load: (_, __) async => {
+        'total': 2,
+        'unit_total': 1,
+        'categories': [
+          'Transfer',
+          'Groceries',
+          'Family Support',
+          'Reimbursement'
+        ],
+        'expense_categories': ['Groceries'],
+        'credit_categories': ['Family Support', 'Reimbursement'],
+        'transactions': [
+          for (final id in ['normal', 'exception'])
+            {
+              ...row(id),
+              'is_expense': false,
+              'is_upi': true,
+              'review_payee_key': 'sample@upi',
+              'review_payee_label': 'Sender',
+              'learning_mode': 'suggest',
+              'confirmation_count': 1,
+              'suggested_category': 'Reimbursement',
+              if (id == 'exception') 'context_note': 'Check the amount.',
+            },
+        ],
+      },
+    )));
+    await tester.pumpAndSettle();
+    Future<void> tap(String text) async {
+      await tester.tap(find.text(text));
+      await tester.pumpAndSettle();
+    }
+
+    await tap('Sender');
+    expect(find.textContaining('earlier and future credits'), findsOneWidget);
+    await tap('Always categorize credits from this sender…');
+    expect(find.text('Groceries'), findsNothing);
+    await tap('Reimbursement');
+    expect(find.textContaining('unresolved credits'), findsOneWidget);
+    await tap('Cancel');
+    await tap('Apply suggestion to 1 matching transaction');
+    expect(find.text('Save changes (1)'), findsOneWidget);
+    expect(find.textContaining('Check the amount.'), findsOneWidget);
+  });
+
+  testWidgets(
       'preserves ranked groups and supports enabling and undoing payee rules',
       (tester) async {
     tester.view.physicalSize = const Size(820, 1100);

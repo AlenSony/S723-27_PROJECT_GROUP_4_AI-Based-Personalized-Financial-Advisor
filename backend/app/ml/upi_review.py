@@ -34,6 +34,34 @@ _PURPOSE_MARKERS = {
 }
 
 
+_CREDIT_MEMO = re.compile(
+    r"\bupi\s*/\s*cr\s*/\s*\d+\s*/[^/]*/[^/]*/[^/]*/(?P<memo>[^/]+)", re.I
+)
+_CREDIT_PURPOSES = {
+    "refund": "Refund", "payment refund": "Refund", "order refund": "Refund",
+    "reimbursement": "Reimbursement", "expense reimbursement": "Reimbursement",
+    "shared expense settlement": "Shared Expense Settlement",
+    "bill split": "Shared Expense Settlement", "split bill": "Shared Expense Settlement",
+    "family support": "Family Support", "personal transfer": "Personal Transfer",
+}
+
+
+def credit_memo_category(description: str) -> str | None:
+    """Require an explicit purpose in a structured incoming memo, never a sender name."""
+    if re.search(r"(?<![a-z0-9])(?:failed|rev|reversed|reversal)(?![a-z0-9])", description, re.I):
+        return None
+    if payment := parse_compact_upi(description):
+        if payment.outgoing:
+            return None
+        memo = payment.memo
+    elif match := _CREDIT_MEMO.search(description):
+        memo = match["memo"]
+    else:
+        return None
+    cleaned = " ".join(memo.casefold().replace("_", " ").split())
+    return _CREDIT_PURPOSES.get(cleaned)
+
+
 def upi_memo_categories(memo: str) -> list[str]:
     """Categories supported by wording, without inferring purpose from timing."""
     return [category for category, marker in _PURPOSE_MARKERS.items() if marker.search(memo)]

@@ -27,7 +27,7 @@ class _TransactionReviewScreenState
   int _requestedOffset = 0;
   int _requestId = 0;
   final _drafts = <String, String>{};
-  final _selected = <String, String?>{};
+  final _selected = <String, ({String? current, bool debit})>{};
   final _savedIds = <String>{};
   final _rowErrors = <String, String>{};
   String _search = '';
@@ -166,7 +166,7 @@ class _TransactionReviewScreenState
                   style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 8),
               const Text(
-                  'Three matching corrections enable automatic categories for future debits. Different corrections stop automatic matching.'),
+                  'Three consistent corrections can categorize earlier and future payments. Credits and debits learn separately. Undo keeps your manual choices.'),
               const SizedBox(height: 12),
               if (rules.isEmpty) const Text('No active rules yet.'),
               for (final rule in rules)
@@ -174,7 +174,8 @@ class _TransactionReviewScreenState
                   contentPadding: EdgeInsets.zero,
                   title: Text(rule['payee'] as String),
                   subtitle: Text(
-                      "${rule['category']} · ${rule['assigned_count']} automatic\n"
+                      "${rule['is_expense'] == false ? 'Credits' : 'Debits'} · ${rule['assigned_count']} automatic\n"
+                      "${_ruleDescription(rule)}\n"
                       "${rule['mode'] == 'always' ? 'Always apply' : '${rule['confirmation_count']} corrections'}"),
                   trailing: TextButton(
                     onPressed: () => Navigator.pop(context, rule),
@@ -185,19 +186,34 @@ class _TransactionReviewScreenState
       ),
     );
     if (mounted && rule != null) {
-      await _changeRule(rule['transaction_id'], rule['payee'], null);
+      await _changeRule(rule['transaction_id'], rule['payee'], null,
+          debit: rule['is_expense'] != false);
     }
   }
 
+  String _ruleDescription(Map<String, dynamic> rule) {
+    if (rule['mode'] != 'mixed') return rule['category'] as String;
+    String amount(num value) =>
+        CurrencyFormatter.formatRupees(value.toDouble());
+    return (rule['bands'] as List)
+        .map(
+            (b) => "${b['category']} · ${amount(b['min'])}–${amount(b['max'])}")
+        .join('\n');
+  }
+
   Future<void> _chooseRule(Map<String, dynamic> row) async {
+    final debit = row['is_expense'] != false;
     final suggestion = row['suggested_category'] as String?;
     final choices = suggestion == null
-        ? (_data!['expense_categories'] as List).cast<String>()
+        ? (_data![debit ? 'expense_categories' : 'credit_categories'] as List)
+            .cast<String>()
         : [suggestion];
     final category = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: const Text('Always categorize this payee as…'),
+        title: Text(debit
+            ? 'Always categorize this payee as…'
+            : 'Always categorize credits from this sender as…'),
         children: [
           for (final choice in choices)
             SimpleDialogOption(
@@ -209,27 +225,39 @@ class _TransactionReviewScreenState
     );
     if (mounted && category != null) {
       await _changeRule(
-          row['transaction_id'], row['review_payee_key'], category);
+          row['transaction_id'], row['review_payee_key'], category,
+          debit: debit);
     }
   }
 
-  Future<void> _changeRule(String id, String payee, String? category) async {
-    final undo = category == null;
+  Future<void> _changeRule(String id, String payee, String? category,
+      {required bool debit, bool resume = false}) async {
+    final undo = category == null && !resume;
+    final direction = debit ? 'debits' : 'credits';
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title:
-            Text(undo ? 'Stop automatic categories?' : 'Always use $category?'),
+        title: Text(undo
+            ? 'Stop automatic categories?'
+            : resume
+                ? 'Resume learned categories?'
+                : 'Always use $category?'),
         content: Text(undo
-            ? 'Automatic matches for $payee will return to review. Your manual choices will stay saved.'
-            : 'Apply $category to all unresolved debits for $payee, including those outside this page and future uploads. You can undo this under Automatic categories.'),
+            ? 'Automatic $direction for $payee will return to review. Your manual choices will stay saved.'
+            : resume
+                ? 'Recheck earlier and future $direction for $payee using your confirmed amounts and categories.'
+                : 'Apply $category to eligible unresolved $direction for $payee, including those outside this page and future uploads. You can undo this under Automatic categories.'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context, false),
               child: const Text('Cancel')),
           FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: Text(undo ? 'Stop and undo' : 'Always apply')),
+              child: Text(undo
+                  ? 'Stop and undo'
+                  : resume
+                      ? 'Resume'
+                      : 'Always apply')),
         ],
       ),
     );
@@ -238,7 +266,11 @@ class _TransactionReviewScreenState
     setState(() => _saving = true);
     try {
       await ref.read(apiClientProvider).post('/transactions/review/automation',
-          data: {'transaction_id': id, 'category': category});
+          data: {
+            'transaction_id': id,
+            'category': category,
+            if (resume) 'resume': true
+          });
       if (revision.mounted) revision.state++;
       if (!mounted) return;
       setState(() {
@@ -273,13 +305,22 @@ class _TransactionReviewScreenState
         : null;
   }
 
+  List<String> _choices(List<String> categories, bool debit) {
+    final credits = (_data?['credit_categories'] as List?)?.cast<String>() ??
+        const <String>[];
+    final common = categories.where((label) => !credits.contains(label));
+    return [if (!debit) ...credits, ...common];
+  }
+
   Future<void> _stageSelected(List<String> categories) async {
+    final choices =
+        _choices(categories, _selected.values.any((item) => item.debit));
     final category = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
         title: Text('Category for ${_selected.length} selected'),
         children: [
-          for (final category in categories)
+          for (final category in choices)
             SimpleDialogOption(
               onPressed: () => Navigator.of(context).pop(category),
               child: category == 'Own Account Transfer'
@@ -298,7 +339,7 @@ class _TransactionReviewScreenState
     if (!mounted || category == null) return;
     setState(() {
       for (final entry in _selected.entries) {
-        _stageCategory(entry.key, entry.value, category);
+        _stageCategory(entry.key, entry.value.current, category);
       }
       _selected.clear();
     });
@@ -580,9 +621,11 @@ class _TransactionReviewScreenState
       for (final entry in groups.entries)
         if (entry.value.first['is_upi'] == true ||
             entry.value.first['is_pos'] == true)
-          _payeeGroup(entry.key, entry.value, categories)
+          _payeeGroup(entry.key, entry.value,
+              _choices(categories, entry.value.first['is_expense'] != false))
         else
-          _transactionRow(entry.value.first, categories),
+          _transactionRow(entry.value.first,
+              _choices(categories, entry.value.first['is_expense'] != false)),
     ];
   }
 
@@ -637,7 +680,12 @@ class _TransactionReviewScreenState
     final suggestions = <({String id, String? current, String category})>[];
     for (final row in rows) {
       final id = row['transaction_id'] as String?;
-      if (id == null || id.isEmpty || _drafts.containsKey(id)) continue;
+      if (id == null ||
+          id.isEmpty ||
+          _drafts.containsKey(id) ||
+          row['context_note'] != null) {
+        continue;
+      }
       final suggestion = _suggestedCategory(row, categories);
       if (suggestion != null) {
         suggestions.add(
@@ -677,18 +725,33 @@ class _TransactionReviewScreenState
                     'Different past categories. Review each payment separately.',
                   'paused' => 'Automatic categories are paused for this payee.',
                   'learned' =>
-                    'New payments use ${eligible['suggested_category']} after $count matching corrections.',
+                    'Matching payments are categorized automatically. Check these exceptions individually.',
+                  'mixed' =>
+                    'Different amounts have different categories. Check these exceptions individually.',
+                  'always' =>
+                    'Only exceptions to your automatic category appear here.',
                   _ =>
-                    '$count of 3 matching corrections for automatic categorization.',
+                    '$count of 3 matching corrections. Matching earlier and future ${debit ? 'debits' : 'credits'} can be categorized automatically.',
                 },
                 style: Theme.of(context).textTheme.bodySmall),
           ),
-          if (mode != 'conflict' && mode != 'learned' && mode != 'always')
+          if (eligible['can_resume'] == true)
+            TextButton(
+              onPressed: _canChangeRules
+                  ? () => _changeRule(
+                      eligible['transaction_id'], payeeKey, null,
+                      debit: debit, resume: true)
+                  : null,
+              child: const Text('Resume learned categories'),
+            )
+          else if (mode == 'suggest' || mode == 'paused')
             Align(
               alignment: Alignment.centerLeft,
               child: TextButton(
                 onPressed: _canChangeRules ? () => _chooseRule(eligible) : null,
-                child: const Text('Always categorize this payee…'),
+                child: Text(debit
+                    ? 'Always categorize this payee…'
+                    : 'Always categorize credits from this sender…'),
               ),
             ),
         ],
@@ -741,7 +804,8 @@ class _TransactionReviewScreenState
     final id = row['transaction_id'] as String?;
     if (id == null || id.isEmpty) return;
     if (selected) {
-      _selected[id] = _currentCategory(row);
+      _selected[id] =
+          (current: _currentCategory(row), debit: row['is_expense'] != false);
     } else {
       _selected.remove(id);
     }
@@ -791,7 +855,8 @@ class _TransactionReviewScreenState
               else ...[
                 currentCategory ?? 'Uncategorized',
                 if (suggestedCategory != null) 'Suggested · $suggestedCategory',
-                if (row['context_note'] is String) row['context_note'] as String,
+                if (row['context_note'] is String)
+                  row['context_note'] as String,
               ],
             ].join(' · ')),
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [

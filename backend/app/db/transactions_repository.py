@@ -159,7 +159,7 @@ async def upsert_transactions(
     try:
         result = await db.transactions.bulk_write(operations, ordered=False)
         from app.services.transaction_review_service import reconcile_transfers
-        await reconcile_transfers(user_id, new_ids=set(result.upserted_ids.values()))
+        await reconcile_transfers(user_id)
     finally:
         # A failed unordered batch can still have written some transactions.
         await invalidate_spending_analysis(user_id)

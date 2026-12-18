@@ -226,7 +226,7 @@ def test_review_suggests_categories_from_previous_upload_corrections(client, aut
     assert "suggested_category" not in june
 
 
-def test_corrections_learn_only_on_new_uploads_and_conflicts_reopen_matches(client, auth_headers, mock_categorizer):
+def test_corrections_cover_history_and_new_uploads_and_conflicts_reopen_matches(client, auth_headers, mock_categorizer):
     mock_categorizer.categorize.return_value = {"category": "Transfer", "source": "rule", "confidence": 1.0}
     path = "/transactions/review"
 
@@ -253,12 +253,13 @@ def test_corrections_learn_only_on_new_uploads_and_conflicts_reopen_matches(clie
     assert upload(5)[0]["category"] == "Transfer"
     assert review()[0]["confirmation_count"] == 2
     correct(rows[2], "Rent")
-    assert upload(5)[0]["category"] == "Transfer"
+    assert review() == []
+    assert upload(5)[0]["category"] == "Rent"
     assert upload(6)[0]["category"] == "Rent"
     assert upload(6)[0]["category"] == "Rent"
     active = client.get(path + "/automation", headers=auth_headers).json()["rules"][0]
-    assert (active["confirmation_count"], active["assigned_count"]) == (3, 1)
-    assert len(review()) == 2
+    assert (active["confirmation_count"], active["assigned_count"]) == (3, 3)
+    assert len(review()) == 0
     correct(rows[2], "Groceries")
     assert upload(7)[0]["category"] == "Transfer"
     pending = review()

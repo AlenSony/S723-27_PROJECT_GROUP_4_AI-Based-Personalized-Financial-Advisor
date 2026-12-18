@@ -20,7 +20,7 @@ Design constraints:
 import logging
 from collections import defaultdict
 
-from .rules import get_financial_role
+from .rules import VARIABLE_INCOME, get_financial_role
 
 logger = logging.getLogger(__name__)
 
@@ -205,6 +205,7 @@ def compute_monthly_summary(
         total_unclassified_cash = 0.0
         total_unclassified = 0.0
         card_repayments = 0.0
+        variable_income = 0.0
         loan_reliable_income = 0.0
         existing_emi = 0.0
         essential_excluding_emi = 0.0
@@ -218,6 +219,8 @@ def compute_monthly_summary(
                 # Only count credit-side for income.
                 if not is_expense:
                     total_income += amount
+                    if txn.get("category") in VARIABLE_INCOME:
+                        variable_income += amount
                     if txn.get("category") in {"Salary/Income", "Recurring Income"} and (
                         txn.get("manual_category") == txn.get("category")
                         or txn.get("source") in {"rule", "user_correction"}
@@ -313,6 +316,7 @@ def compute_monthly_summary(
             "month": month_key,
             "is_partial_month": month_key in partial_months,
             "total_income": round(total_income, 2),
+            **({"variable_income": round(variable_income, 2)} if variable_income else {}),
             "loan_reliable_income": round(loan_reliable_income, 2),
             "loan_fixed_obligations": round(existing_emi + total_recurring_obligation, 2),
             "loan_essential_expense": round(max(essential_excluding_emi, 0.0), 2),

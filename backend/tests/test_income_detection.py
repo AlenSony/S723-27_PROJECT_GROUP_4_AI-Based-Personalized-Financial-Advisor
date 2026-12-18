@@ -43,7 +43,7 @@ def test_classify_income():
         {"date": "2023-01-02", "amount": 1000.0, "payee_id": "emp1", "is_expense": False, "category": "Transfer"},
         {"date": "2023-02-03", "amount": 1000.0, "payee_id": "emp1", "is_expense": False, "category": "Transfer"},
         {"date": "2023-03-01", "amount": 1000.0, "payee_id": "emp1", "is_expense": False, "category": "Transfer"},
-        # one-off income
+        # non-income credit
         {"date": "2023-01-10", "amount": 50.0, "is_expense": False, "category": "Refund"},
         # debit unmodified
         {"date": "2023-01-11", "amount": 200.0, "is_expense": True, "category": "Food"},
@@ -57,8 +57,8 @@ def test_classify_income():
     assert classified[1]["income_type"] == "recurring_income"
     assert classified[2]["income_type"] == "recurring_income"
     assert classified[3]["income_type"] == "recurring_income"
-    # 4: one_off_income
-    assert classified[4]["income_type"] == "one_off_income"
+    # A refund is a return of funds, even if an older income_type says otherwise.
+    assert classified[4]["income_type"] == "refund"
     # 5: debit untouched
     assert "income_type" not in classified[5]
 
@@ -82,11 +82,11 @@ def test_compute_monthly_income_expenditure():
     # 2023-01 (first, so is_partial_month)
     assert result[0]["month"] == "2023-01"
     assert result[0]["is_partial_month"] is True
-    assert result[0]["total_income"] == 1100.0
+    assert result[0]["total_income"] == 1000.0
     assert result[0]["salary_income"] == 1000.0
-    assert result[0]["other_income"] == 100.0
+    assert result[0]["other_income"] == 0.0
     assert result[0]["total_expenditure"] == 200.0
-    assert result[0]["net"] == 900.0
+    assert result[0]["net"] == 800.0
     assert result[0]["expenditure_by_category"] == {"Food": 200.0}
     
     # 2023-02
