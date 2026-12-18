@@ -18,6 +18,7 @@ import '../features/investments/screens/ticker_comparison_screen.dart';
 import '../features/investments/screens/ticker_detail_screen.dart';
 import '../features/monthly_report/screens/monthly_report_screen.dart';
 import '../features/profile/screens/profile_screen.dart';
+import '../features/tax/tax_screen.dart';
 import '../features/profile/screens/category_transactions_screen.dart';
 import '../features/risk_profile/screens/risk_profile_screen.dart';
 import '../features/risk_profile/screens/risk_questionnaire_screen.dart';
@@ -182,6 +183,11 @@ final routerProvider = Provider<GoRouter>((ref) {
             recommendationTitle: extra?['recommendation_title'] as String?,
           );
         },
+      ),
+      GoRoute(
+        path: '/tax-analysis',
+        name: 'taxAnalysis',
+        builder: (context, state) => const TaxScreen(),
       ),
       GoRoute(
         path: '/cashflow',

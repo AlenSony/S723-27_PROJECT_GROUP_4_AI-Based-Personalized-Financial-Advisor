@@ -37,6 +37,7 @@ import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 import uuid
+from zipfile import ZipFile
 from datetime import datetime, timedelta, timezone
 from typing import Literal, Optional
 
@@ -81,7 +82,7 @@ router = APIRouter(prefix="/statements", tags=["statements"])
 _CATEGORIZATION_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="categorization")
 
 MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024  # 15 MB
-ALLOWED_EXTENSIONS = {".pdf", ".csv"}
+ALLOWED_EXTENSIONS = {".pdf", ".csv", ".xlsx"}
 
 # Required columns for CSV uploads — must match the financial_data.csv schema.
 REQUIRED_CSV_COLUMNS = [
@@ -377,6 +378,52 @@ def _process_statement(
             pass  # File may already be gone; safe to ignore.
 
 
+def _read_excel_statement(path):
+    """Read one bounded, values-only worksheet using the statement CSV schema."""
+    from openpyxl import load_workbook
+    from app.ml.parser.amount_normalizer import parse_date
+
+    with ZipFile(path) as archive:
+        if sum(item.file_size for item in archive.infolist()) > 50 * 1024 * 1024:
+            raise ValueError("Workbook too large")
+    book = load_workbook(path, read_only=True, keep_links=False)
+    try:
+        sheet = book.worksheets[0]
+        if (sheet.max_column or 0) > 64 or (sheet.max_row or 0) > 50001:
+            raise ValueError("Worksheet too large")
+        rows = sheet.iter_rows(max_col=64)
+        headers = [str(cell.value or "").strip().lower().replace(" ", "_") for cell in next(rows)]
+        columns = {name: i for i, name in enumerate(headers) if name in
+                   (*REQUIRED_CSV_COLUMNS, *OPTIONAL_CSV_COLUMNS, "payee_name")}
+        data = []
+        for i, row in enumerate(rows):
+            if i >= 50000 or any(c.data_type in {"f", "e"} for c in row):
+                raise ValueError("Use plain values")
+            record = {name: row[pos].value for name, pos in columns.items()}
+            if not any(record.values()):
+                continue
+            if "transaction_date" in record:
+                day = record["transaction_date"]
+                record["transaction_date"] = day.date().isoformat() if isinstance(day, datetime) else parse_date(day)
+                if not record["transaction_date"]:
+                    raise ValueError("Invalid date")
+            data.append(record)
+        if not data:
+            raise ValueError("Empty worksheet")
+        frame = pd.DataFrame(data)
+        for col in ("debit_amount", "credit_amount"):
+            if col in frame:
+                frame[col] = pd.to_numeric(frame[col].fillna(0), errors="raise")
+                if not frame[col].between(0, 10**12).all():
+                    raise ValueError("Invalid statement amount")
+        if {"debit_amount", "credit_amount"}.issubset(frame):
+            if not ((frame.debit_amount > 0) ^ (frame.credit_amount > 0)).all():
+                raise ValueError("Each transaction must have one positive debit or credit")
+        return frame
+    finally:
+        book.close()
+
+
 def _parse_file(
     job_id: str,
     tmp_path: str,
@@ -410,12 +457,12 @@ def _parse_file(
             _fail_job(job_id, "No transactions were found in this statement.")
             return None
 
-    else:  # .csv
+    else:  # CSV or Excel
         try:
-            df = pd.read_csv(tmp_path)
+            df = _read_excel_statement(tmp_path) if file_extension == ".xlsx" else pd.read_csv(tmp_path)
         except Exception as exc:
-            logger.warning("job_id=%s CSV read failed: %s", job_id, exc)
-            _fail_job(job_id, "We couldn't parse this CSV file. Please check the file format and try again.")
+            logger.warning("job_id=%s table read failed: %s", job_id, type(exc).__name__)
+            _fail_job(job_id, "Cannot read statement. Check the first worksheet or CSV and use plain values.")
             return None
 
         # Validate required columns
@@ -424,7 +471,7 @@ def _parse_file(
             logger.warning("job_id=%s CSV missing required columns: %s", job_id, missing)
             _fail_job(
                 job_id,
-                f"The CSV is missing required columns: {', '.join(missing)}. "
+                f"The {'worksheet' if file_extension == '.xlsx' else 'CSV'} is missing required columns: {', '.join(missing)}. "
                 "Expected columns: transaction_date, description, debit_amount, credit_amount.",
             )
             return None
@@ -803,14 +850,14 @@ async def get_cumulative_summary(
 async def upload_statement(
     background_tasks: BackgroundTasks,
     current_user: UserOut = Depends(get_current_user),
-    file: UploadFile = File(..., description="Bank statement (.pdf or .csv)"),
+    file: UploadFile = File(..., description="Bank statement (.pdf, .xlsx or .csv)"),
     password: Optional[str] = Form(
         default=None,
         description="PDF decryption password (PAN / DOB), if the file is password-protected. Never logged.",
     ),
     account_id: str = Form(default="", max_length=128, description="Stable account alias; reuse for overlapping statements from the same account."),
 ):
-    """Upload a bank statement (.pdf or .csv) for background parsing and categorization.
+    """Upload a bank statement (.pdf, .xlsx or .csv) for background parsing and categorization.
 
     **Requires authentication.** Returns a job_id immediately (HTTP 202).
     Poll ``GET /statements/status/{job_id}`` to check progress, then call
@@ -826,7 +873,7 @@ async def upload_statement(
     if ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(
             status_code=400,
-            detail=f"Unsupported file type '{ext}'. Only .pdf and .csv files are accepted.",
+            detail=f"Unsupported file type '{ext}'. Only .pdf, .xlsx and .csv files are accepted.",
         )
 
     # ── 2. Validate file size (read into memory to check, then write to disk) ─

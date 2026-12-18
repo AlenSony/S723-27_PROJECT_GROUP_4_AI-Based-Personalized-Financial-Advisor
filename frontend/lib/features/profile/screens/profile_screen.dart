@@ -115,6 +115,15 @@ class ProfileScreen extends ConsumerWidget {
                 ),
               ),
               const SizedBox(height: 32),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.tonalIcon(
+                  icon: const Icon(Icons.receipt_long_outlined),
+                  label: const Text('Tax analysis'),
+                  onPressed: () => context.pushNamed('taxAnalysis'),
+                ),
+              ),
+              const SizedBox(height: 24),
               Text('Risk profile',
                   style: textTheme.titleLarge
                       ?.copyWith(fontWeight: FontWeight.w700)),
@@ -345,7 +354,7 @@ class ProfileScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            'Upload a PDF or CSV to categorize transactions and see where your money went.',
+            'Upload a PDF, Excel or CSV to categorize transactions and see where your money went.',
             style: textTheme.bodyMedium?.copyWith(
               color: AppColors.textSecondaryLight,
               height: 1.5,

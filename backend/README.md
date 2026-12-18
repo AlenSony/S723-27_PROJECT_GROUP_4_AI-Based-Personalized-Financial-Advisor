@@ -60,6 +60,17 @@ Cross-account matches require a unique opposite-direction pair with a shared ref
 
 Run `python -m pytest tests/test_payment_context.py tests/test_transfer_review.py tests/test_statements_api.py -q` to verify recognition, history, reconciliation and totals.
 
+## Individual tax analysis
+
+`POST /tax/analysis` requires a signed-in user and reads their deduplicated ledger across account labels. Send a JSON body such as `{"year":2025,"occupation":"Salaried","age":"Under 60","ordinary_resident":true,"salary":1350000,"tds":50000}`. The starting year is 2024, 2025 or 2026. Occupation accepts Salaried, Business, Both or Other. Omit the residency and ordinary-income confirmation to get statement analysis alone. The optional `export=pdf` or `export=xlsx` query returns base64 document content. Each request rebuilds the report. The server does not save annual inputs, report adjustments or generated files.
+
+- `tax_analysis.py` classifies April–March transactions by payment method and direction. Activity in a month does not establish complete coverage. No missing income is projected. The report excludes unverified receipts from the estimate. It distinguishes turnover from profit and principal from income. Credit overrides must reference the owner's selected-year credits. Review an exemption against records before selecting it.
+- A recurring flag uses an existing recurrence signal or the same counterparty, amount, account and direction in three distinct months. Large nonrecurring movements require at least five non-internal entries in that direction and an amount at least five times their median and INR 25,000. This is a review prompt with no statutory significance.
+- `individual_tax.py` compares ordinary Indian resident slab-rate cases up to INR 50 lakh gross income. Gross salary, interest and other income replace the corresponding statement totals when supplied. Business profit must be entered when applicable. Users supply verified old-regime salary exemptions, eligible deductions by regime, TDS and other prepaid tax. The calculation applies salary standard deductions, age bands, slab tax, rebate, new-regime marginal relief, 4% cess and final balance rounding. It does not verify claim eligibility, regime election, losses, special rates, surcharge, fees or interest.
+- `tax_report.py` builds a PDF with shortened narration previews and an Excel workbook with full text, monthly chart, review flags and tax calculation. Imported text stays literal in Excel.
+
+Rule references include the Income Tax Department's [rates and computation](https://wm.incometaxindia.gov.in/w/tax-rates-and-computation), [AY 2026–27 tables](https://www.incometax.gov.in/iec/foportal/help/individual/return-applicable-1?mobile-app=1) and [salary deductions](https://www.incometaxindia.gov.in/income-from-salary). For the tax year beginning April 2026 see the Income-tax Act, 2025, [section 19](https://wmstatic-prd.incometaxindia.gov.in/web/guest/w/section-19-199), [section 156](https://www.incometaxindia.gov.in/documents/20117/43006/Income-tax-Act-2025_2026_2026-08-25_10-41-45_a1d3cd_en.pdf/b6240d88-c54c-d2b6-04ee-5703d0bcde4f#page=195) and [section 202](https://wmstatic-prd.incometaxindia.gov.in/web/guest/w/section-202-78). Review the Finance Act before adding any later year.
+
 ## Loan Recommendation System
 
 The application uses a **FOIR (Fixed Obligation to Income Ratio)** based loan affordability system. 

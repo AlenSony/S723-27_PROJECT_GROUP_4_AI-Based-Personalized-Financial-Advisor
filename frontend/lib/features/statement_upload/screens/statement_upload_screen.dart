@@ -109,7 +109,7 @@ class _IdleBody extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                'Upload your PDF or CSV bank statement to generate a comprehensive cash flow breakdown and financial advice.',
+                'Upload your PDF, Excel or CSV bank statement to generate a comprehensive cash flow breakdown and financial advice.',
                 style: textTheme.bodyMedium?.copyWith(
                   color: AppColors.textSecondaryLight,
                   height: 1.5,

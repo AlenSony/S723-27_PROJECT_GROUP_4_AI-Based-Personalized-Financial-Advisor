@@ -279,7 +279,7 @@ class StatementUploadNotifier extends Notifier<StatementUploadState> {
   Future<void> pickFile() async {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
-      allowedExtensions: ['pdf', 'csv'],
+      allowedExtensions: ['pdf', 'csv', 'xlsx'],
       withData: true, // required for Web support
     );
 
@@ -289,9 +289,9 @@ class StatementUploadNotifier extends Notifier<StatementUploadState> {
 
     // Extension guard (FilePicker already filters, but double-check)
     final ext = file.extension?.toLowerCase() ?? '';
-    if (ext != 'pdf' && ext != 'csv') {
+    if (ext != 'pdf' && ext != 'csv' && ext != 'xlsx') {
       state = const Failure(
-        'Unsupported file type. Please select a PDF or CSV bank statement.',
+        'Unsupported file type. Please select a PDF, Excel or CSV bank statement.',
       );
       return;
     }
@@ -344,9 +344,9 @@ class StatementUploadNotifier extends Notifier<StatementUploadState> {
   /// rather than [FilePicker].  Applies the same size and extension guards.
   void selectDroppedFile(PlatformFile file) {
     final ext = file.extension?.toLowerCase() ?? '';
-    if (ext != 'pdf' && ext != 'csv') {
+    if (ext != 'pdf' && ext != 'csv' && ext != 'xlsx') {
       state = const Failure(
-        'Unsupported file type. Please drop a PDF or CSV bank statement.',
+        'Unsupported file type. Please drop a PDF, Excel or CSV bank statement.',
       );
       return;
     }

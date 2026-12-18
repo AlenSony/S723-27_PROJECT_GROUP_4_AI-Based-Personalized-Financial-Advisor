@@ -58,9 +58,9 @@ class _DropZoneState extends ConsumerState<DropZone> {
         final name = xFile.name;
         final ext = name.split('.').last.toLowerCase();
 
-        if (ext != 'pdf' && ext != 'csv') {
+        if (ext != 'pdf' && ext != 'csv' && ext != 'xlsx') {
           ref.read(statementUploadProvider.notifier).setFailure(
-                'Unsupported file format. Please drop a PDF or CSV bank statement.',
+                'Unsupported file format. Please drop a PDF, Excel or CSV bank statement.',
               );
           return;
         }
@@ -99,7 +99,7 @@ class _DropTarget extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
 
     final headline = supportsDragDrop
-        ? 'Drag PDF or CSV statement here\nor click to browse files'
+        ? 'Drag PDF, Excel or CSV statement here\nor click to browse files'
         : 'Tap to select bank statement';
 
     return DashedBorderContainer(
@@ -149,7 +149,7 @@ class _DropTarget extends StatelessWidget {
               const SizedBox(height: 8),
 
               Text(
-                'Supports PDF or CSV statements · Up to 15 MB',
+                'Supports PDF, Excel or CSV statements · Up to 15 MB',
                 style: textTheme.bodySmall?.copyWith(
                   color: AppColors.textMuted,
                   fontFeatures: AppColors.tabularFigures,
@@ -159,12 +159,15 @@ class _DropTarget extends StatelessWidget {
               const SizedBox(height: 16),
 
               // Format pills
-              const Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+              const Wrap(
+                alignment: WrapAlignment.center,
+                runSpacing: 6,
                 children: [
                   _FormatPill(label: 'PDF'),
                   SizedBox(width: 8),
                   _FormatPill(label: 'CSV'),
+                  SizedBox(width: 8),
+                  _FormatPill(label: 'XLSX'),
                 ],
               ),
             ],
