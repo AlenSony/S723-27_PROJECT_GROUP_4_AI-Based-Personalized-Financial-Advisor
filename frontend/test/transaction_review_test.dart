@@ -38,6 +38,7 @@ class _AutomationApi implements ApiClient {
         if (enabled)
           {
             'payee': 'store@upi',
+            'merchant_name': 'Corner Market',
             'category': 'Groceries',
             'mode': 'always',
             'assigned_count': 2,
@@ -51,8 +52,11 @@ class _AutomationApi implements ApiClient {
   Future<Map<String, dynamic>> post(String path,
       {Map<String, dynamic>? data, Duration? receiveTimeout}) async {
     expect(path, '/transactions/review/automation');
-    expect(data,
-        {'transaction_id': 'out1', 'category': enabled ? null : 'Groceries'});
+    expect(data, {
+      'transaction_id': 'out1',
+      'category': enabled ? null : 'Groceries',
+      if (!enabled) 'merchant_name': 'Corner Market',
+    });
     enabled = !enabled;
     return {};
   }
@@ -207,10 +211,13 @@ void main() {
     await tap('Always categorize this payee…');
     await tap('Groceries');
     expect(api.enabled, isFalse);
+    await tester.enterText(
+        find.byKey(const ValueKey('merchant-name')), 'Corner Market');
     await tap('Always apply');
     expect(api.enabled, isTrue);
     expect(find.text('Store'), findsNothing);
     await tap('Automatic categories');
+    expect(find.text('Corner Market'), findsOneWidget);
     await tap('Undo');
     await tap('Stop and undo');
     expect(api.enabled, isFalse);

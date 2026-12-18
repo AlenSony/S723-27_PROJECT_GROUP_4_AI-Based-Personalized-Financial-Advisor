@@ -76,8 +76,11 @@ class _CategoryTransactionsScreenState
                   return ListTile(
                     contentPadding:
                         const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-                    title: Text(row['description'] as String? ?? 'Transaction'),
+                    title: Text(row['merchant_name'] as String? ??
+                        row['description'] as String? ??
+                        'Transaction'),
                     subtitle: Text(
+                        "${row['merchant_name'] != null ? '${row['description']}\n' : ''}"
                         '${row['date'] ?? ''} · ${debit ? 'Debit' : 'Credit'}'
                         '${(row['account_id'] as String? ?? '').isEmpty ? '' : ' · ${row['account_id']}'}'),
                     trailing: Text('${debit ? '−' : '+'}$amount',

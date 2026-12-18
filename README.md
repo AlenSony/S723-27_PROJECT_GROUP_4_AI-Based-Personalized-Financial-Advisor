@@ -65,8 +65,12 @@ flowchart TD
     F --> G[Keep manual corrections and reconcile own-account transfers]
     G --> K[Check payment history, cadence and amount consistency]
     K --> H[Apply separate debit and credit rules across the ledger]
-    H --> I[Effective ledger and financial summaries]
-    H -->|Still unresolved| J[Review largest payee groups first]
+    H -->|Resolved| I[Effective ledger and financial summaries]
+    H -->|Eligible unresolved rows| L[Offline merchant directory]
+    L -->|Merchant match| I
+    L -->|No match| M[Personal behavioral classifier]
+    M -->|Strong score and matching debit purpose| I
+    M -->|Suggestion or insufficient evidence| J[Review largest payee groups first]
     J -->|User corrections or rule changes| G
 ```
 
@@ -74,6 +78,7 @@ flowchart TD
 2. **Classify the description.** Merchant and bank rules run first. The classifier handles rule misses with a confidence threshold of 0.55. See the [training and evaluation guide](backend/README.md#transaction-categorizer) for grouped validation and the separate synthetic checks.
 3. **Resolve ambiguity.** Transfer codes, recurring patterns and eligible LLM fallback handle uncertain results. Ambiguous UPI payments follow the stricter memo checks below.
 4. **Personalize after storage.** The ledger deduplicates rows by owner and transaction identity, preserves manual decisions and matches own-account transfers. Context and personal rules can fill remaining debit and credit categories across uploads. The standalone description endpoint has no ledger history.
+5. **Check merchant and payment history.** The offline [merchant directory](backend/app/ml/data/merchant_directory.csv) matches whole brand aliases in structured debit fields. Personal QR names and categories stay in the owner's account. A separate random forest learns from confirmed corrections. An uncertain guess stays in review and cannot change financial totals.
 
 #### Context and financial events
 
@@ -222,6 +227,10 @@ The Statement Categorizer distinguishes uploading from categorizing with an anim
 Open **Profile → Review unclear transactions**. UPI and POS groups stay together across pages, with debits and credits separated. The queue sorts by pending count, then newest transaction. Search filters all matching rows before ranking and pagination. A summary shows how many transactions the first ten repeating groups cover. Expand a group to inspect the dated payments, median amount and average interval. Select individual rows or all matches, choose **Set category**, then **Save changes**.
 
 #### How the categorizer learns
+
+To identify a local shop behind a QR code, open its debit group, choose **Always categorize this payee…**, pick a category and enter an optional merchant name before confirming. The name appears in **Automatic categories** and category transaction details. Check the exact address before confirming. Shared payment processors can cover many merchants. Undo removes the private mapping and reopens its automatic assignments.
+
+The behavioral model starts with at least 12 eligible corrections in one direction and multiple supported categories. It considers amount, calendar patterns, payment frequency and the history of payments in both directions. Suggestions based on similar payments require individual review. Only a strongly supported debit with a matching purpose can be applied automatically. Check or undo these assignments under **Automatic categories**.
 
 Only explicit corrections to distinct transactions in the signed-in user's ledger count. Incoming and outgoing UPI payments learn separately using the full address. POS debits can also use a normalized merchant name. A repeated amount, a truncated address or a display name alone cannot train a UPI rule.
 

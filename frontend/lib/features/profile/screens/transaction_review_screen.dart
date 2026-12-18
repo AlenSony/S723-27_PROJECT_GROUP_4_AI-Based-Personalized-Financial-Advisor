@@ -172,11 +172,13 @@ class _TransactionReviewScreenState
               for (final rule in rules)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text(rule['payee'] as String),
+                  title:
+                      Text((rule['merchant_name'] ?? rule['payee']) as String),
                   subtitle: Text(
+                      "${rule['merchant_name'] != null ? '${rule['payee']}\n' : ''}"
                       "${rule['is_expense'] == false ? 'Credits' : 'Debits'} · ${rule['assigned_count']} automatic\n"
                       "${_ruleDescription(rule)}\n"
-                      "${rule['mode'] == 'always' ? 'Always apply' : '${rule['confirmation_count']} corrections'}"),
+                      "${_ruleSource(rule)}"),
                   trailing: TextButton(
                     onPressed: () => Navigator.pop(context, rule),
                     child: const Text('Undo'),
@@ -191,6 +193,13 @@ class _TransactionReviewScreenState
     }
   }
 
+  String _ruleSource(Map<String, dynamic> rule) => switch (rule['mode']) {
+        'always' => 'Always apply',
+        'merchant_directory' => 'Merchant directory',
+        'behavioral' => 'Payment pattern and purpose',
+        _ => "${rule['confirmation_count']} corrections",
+      };
+
   String _ruleDescription(Map<String, dynamic> rule) {
     if (rule['mode'] != 'mixed') return rule['category'] as String;
     String amount(num value) =>
@@ -204,7 +213,8 @@ class _TransactionReviewScreenState
   Future<void> _chooseRule(Map<String, dynamic> row) async {
     final debit = row['is_expense'] != false;
     final suggestion = row['suggested_category'] as String?;
-    final choices = suggestion == null
+    final choices = suggestion == null ||
+            row['suggestion_source'] == 'behavioral'
         ? (_data![debit ? 'expense_categories' : 'credit_categories'] as List)
             .cast<String>()
         : [suggestion];
@@ -234,6 +244,7 @@ class _TransactionReviewScreenState
       {required bool debit, bool resume = false}) async {
     final undo = category == null && !resume;
     final direction = debit ? 'debits' : 'credits';
+    var merchantName = '';
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -242,11 +253,25 @@ class _TransactionReviewScreenState
             : resume
                 ? 'Resume learned categories?'
                 : 'Always use $category?'),
-        content: Text(undo
-            ? 'Automatic $direction for $payee will return to review. Your manual choices will stay saved.'
-            : resume
-                ? 'Recheck earlier and future $direction for $payee using your confirmed amounts and categories.'
-                : 'Apply $category to eligible unresolved $direction for $payee, including those outside this page and future uploads. You can undo this under Automatic categories.'),
+        scrollable: true,
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(undo
+              ? 'Automatic $direction for $payee will return to review. Your manual choices will stay saved.'
+              : resume
+                  ? 'Recheck earlier and future $direction for $payee using your confirmed amounts and categories.'
+                  : 'Apply $category to eligible unresolved $direction for $payee, including those outside this page and future uploads. You can undo this under Automatic categories.'),
+          if (debit && !undo && !resume)
+            TextField(
+              key: const ValueKey('merchant-name'),
+              maxLength: 64,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(
+                labelText: 'Merchant name (optional)',
+                helperText: 'Private to your account',
+              ),
+              onChanged: (value) => merchantName = value.trim(),
+            ),
+        ]),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context, false),
@@ -265,12 +290,14 @@ class _TransactionReviewScreenState
     final revision = ref.read(financialDataRevisionProvider.notifier);
     setState(() => _saving = true);
     try {
-      await ref.read(apiClientProvider).post('/transactions/review/automation',
-          data: {
-            'transaction_id': id,
-            'category': category,
-            if (resume) 'resume': true
-          });
+      await ref
+          .read(apiClientProvider)
+          .post('/transactions/review/automation', data: {
+        'transaction_id': id,
+        'category': category,
+        if (merchantName.isNotEmpty) 'merchant_name': merchantName,
+        if (resume) 'resume': true
+      });
       if (revision.mounted) revision.state++;
       if (!mounted) return;
       setState(() {

@@ -100,7 +100,17 @@ The [categorizer architecture](../README.md#2-expense-categorization) covers the
 - `category_suggestions.py` derives owner-specific rules from distinct manual corrections. Exact UPI addresses use separate `upi` and `upi_credit` keys. Debit POS rules use normalized merchant names. One or two corrections suggest a category. Three consistent corrections enable automatic matching. Conflicts block automation unless the categories have distinct, well-supported amount ranges.
 - `transaction_review_service.py` reconciles own-account transfers first and rechecks earlier and new rows after corrections, rule changes and imports. It stores reversible `learned_category` values separately from base and manual categories. Pauses, newly conflicting evidence and matched transfers remove affected assignments. Duplicate uploads add no training evidence.
 - `upi_review.py` recognizes explicit incoming non-income purposes in structured memos. Personal credits are excluded from income and purchase totals. Business and freelance receipts contribute to other income. Their `variable_income` total is excluded from stable income calculations. Credit automation cannot assign salary or reliable recurring income.
-- `transfer_review.py` resolves effective categories on reads. Manual corrections take precedence. Matched transfers cannot receive automatic expense labels. Automatic assignments have source `payee_rule` and never count as manual votes. Preference changes and corrections invalidate spending caches and refresh summaries and risk calculations.
+- `transfer_review.py` resolves effective categories on reads. Manual corrections take precedence. Matched transfers cannot receive automatic expense labels. Sources include `payee_rule`, `payment_context`, `merchant_directory` and `behavioral`. None count as manual votes. Preference changes and corrections invalidate spending caches and refresh summaries and risk calculations.
+
+### Merchant directory and behavioral classifier
+
+`merchant_directory.py` loads canonical names, expense categories and whole brand aliases from `app/ml/data/merchant_directory.csv`. Keep this file free of customer names and payment addresses. It describes brand tokens, without certifying who owns a UPI address. Exact private debit mappings use the existing owner, rail and payee index. A merchant name is for display only and cannot join two handles. Paused, conflicting and explicit personal rules take priority.
+
+`behavioral.py` fits separate scikit-learn random forests in a worker thread when the ledger changes. Models are short-lived and scoped to one owner. No shared model artifact or cross-user feedback is written. Training requires at least 12 eligible manual corrections per direction, with at least three examples each for two categories. The features use log amounts, day of month, weekday, payment method, prior count, gap, average amount and reverse activity. Identifiers serve only to group history. Repeated examples from one payee receive less weight.
+
+Predictions require a score of at least 0.80 and comparable amounts from two distinct confirmed counterparties in that category and payment method. Automatic classification requires at least 0.95, a matching structured debit memo or merchant-type suffix and no reverse activity. Credit predictions are limited to suggestions for non-income categories. Scores are uncalibrated, so measure correctness on labeled payments held out by payee and report abstentions separately. Reconciliation rebuilds the evidence after imports and corrections. Reads do not fit a model.
+
+Run `python -m pytest tests/test_merchant_behavior.py -q` to check merchant matching, personal aliases, isolation, undo, score thresholds and abstention.
 
 All review endpoints require authentication and use the current owner's ledger.
 
@@ -109,8 +119,8 @@ All review endpoints require authentication and use the current owner's ledger.
 | `GET /transactions/review?group_upi=true` | Rank UPI and POS groups by unresolved count and recency before paging. Return confirmation counts, suggestions and a summary of the largest repeating groups. |
 | `POST /transactions/review/search` | Search the full queue, then rank and page matching rows in groups. |
 | `POST /transactions/categorize/correct` and `correct-batch` | Save manual labels for one or more owned transaction IDs. |
-| `GET /transactions/review/automation` | List active learned and explicit rules, their evidence and automatic assignment counts. |
-| `POST /transactions/review/automation` | Resolve the payee and direction from an owned `transaction_id`. Use an allowed `category` for eligible rows, null to pause and undo, or null with `resume: true` to resume a paused learned rule. |
+| `GET /transactions/review/automation` | List active learned and explicit rules, directory and behavioral matches, private merchant names and assignment counts. |
+| `POST /transactions/review/automation` | Resolve the payee and direction from an owned `transaction_id`. Use an allowed `category` and an optional debit `merchant_name` of up to 64 characters. A null category pauses matching and clears the name. Send null with `resume: true` to resume a paused learned rule. |
 
 Explicit choices and pauses live in `payee_category_preferences` with a unique index on owner, payment method and payee. Existing corrections are read directly from the ledger. No model rebuild is required for personal rules. Run `python -m pytest tests/test_personalized_credits.py tests/test_transfer_review.py tests/test_statements_api.py tests/test_upi_narrations.py -q` for regression coverage.
 

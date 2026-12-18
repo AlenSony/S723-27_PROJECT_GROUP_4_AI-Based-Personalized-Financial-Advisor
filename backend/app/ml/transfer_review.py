@@ -64,12 +64,15 @@ def apply_review_fields(txn):
                 and isinstance(txn.get('is_expense'), bool))
     learned = txn.get('learned_category') if eligible else None
     inferred = evidence.get('category') if eligible else None
+    if evidence.get('merchant_name'):
+        txn['merchant_name'] = evidence['merchant_name']
     if manual or learned or inferred:
         from app.ml.rules import get_financial_role, get_spend_type
         txn['category'] = manual or learned or inferred
         txn['financial_role'] = get_financial_role(txn['category'])
         txn['spend_type'] = get_spend_type(txn['category'])
-        txn['source'] = 'user_correction' if manual else 'payee_rule' if learned else 'payment_context'
+        txn['source'] = ('user_correction' if manual else 'payee_rule' if learned
+                         else evidence.get('source', 'payment_context'))
         txn['confidence'] = 1.0 if manual else 0.85
         txn['trust_tier'] = 'full_weight'
         if not manual and evidence.get('pattern'):
@@ -81,6 +84,10 @@ def apply_review_fields(txn):
         txn['category'] = 'Own Account Transfer'
         txn['financial_role'] = 'Internal Transfer'
     elif txn['needs_review']:
+        if evidence.get('suggestion'):
+            txn['suggested_category'] = evidence['suggestion']
+            txn['suggestion_source'] = evidence['source']
+            txn['model_score'] = evidence['model_score']
         if evidence.get('note'):
             txn['context_note'] = evidence['note']
             txn['block_suggestion'] = evidence.get('block_suggestion', False)
