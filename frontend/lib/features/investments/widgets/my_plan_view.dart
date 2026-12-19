@@ -15,6 +15,7 @@ import '../../risk_profile/providers/risk_profile_provider.dart';
 import '../models/investment_plan.dart';
 import '../providers/investment_plan_provider.dart';
 import '../providers/market_analysis_provider.dart';
+import '../screens/sip_scenarios_screen.dart';
 import '../services/sip_reminder.dart';
 import 'analysis_widgets.dart';
 import 'plan_projection_chart.dart';
@@ -923,6 +924,13 @@ class _PlanEditorState extends State<_PlanEditor> {
                 style: theme.textTheme.bodySmall),
             const SizedBox(height: 24),
             PlanProjectionChart(projection: projection),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+                onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                        builder: (_) => SipScenariosScreen(plan: draft))),
+                icon: const Icon(Icons.insights),
+                label: const Text('Explore SIP scenarios')),
             const SizedBox(height: 24),
             _resultLine(
                 context, 'Projected value', formatINR(projection.futureValue),

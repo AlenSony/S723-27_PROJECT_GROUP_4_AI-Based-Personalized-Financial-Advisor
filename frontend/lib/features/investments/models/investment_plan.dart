@@ -61,7 +61,8 @@ class ProjectionPoint {
 }
 
 /// Effective annual return converted to an equivalent monthly growth factor.
-/// Contributions are added at month end. No taxes, fees or inflation assumed.
+/// Contributions are added at month end. The target is in future rupees unless
+/// the caller explicitly supplies an inflation rate for a present-day cost.
 class SipProjection {
   SipProjection(
       {required double initial,
@@ -69,6 +70,8 @@ class SipProjection {
       required int months,
       required double annualReturnPct,
       double annualIncomeGrowthPct = 0,
+      double targetInflationPct = 0,
+      bool monthlyPoints = false,
       double? target}) {
     if (!initial.isFinite ||
         initial < 0 ||
@@ -82,6 +85,9 @@ class SipProjection {
         !annualIncomeGrowthPct.isFinite ||
         annualIncomeGrowthPct < 0 ||
         annualIncomeGrowthPct > 30 ||
+        !targetInflationPct.isFinite ||
+        targetInflationPct < 0 ||
+        targetInflationPct > 30 ||
         months < 1 ||
         months > 600 ||
         (target != null &&
@@ -104,21 +110,24 @@ class SipProjection {
       totalContributed += contribution;
       initialGrowth *= factor;
       annuityFactor = annuityFactor * factor + contributionFactor;
-      if (month % 12 == 0 || month == months) {
+      if (monthlyPoints || month % 12 == 0 || month == months) {
         points.add(ProjectionPoint(month, totalContributed, value));
       }
     }
     futureValue = value;
     contributed = totalContributed;
-    requiredMonthly = target == null
+    futureTarget = target == null
         ? null
-        : math.max(0.0, (target - initialGrowth) / annuityFactor);
-    gap = target == null ? null : math.max(0.0, target - value);
+        : target * math.pow(1 + targetInflationPct / 100, months / 12);
+    requiredMonthly = futureTarget == null
+        ? null
+        : math.max(0.0, (futureTarget! - initialGrowth) / annuityFactor);
+    gap = futureTarget == null ? null : math.max(0.0, futureTarget! - value);
   }
 
   late final List<ProjectionPoint> points;
   late final double futureValue, contributed;
-  late final double? requiredMonthly, gap;
+  late final double? requiredMonthly, gap, futureTarget;
   double get growth => futureValue - contributed;
 }
 

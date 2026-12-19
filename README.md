@@ -159,6 +159,60 @@ Regression checks: from `backend`, run `python -m pytest tests/test_risk_profile
 
 This score doesn't decide anything on its own yet — it's a dial other agents read to adjust *tone*, not substance. For example, the loan recommender uses it to soften or sharpen how a "consider with caution" verdict gets framed, while a hard "not recommended" or "recommended" verdict never changes tone based on risk appetite — the math already spoke.
 
+### Mutual fund recommendations
+
+Open **Investments → My plan**, enter the goal duration, monthly budget and SIP, then select **Save my plan**. Open **Mutual Funds** to see the proposed monthly split. The tab uses saved inputs. It shares the monthly investment budget with the other planning views. It never starts a SIP or places an order.
+
+The app checks the risk assessment, goal restrictions, statement surplus and emergency reserves. It limits the proposal to the smaller of the saved SIP, available budget and verified surplus. Each card explains the category, scheme Riskometer, minimum for the chosen duration, costs, historical returns and score. **Why this fund?** opens the score breakdown. **View on Groww** opens the corresponding direct growth scheme.
+
+The initial catalogue covers 20 direct growth plans in seven categories. The backend refreshes public disclosures and NAV history in the background. The first load can take a minute. If data is missing, check again after the refresh. Unavailable or unsuitable portions stay unallocated. Scores only compare the selected peers in a category. Review current scheme documents before investing. See the [backend methodology](backend/README.md#mutual-funds) for the assumptions and data limits.
+
+#### Compare funds and backtest a SIP
+
+In **Investments → Mutual Funds**, select **Compare funds** to explore the catalogue even without a saved plan. Choose up to four funds by name, category or AMFI code. Use **Returns** for growth from a common baseline or **NAV** for unit prices. Change the period to one, three or five completed years. Tap the chart or move the slider to inspect a month. The comparison table lists current fees and risk alongside historical performance.
+
+**Backtest SIP** on a fund card starts with that fund’s proposed amount. In **Compare funds → SIP backtest**, each fund receives the same hypothetical contribution independently. **Backtest my mix** instead divides one monthly contribution across the proposed funds and excludes any unallocated balance. Edit the SIP day and annual step-up, then select **Run backtest**. The chart shows contributions and month-end values. The purchase detail shows the simulated purchase date, NAV and units held. The results never change the saved plan.
+
+Backtests use the current catalogue and historical prices. They exclude taxes, exit loads, order processing and subscription restrictions. They cannot predict future performance.
+
+#### Compare SIP scenarios and plan for inflation
+
+Select **Explore SIP scenarios** under **Investments → Mutual Funds** to project the allocated monthly SIP. The preview uses your saved goal, starting balance and annual contribution increase. It leaves out unallocated cash and manually tracked holdings. To try a different amount or duration before saving, use the same button in **My plan → Goal & SIP simulator**.
+
+Edit the lower, baseline and higher annual returns. The baseline starts at your plan’s rate. The other two start three percentage points either side, within the simulator’s −20% to 30% range. Annual inflation starts at 5%. These are editable examples. The simulator applies one assumed return to the whole mix in each scenario, independently of historical NAVs.
+
+Drag the chart slider to inspect any month. **Today’s rupees** displays the projected balance in current purchasing power. This display choice leaves the goal unchanged. Saved goals already use future rupees. Turn on **Goal is in today’s rupees** only when the amount you entered is a present-day cost. For example, a ₹1,00,000 cost today becomes a ₹1,10,250 target in two years at 5% annual inflation.
+
+Each outcome shows the ending value, purchasing power, shortfall or surplus and the starting monthly SIP needed for the goal. This is an estimate, and affordability must be checked separately. **Reset** restores the initial assumptions. Changes stay in the preview and never change your saved plan, risk profile or orders.
+
+#### Monitor holdings and review the next SIP
+
+Open **Investments → Mutual Funds → My holdings → Add holding**. Select a scheme, enter the units you currently own and optionally enter the total cost of those remaining units. Update the units after buying or redeeming. The tracker is manual. Saving a SIP never adds units, and removing a holding only removes it from the tracker.
+
+The app values holdings at the latest available NAV and shows the price date for each fund. It shows overall gain or loss when every holding has a cost. If a price is missing or stale, it pauses the total and the allocation review.
+
+With a complete SIP mix, **My holdings** compares each category’s share of tracked value with its target. The Mutual Funds tab flags a review when a category differs by at least five percentage points or a fund exceeds the goal’s risk limit. The proposed next SIP directs new money toward underweight categories within the current budget. You decide whether to make any changes. The app never buys, sells or adjusts a SIP.
+
+#### Ask the advisor about mutual funds
+
+- “Which mutual funds have the lowest expense ratios?” and “Compare HDFC Liquid Fund and Axis Liquid Fund over 3 years” use the current catalogue without a risk profile. **Compare funds** opens the interactive chart.
+- “How should I split ₹5,000 across mutual funds?” uses your saved SIP, current risk profile and statement checks. The preview can reduce your saved amount and leaves your plan unchanged.
+- “Can I reach my goal with my current SIP?” projects the saved goal using the starting balance, return and annual SIP increase in **My plan**. This is an illustration, distinct from the historical simulation in “Backtest my SIP mix”.
+- “Review my mutual fund holdings” checks the latest tracked units and opens **My holdings** for details.
+
+#### Explore SIP projections in chat
+
+Ask “Show return scenarios for my SIP at 6% inflation” to use the currently allocated amount and saved goal. The advisor checks your profile, available budget and eligible fund mix again on each personalized turn. For a standalone illustration, supply a monthly amount and duration. You can try this sequence in one chat.
+
+1. “Project a ₹5,000 monthly SIP for 20 years at 8%, 10% and 12% annual returns with 6% inflation.”
+2. “Set a goal of ₹25 lakh in today’s rupees.”
+3. “What if I step up the SIP by 5% annually?”
+4. “What if inflation falls to 4%?”
+
+The reply includes three outcomes and an interactive monthly chart. Switch between **Future rupees** and **Today’s rupees** to inspect purchasing power. **Adjust assumptions** opens the simulator with the same inputs. Changes there stay local. Send a follow-up to get a new result in the conversation.
+
+Saved targets are already in future rupees. To adjust the target itself, explicitly describe it as a cost in today’s money. If you give a target and duration without a monthly amount in a standalone example, the chart uses the estimated SIP needed at the baseline return. Standalone examples start at an illustrative 8% baseline, 5% inflation and no annual SIP increase unless specified. One return rate sets the baseline, with lower and higher rates three percentage points away within the simulator limits. No example updates your saved plan or places orders.
+
 ### 6. The chatbot
 Built as a **tool-calling loop**, not a document-search (RAG) system — because the data it needs to answer questions (your monthly income, your loan affordability, your risk profile) is structured numbers already sitting in our database, not unstructured text to search through. When you ask it something, it decides which existing deterministic function answers that, calls it for real, and then explains the result in plain language. It never computes a number itself.
 

@@ -148,6 +148,65 @@ The authenticated `/market-analysis` routes provide a market overview, candidate
 
 Advisor chat uses the same recommendation service and risk-profile-aware cache as the investment page. Users can ask “Show technology stocks suited to my profile”, “What about Tata Motors?”, or “How should I allocate my investable surplus?”. The investment tool supports company/ticker search, sector, asset-class and instrument-risk filters, and up to ten results. Filters only narrow eligible candidates; they cannot override suitability, financial verification or goal limits. Replies preserve engine scores, allocation amounts, warnings, snapshot dates and demo/stale labels. When verification is required or no eligible instrument matches, chat explains the reason without substituting past picks.
 
+### Mutual funds
+
+`GET /mutual-funds/recommendations` requires authentication. It reads the caller's saved plan, risk profile, monthly summaries and a shared market snapshot. Personal results are computed at request time. The endpoint never calls the market provider or writes to the investor's plan.
+
+The FastAPI lifespan starts a daily refresh in India time. `app/services/fund_data.py` batches 20 curated AMFI codes through the [TigZig AMFI data API](https://api.tigzig.com/mf/v1/docs). MongoDB stores the scheme details, metrics and about five years of daily NAVs in one `fund_snapshots` document. A failed download preserves the last snapshot and retries hourly. Set `MUTUAL_FUND_REFRESH=0` to disable the worker. The reader checks the direct growth ISIN, active status, filed SIP terms, risk rating, NAV dates and direct expense ratio. It excludes unknown instalment schedules, mismatched codes and incomplete histories. Snapshot age is capped at two days, NAV and daily disclosures at seven days, and fees at fourteen days.
+
+The following splits and [Riskometer](https://investor.sebi.gov.in/riskometer.html) limits are application assumptions. The shared profile checks and the saved goal duration can reduce risk. Six to eleven months uses overnight funds only. Shorter goals receive no proposal.
+
+| Effective profile | Maximum scheme risk | Target monthly split |
+| --- | --- | --- |
+| Conservative | Low to Moderate | Overnight 60%, liquid 40% |
+| Moderate | Moderate | Money market 50%, arbitrage 30%, liquid 20% |
+| Aggressive | Very High | Nifty 50 index 50%, flexi cap 25%, conservative hybrid 15%, money market 10% |
+
+The engine rounds down the available SIP to whole rupees and uses largest remainders for the split. It checks the monthly amount and minimum instalment count, requires at least two verified peers, and prefers a different eligible fund house within five points of the top score. There is no redistribution of skipped portions.
+
+Scores use category percentile ranks with equal credit for ties. The general weights are 25% for monthly mean return relative to volatility, 20% for consistency over rolling one-year periods, 15% for three-year drawdown, 15% for cost, 10% for excess return versus the peer median portfolio, 5% for history and 10% for fund house diversification. Debt categories emphasize drawdown and fees. Index funds also score tracking consistency against the peer portfolio. The comparison uses 36 completed months. The disclosed scheme benchmark is shown for reference. The feed does not supply benchmark return series or holdings overlap in this workflow, so peer performance and fund house diversity are proxies. Scores and historical returns cannot predict future performance.
+
+#### Goal scenario inputs
+
+A ready recommendation includes a `scenario` object with the goal name, horizon in months, starting amount, target, assumed annual return, annual contribution increase and allocated monthly SIP. The server uses the same plan and affordability checks as the fund shortlist. It leaves unallocated portions out of the projection and omits the object when recommendations are paused.
+
+Flutter uses the existing month-end SIP calculation for each return scenario. It discounts the balance at month `m` by dividing by `(1 + inflation)^(m / 12)`, with inflation as a decimal. A target entered as a present-day cost is multiplied by the same factor at the end of the horizon. A saved future target is used unchanged. Adjustments are local and require no additional API calls.
+
+#### Historical comparison and SIP replay
+
+Both research routes require authentication and work independently of the account’s risk profile and saved plan. They read only the shared snapshot. The daily download includes 45 extra days to cover the opening month-end of a five-year comparison.
+
+- `GET /mutual-funds/catalogue` returns current scheme identities, risk, NAV and fees.
+- `POST /mutual-funds/history` accepts one to four distinct catalogue codes, 12, 36 or 60 months, a positive monthly SIP in whole rupees, purchase day 1–25 and an optional annual step-up of 0–30%. Omitting `split` compares separate full SIPs. A positive amount per code summing to the SIP enables a combined portfolio.
+
+```json
+{"codes":[119110,120389],"months":36,"monthly_sip":5000,"split":[3000,2000],"day":5,"annual_step_pct":10}
+```
+
+The opening baseline is the last common published NAV before the first month. Each month uses the first common published NAV on or after the chosen day and the last common NAV for valuation. Changing funds can change these dates. Missing or stale windows produce a validation error. Each purchase adds fractional units equal to the instalment divided by its NAV. Instalments increase after every 12 payments, with each amount rounded to paise. The model assumes immediate processing and excludes loads, taxes, order cutoffs and scheme subscription constraints. [AMFI describes the factors that affect real purchase dates](https://www.amfiindia.com/Themes/Theme1/downloads/NewRuleonApplicableNAVeffectivefromFebruary12021.pdf).
+
+The return chart tracks cumulative percentage change from the opening NAV. SIP gains subtract total contributions from final value. The [XIRR calculation](https://support.microsoft.com/en-us/excel/functions/xirr-function) uses dated contributions and one closing value on a 365-day basis. A combined portfolio uses combined cash flows. The route never sums independent alternatives into one portfolio.
+
+#### Holdings and allocation review
+
+All holdings routes use the authenticated account. MongoDB stores one entry per scheme in `fund_holdings`, keyed by account ID. The app does not import transactions, place orders or synchronize with a broker.
+
+- `POST /mutual-funds/holdings` accepts an absolute position such as `{"code":119110,"units":12.75,"cost":15000}`. Repeating the request replaces that scheme’s position. The optional cost covers the units still held.
+- `DELETE /mutual-funds/holdings/{code}` removes a tracked position.
+- `GET /mutual-funds/holdings` returns NAV dates, values, gains where cost is known, risk flags and category allocations. `GET /mutual-funds/recommendations` includes the summary field `holdings_status` using the same snapshot and plan.
+
+An empty tracker returns `empty`. Missing or stale market data returns `unpriced` and suppresses totals. A missing or incomplete plan, an unsuitable profile or insufficient cash flow pauses allocation suggestions. A complete mix returns `balanced` or `review`. Review starts at an absolute difference of five percentage points in any category or a scheme above the goal’s risk limit. This is an app setting. Each target shortfall is the positive difference between its share of the post-contribution portfolio and its current value. New money is divided proportionally across shortfalls and rounded to whole rupees by largest remainder. Below-minimum contributions stay unallocated. The review covers only manually tracked funds and runs on request.
+
+#### Advisor chat
+
+`fund_chat.py` answers catalogue, comparison and historical SIP queries directly from cached data. Personalized previews and monitoring share `fund_monitor.py` with the HTTP routes. A preview can shorten the horizon or lower the monthly amount. Goal projections use the saved starting amount, month-end contributions, annual return assumption and yearly contribution increase. The server attaches a typed `fund_action` to navigate to a comparison, SIP replay, plan or holdings screen. Follow-ups can reuse selected scheme codes from the last assistant reply in the same conversation. No LLM key is required for these flows.
+
+`sip_scenario_chat.py` handles projected SIP returns and inflation-adjusted goals. The `scenario` variant of `fund_action` stores the monthly amount, duration, starting balance, annual step-up, three return assumptions, inflation, target and target basis. Flutter rebuilds the chart from these inputs and restores them in the simulator. The server computes the text summary from the same month-end timing and annual step-up rules. Historical backtests continue to use the separate `sip` action and NAV data.
+
+Standalone examples require a duration and either a monthly SIP or a target. Personalized prompts recheck the caller’s allocation via `account_mix`. Follow-ups read the previous assistant action from the authenticated conversation and cannot raise the personalized amount above the current allocation. Changing the purchasing-power display leaves the target basis unchanged. These requests never persist investment plan edits.
+
+Run `python -m pytest tests/test_mutual_funds.py tests/test_fund_history.py tests/test_fund_monitor_chat.py` from the backend directory for offline checks.
+
 ## Setup & Execution
 
 From the repository root, the easiest local setup is `docker compose up --build`.
