@@ -166,7 +166,22 @@ The engine rounds down the available SIP to whole rupees and uses largest remain
 
 Scores use category percentile ranks with equal credit for ties. The general weights are 25% for monthly mean return relative to volatility, 20% for consistency over rolling one-year periods, 15% for three-year drawdown, 15% for cost, 10% for excess return versus the peer median portfolio, 5% for history and 10% for fund house diversification. Debt categories emphasize drawdown and fees. Index funds also score tracking consistency against the peer portfolio. The comparison uses 36 completed months. The disclosed scheme benchmark is shown for reference. The feed does not supply benchmark return series or holdings overlap in this workflow, so peer performance and fund house diversity are proxies. Scores and historical returns cannot predict future performance.
 
-Run `python -m pytest tests/test_mutual_funds.py` from the backend directory for offline checks.
+#### Historical comparison and SIP replay
+
+Both research routes require authentication and work independently of the account’s risk profile and saved plan. They read only the shared snapshot. The daily download includes 45 extra days to cover the opening month-end of a five-year comparison.
+
+- `GET /mutual-funds/catalogue` returns current scheme identities, risk, NAV and fees.
+- `POST /mutual-funds/history` accepts one to four distinct catalogue codes, 12, 36 or 60 months, a positive monthly SIP in whole rupees, purchase day 1–25 and an optional annual step-up of 0–30%. Omitting `split` compares separate full SIPs. A positive amount per code summing to the SIP enables a combined portfolio.
+
+```json
+{"codes":[119110,120389],"months":36,"monthly_sip":5000,"split":[3000,2000],"day":5,"annual_step_pct":10}
+```
+
+The opening baseline is the last common published NAV before the first month. Each month uses the first common published NAV on or after the chosen day and the last common NAV for valuation. Changing funds can change these dates. Missing or stale windows produce a validation error. Each purchase adds fractional units equal to the instalment divided by its NAV. Instalments increase after every 12 payments, with each amount rounded to paise. The model assumes immediate processing and excludes loads, taxes, order cutoffs and scheme subscription constraints. [AMFI describes the factors that affect real purchase dates](https://www.amfiindia.com/Themes/Theme1/downloads/NewRuleonApplicableNAVeffectivefromFebruary12021.pdf).
+
+The return chart tracks cumulative percentage change from the opening NAV. SIP gains subtract total contributions from final value. The [XIRR calculation](https://support.microsoft.com/en-us/excel/functions/xirr-function) uses dated contributions and one closing value on a 365-day basis. A combined portfolio uses combined cash flows. The route never sums independent alternatives into one portfolio.
+
+Run `python -m pytest tests/test_mutual_funds.py tests/test_fund_history.py` from the backend directory for offline checks.
 
 ## Setup & Execution
 

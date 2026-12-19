@@ -165,7 +165,7 @@ async def download_snapshot(client, today):
     details, nav = await asyncio.gather(
         client.get(f"{SOURCE}/details", params={"schemes": codes}),
         client.get(f"{SOURCE}/nav", params={"schemes": codes,
-                   "since": (_anniversary(today, 5) - timedelta(days=20)).isoformat()}))
+                   "since": (_anniversary(today, 5) - timedelta(days=45)).isoformat()}))
     details.raise_for_status()
     nav.raise_for_status()
     histories = {item["scheme_code"]: item for item in nav.json()["schemes"]}

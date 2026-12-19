@@ -167,6 +167,14 @@ The app checks the risk assessment, goal restrictions, statement surplus and eme
 
 The initial catalogue covers 20 direct growth plans in seven categories. The backend refreshes public disclosures and NAV history in the background. The first load can take a minute. If data is missing, check again after the refresh. Unavailable or unsuitable portions stay unallocated. Scores only compare the selected peers in a category. Review current scheme documents before investing. See the [backend methodology](backend/README.md#mutual-funds) for the assumptions and data limits.
 
+#### Compare funds and backtest a SIP
+
+In **Investments → Mutual Funds**, select **Compare funds** to explore the catalogue even without a saved plan. Choose up to four funds by name, category or AMFI code. Use **Returns** for growth from a common baseline or **NAV** for unit prices. Change the period to one, three or five completed years. Tap the chart or move the slider to inspect a month. The comparison table lists current fees and risk alongside historical performance.
+
+**Backtest SIP** on a fund card starts with that fund’s proposed amount. In **Compare funds → SIP backtest**, each fund receives the same hypothetical contribution independently. **Backtest my mix** instead divides one monthly contribution across the proposed funds and excludes any unallocated balance. Edit the SIP day and annual step-up, then select **Run backtest**. The chart shows contributions and month-end values. The purchase detail shows the simulated purchase date, NAV and units held. The results never change the saved plan.
+
+Backtests use the current catalogue and historical prices. They exclude taxes, exit loads, order processing and subscription restrictions. They cannot predict future performance.
+
 ### 6. The chatbot
 Built as a **tool-calling loop**, not a document-search (RAG) system — because the data it needs to answer questions (your monthly income, your loan affordability, your risk profile) is structured numbers already sitting in our database, not unstructured text to search through. When you ask it something, it decides which existing deterministic function answers that, calls it for real, and then explains the result in plain language. It never computes a number itself.
 

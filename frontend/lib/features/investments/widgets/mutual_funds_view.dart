@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import '../../../core/utils/currency_format.dart';
 import '../models/fund_portfolio.dart';
 import '../providers/fund_provider.dart';
+import '../screens/fund_history_screen.dart';
 import '../utils/groww_fund_links.dart';
 import '../utils/groww_stock_links.dart';
 import 'investment_ui.dart';
@@ -14,6 +15,10 @@ String _money(num n) => formatINR(n.toDouble());
 String _date(String value) =>
     DateFormat('d MMM yyyy').format(DateTime.parse(value));
 String _percent(num? n) => n == null ? '—' : '${n.toStringAsFixed(2)}%';
+
+void _research(BuildContext context, FundHistoryScreen screen) {
+  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
+}
 
 class MutualFundsView extends ConsumerWidget {
   const MutualFundsView({super.key, required this.onPlan});
@@ -28,8 +33,11 @@ class MutualFundsView extends ConsumerWidget {
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (_, __) => Center(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-        const Text('Could not load mutual funds.'),
+        const Text('Could not load your SIP mix.'),
         TextButton(onPressed: retry, child: const Text('Try again')),
+        TextButton(
+            onPressed: () => _research(context, const FundHistoryScreen()),
+            child: const Text('Compare funds')),
       ])),
       data: (plan) => RefreshIndicator(
         onRefresh: () => ref.refresh(fundPortfolioProvider.future),
@@ -37,6 +45,30 @@ class MutualFundsView extends ConsumerWidget {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 72),
           children: [
+            Wrap(spacing: 10, runSpacing: 8, children: [
+              FilledButton.tonalIcon(
+                onPressed: () => _research(
+                    context,
+                    FundHistoryScreen(
+                        codes: plan.funds.map((f) => f.code).toList(),
+                        sip: plan.allocated > 0 ? plan.allocated : 5000)),
+                icon: const Icon(Icons.compare_arrows),
+                label: const Text('Compare funds'),
+              ),
+              if (plan.funds.isNotEmpty)
+                OutlinedButton.icon(
+                  onPressed: () => _research(
+                      context,
+                      FundHistoryScreen(
+                          codes: plan.funds.map((f) => f.code).toList(),
+                          split: plan.funds.map((f) => f.sip).toList(),
+                          sip: plan.allocated,
+                          startWithSip: true)),
+                  icon: const Icon(Icons.history),
+                  label: const Text('Backtest my mix'),
+                ),
+            ]),
+            const SizedBox(height: 14),
             InvestmentPanel(
                 padding: 18,
                 child: Column(
@@ -219,20 +251,34 @@ class _FundCard extends StatelessWidget {
                     'Expense ratio · ${_date(fund.expenseDate)}\nRisk data · ${_date(fund.riskDate)}'),
               ],
             ),
-            if (url != null)
-              Align(
-                  alignment: Alignment.centerLeft,
-                  child: OutlinedButton.icon(
-                      onPressed: () async {
-                        if (!await openGrowwStock(url) && context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                                content: Text('Could not open Groww.')),
-                          );
-                        }
-                      },
-                      icon: const Icon(Icons.open_in_new, size: 18),
-                      label: const Text('View on Groww'))),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              TextButton.icon(
+                  onPressed: () => _research(context,
+                      FundHistoryScreen(codes: [fund.code], sip: fund.sip)),
+                  icon: const Icon(Icons.show_chart),
+                  label: const Text('Chart & compare')),
+              TextButton.icon(
+                  onPressed: () => _research(
+                      context,
+                      FundHistoryScreen(
+                          codes: [fund.code],
+                          sip: fund.sip,
+                          startWithSip: true)),
+                  icon: const Icon(Icons.history),
+                  label: const Text('Backtest SIP')),
+              if (url != null)
+                OutlinedButton.icon(
+                    onPressed: () async {
+                      if (!await openGrowwStock(url) && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                              content: Text('Could not open Groww.')),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.open_in_new, size: 18),
+                    label: const Text('View on Groww')),
+            ]),
           ],
         ));
   }
