@@ -14,6 +14,7 @@ Lifecycle:
     via the ``lifespan`` context manager.
 """
 from contextlib import asynccontextmanager
+import asyncio
 import os
 from dotenv import load_dotenv
 
@@ -23,6 +24,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes import auth, transactions, statements, chat, risk_profile, analytics, dashboard, market_analysis, investment_plan
+from app.api.routes import mutual_funds
+from app.services.fund_data import refresh_loop
 from app.agents.loan_based_recommendation_agent import loan_recommendation
 from app.db.mongo import connect_to_mongo, close_mongo_connection
 from app.db.chat_repository import setup_chat_indexes
@@ -49,13 +52,15 @@ async def lifespan(app: FastAPI):
     await load_persisted_scan_on_startup()
     start_background_scan_loop()
 
-    import asyncio
-    loop = asyncio.get_event_loop()
-    loop.run_in_executor(None, validate_models_on_startup)
-
-    yield
-    await stop_background_scan_loop()
-    await close_mongo_connection()
+    asyncio.get_running_loop().run_in_executor(None, validate_models_on_startup)
+    funds_task = asyncio.create_task(refresh_loop(), name="daily-mutual-funds")
+    try:
+        yield
+    finally:
+        funds_task.cancel()
+        await asyncio.gather(funds_task, return_exceptions=True)
+        await stop_background_scan_loop()
+        await close_mongo_connection()
 
 
 app = FastAPI(
@@ -106,6 +111,7 @@ app.include_router(risk_profile.router)
 app.include_router(analytics.router)
 app.include_router(market_analysis.router)
 app.include_router(investment_plan.router)
+app.include_router(mutual_funds.router)
 app.include_router(dashboard.router)
 
 

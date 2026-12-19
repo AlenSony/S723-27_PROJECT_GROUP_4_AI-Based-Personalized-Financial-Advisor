@@ -148,6 +148,26 @@ The authenticated `/market-analysis` routes provide a market overview, candidate
 
 Advisor chat uses the same recommendation service and risk-profile-aware cache as the investment page. Users can ask “Show technology stocks suited to my profile”, “What about Tata Motors?”, or “How should I allocate my investable surplus?”. The investment tool supports company/ticker search, sector, asset-class and instrument-risk filters, and up to ten results. Filters only narrow eligible candidates; they cannot override suitability, financial verification or goal limits. Replies preserve engine scores, allocation amounts, warnings, snapshot dates and demo/stale labels. When verification is required or no eligible instrument matches, chat explains the reason without substituting past picks.
 
+### Mutual funds
+
+`GET /mutual-funds/recommendations` requires authentication. It reads the caller's saved plan, risk profile, monthly summaries and a shared market snapshot. Personal results are computed at request time. The endpoint never calls the market provider or writes to the investor's plan.
+
+The FastAPI lifespan starts a daily refresh in India time. `app/services/fund_data.py` batches 20 curated AMFI codes through the [TigZig AMFI data API](https://api.tigzig.com/mf/v1/docs). MongoDB stores the scheme details, metrics and about five years of daily NAVs in one `fund_snapshots` document. A failed download preserves the last snapshot and retries hourly. Set `MUTUAL_FUND_REFRESH=0` to disable the worker. The reader checks the direct growth ISIN, active status, filed SIP terms, risk rating, NAV dates and direct expense ratio. It excludes unknown instalment schedules, mismatched codes and incomplete histories. Snapshot age is capped at two days, NAV and daily disclosures at seven days, and fees at fourteen days.
+
+The following splits and [Riskometer](https://investor.sebi.gov.in/riskometer.html) limits are application assumptions. The shared profile checks and the saved goal duration can reduce risk. Six to eleven months uses overnight funds only. Shorter goals receive no proposal.
+
+| Effective profile | Maximum scheme risk | Target monthly split |
+| --- | --- | --- |
+| Conservative | Low to Moderate | Overnight 60%, liquid 40% |
+| Moderate | Moderate | Money market 50%, arbitrage 30%, liquid 20% |
+| Aggressive | Very High | Nifty 50 index 50%, flexi cap 25%, conservative hybrid 15%, money market 10% |
+
+The engine rounds down the available SIP to whole rupees and uses largest remainders for the split. It checks the monthly amount and minimum instalment count, requires at least two verified peers, and prefers a different eligible fund house within five points of the top score. There is no redistribution of skipped portions.
+
+Scores use category percentile ranks with equal credit for ties. The general weights are 25% for monthly mean return relative to volatility, 20% for consistency over rolling one-year periods, 15% for three-year drawdown, 15% for cost, 10% for excess return versus the peer median portfolio, 5% for history and 10% for fund house diversification. Debt categories emphasize drawdown and fees. Index funds also score tracking consistency against the peer portfolio. The comparison uses 36 completed months. The disclosed scheme benchmark is shown for reference. The feed does not supply benchmark return series or holdings overlap in this workflow, so peer performance and fund house diversity are proxies. Scores and historical returns cannot predict future performance.
+
+Run `python -m pytest tests/test_mutual_funds.py` from the backend directory for offline checks.
+
 ## Setup & Execution
 
 From the repository root, the easiest local setup is `docker compose up --build`.

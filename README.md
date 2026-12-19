@@ -159,6 +159,14 @@ Regression checks: from `backend`, run `python -m pytest tests/test_risk_profile
 
 This score doesn't decide anything on its own yet — it's a dial other agents read to adjust *tone*, not substance. For example, the loan recommender uses it to soften or sharpen how a "consider with caution" verdict gets framed, while a hard "not recommended" or "recommended" verdict never changes tone based on risk appetite — the math already spoke.
 
+### Mutual fund recommendations
+
+Open **Investments → My plan**, enter the goal duration, monthly budget and SIP, then select **Save my plan**. Open **Mutual Funds** to see the proposed monthly split. The tab uses saved inputs. It shares the monthly investment budget with the other planning views. It never starts a SIP or places an order.
+
+The app checks the risk assessment, goal restrictions, statement surplus and emergency reserves. It limits the proposal to the smaller of the saved SIP, available budget and verified surplus. Each card explains the category, scheme Riskometer, minimum for the chosen duration, costs, historical returns and score. **Why this fund?** opens the score breakdown. **View on Groww** opens the corresponding direct growth scheme.
+
+The initial catalogue covers 20 direct growth plans in seven categories. The backend refreshes public disclosures and NAV history in the background. The first load can take a minute. If data is missing, check again after the refresh. Unavailable or unsuitable portions stay unallocated. Scores only compare the selected peers in a category. Review current scheme documents before investing. See the [backend methodology](backend/README.md#mutual-funds) for the assumptions and data limits.
+
 ### 6. The chatbot
 Built as a **tool-calling loop**, not a document-search (RAG) system — because the data it needs to answer questions (your monthly income, your loan affordability, your risk profile) is structured numbers already sitting in our database, not unstructured text to search through. When you ask it something, it decides which existing deterministic function answers that, calls it for real, and then explains the result in plain language. It never computes a number itself.
 
