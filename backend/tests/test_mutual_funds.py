@@ -4,7 +4,7 @@ from datetime import date, timedelta
 import httpx
 import pytest
 
-from app.api.routes import mutual_funds
+from app.services import fund_monitor
 from app.api.routes.investment_plan import PlanPreferences
 from app.services import fund_data
 from app.services.fund_data import SCHEMES, SNAPSHOT, monthly_terms, nav_metrics
@@ -203,9 +203,9 @@ def test_private_route_uses_authenticated_plan(client, auth_headers, monkeypatch
     async def summaries(user_id):
         return MONTHS
 
-    monkeypatch.setattr(mutual_funds, "get_current_risk_profile", profile)
-    monkeypatch.setattr(mutual_funds, "get_monthly_summaries", summaries)
-    monkeypatch.setattr(mutual_funds, "today_ist", lambda: TODAY)
+    monkeypatch.setattr(fund_monitor, "get_current_risk_profile", profile)
+    monkeypatch.setattr(fund_monitor, "get_monthly_summaries", summaries)
+    monkeypatch.setattr(fund_monitor, "today_ist", lambda: TODAY)
     asyncio.run(mongo_db.fund_snapshots.insert_one(snapshot()))
     assert client.get(path, headers=auth_headers).json()["status"] == "plan"
     assert client.post("/investment-plan", headers=auth_headers, json=PLAN.model_dump()).is_success

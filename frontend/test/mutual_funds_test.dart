@@ -13,7 +13,9 @@ import 'package:frontend/features/risk_profile/providers/risk_profile_provider.d
 import 'risk_recommendation_refresh_test.dart' show SignedInAuth;
 import 'support/investment_plan_fixtures.dart';
 
-FundPortfolio example({bool ready = true}) => FundPortfolio.fromJson({
+FundPortfolio example({bool ready = true, String? holdingsStatus}) =>
+    FundPortfolio.fromJson({
+      'holdings_status': holdingsStatus,
       'status': ready ? 'ready' : 'plan',
       'budget': 5000,
       'allocated': 5000,
@@ -83,6 +85,12 @@ Future<void> open(WidgetTester tester, Future<FundPortfolio> Function() load,
 }
 
 void main() {
+  testWidgets('portfolio review is visible beside My holdings', (tester) async {
+    await open(tester, () async => example(holdingsStatus: 'review'));
+    expect(find.text('My holdings'), findsOneWidget);
+    expect(find.textContaining('review your fund risk'), findsOneWidget);
+  });
+
   for (final width in [360.0, 1200.0]) {
     testWidgets('SIP mix, disclosure and score details at $width',
         (tester) async {

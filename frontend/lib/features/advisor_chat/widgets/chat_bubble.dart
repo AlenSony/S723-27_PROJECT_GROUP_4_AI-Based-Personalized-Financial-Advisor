@@ -8,6 +8,7 @@ import '../../loan_based_recommendation_agent/widgets/loan_tenure_warning.dart';
 import '../models/chat_message.dart';
 import 'loan_scheme_card.dart';
 import 'stock_comparison_card.dart';
+import 'fund_chat_action.dart';
 
 class ChatBubble extends StatelessWidget {
   const ChatBubble({
@@ -166,6 +167,9 @@ class ChatBubble extends StatelessWidget {
                   child: _RichAssistantText(text: message.content),
                 ),
               ),
+              if (message.structuredResponse?['fund_action']
+                  case final Map action)
+                FundChatAction(action: action),
               if (comparison != null) ...[
                 const SizedBox(height: 16),
                 ConstrainedBox(

@@ -7,6 +7,7 @@ import '../../../core/utils/currency_format.dart';
 import '../models/fund_portfolio.dart';
 import '../providers/fund_provider.dart';
 import '../screens/fund_history_screen.dart';
+import '../screens/fund_holdings_screen.dart';
 import '../utils/groww_fund_links.dart';
 import '../utils/groww_stock_links.dart';
 import 'investment_ui.dart';
@@ -18,6 +19,16 @@ String _percent(num? n) => n == null ? '—' : '${n.toStringAsFixed(2)}%';
 
 void _research(BuildContext context, FundHistoryScreen screen) {
   Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
+}
+
+class _HoldingsButton extends StatelessWidget {
+  const _HoldingsButton();
+  @override
+  Widget build(BuildContext context) => OutlinedButton.icon(
+      onPressed: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const FundHoldingsScreen())),
+      icon: const Icon(Icons.account_balance_wallet_outlined),
+      label: const Text('My holdings'));
 }
 
 class MutualFundsView extends ConsumerWidget {
@@ -34,6 +45,7 @@ class MutualFundsView extends ConsumerWidget {
       error: (_, __) => Center(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
         const Text('Could not load your SIP mix.'),
+        const _HoldingsButton(),
         TextButton(onPressed: retry, child: const Text('Try again')),
         TextButton(
             onPressed: () => _research(context, const FundHistoryScreen()),
@@ -46,6 +58,7 @@ class MutualFundsView extends ConsumerWidget {
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 72),
           children: [
             Wrap(spacing: 10, runSpacing: 8, children: [
+              const _HoldingsButton(),
               FilledButton.tonalIcon(
                 onPressed: () => _research(
                     context,
@@ -69,6 +82,22 @@ class MutualFundsView extends ConsumerWidget {
                 ),
             ]),
             const SizedBox(height: 14),
+            if (plan.holdingsStatus == 'review' ||
+                plan.holdingsStatus == 'unpriced')
+              Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.info_outline,
+                          color: Theme.of(context).colorScheme.primary),
+                      const SizedBox(width: 10),
+                      Expanded(
+                          child: Text(plan.holdingsStatus == 'review'
+                              ? 'Open My holdings to review your fund risk and allocation.'
+                              : 'Some prices are unavailable. Open My holdings for details.')),
+                    ]),
+              ),
             InvestmentPanel(
                 padding: 18,
                 child: Column(

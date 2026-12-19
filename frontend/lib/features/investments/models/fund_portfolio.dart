@@ -1,6 +1,7 @@
 class FundPortfolio {
   FundPortfolio.fromJson(Map<String, dynamic> json)
       : status = json['status'] as String,
+        holdingsStatus = json['holdings_status'] as String?,
         warnings = List<String>.from(json['warnings']),
         updated = json['updated'] as String?,
         profile = json['profile'] as String?,
@@ -16,7 +17,7 @@ class FundPortfolio {
             .map((f) => FundPick.fromJson(f as Map<String, dynamic>))
             .toList();
   final String status;
-  final String? updated, profile, goal, riskLimit;
+  final String? updated, profile, goal, riskLimit, holdingsStatus;
   final int? months;
   final int budget, allocated, remaining, coverage, catalogue;
   final List<String> warnings;

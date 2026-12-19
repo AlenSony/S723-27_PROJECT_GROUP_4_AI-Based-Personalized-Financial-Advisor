@@ -16,10 +16,12 @@ class FundHistoryScreen extends ConsumerStatefulWidget {
       {super.key,
       this.codes = const [],
       this.sip = 5000,
+      this.months = 36,
       this.split,
       this.startWithSip = false});
   final List<int> codes;
   final int sip;
+  final int months;
   final List<int>? split;
   final bool startWithSip;
   @override
@@ -33,7 +35,8 @@ class _HistoryState extends ConsumerState<FundHistoryScreen> {
   late final _amount = TextEditingController(text: widget.sip.toString());
   final _step = TextEditingController(text: '0');
   final _form = GlobalKey<FormState>();
-  int _months = 36, _day = 1;
+  late int _months = widget.months;
+  int _day = 1;
   late int _sip = widget.sip;
   double _growth = 0;
   bool get _mix => widget.split != null;
@@ -97,7 +100,7 @@ class _HistoryState extends ConsumerState<FundHistoryScreen> {
                             ? 'Proposed monthly split'
                             : 'Compare up to four funds',
                         subtitle: _mix
-                            ? 'Only the allocated part of the saved SIP is replayed.'
+                            ? 'Only the allocated part of the proposed SIP is replayed.'
                             : 'Explore the full catalogue. These historical comparisons do not change your plan.'),
                     const SizedBox(height: 12),
                     if (missing)

@@ -175,6 +175,21 @@ In **Investments → Mutual Funds**, select **Compare funds** to explore the cat
 
 Backtests use the current catalogue and historical prices. They exclude taxes, exit loads, order processing and subscription restrictions. They cannot predict future performance.
 
+#### Monitor holdings and review the next SIP
+
+Open **Investments → Mutual Funds → My holdings → Add holding**. Select a scheme, enter the units you currently own and optionally enter the total cost of those remaining units. Update the units after buying or redeeming. The tracker is manual. Saving a SIP never adds units, and removing a holding only removes it from the tracker.
+
+The app values holdings at the latest available NAV and shows the price date for each fund. It shows overall gain or loss when every holding has a cost. If a price is missing or stale, it pauses the total and the allocation review.
+
+With a complete SIP mix, **My holdings** compares each category’s share of tracked value with its target. The Mutual Funds tab flags a review when a category differs by at least five percentage points or a fund exceeds the goal’s risk limit. The proposed next SIP directs new money toward underweight categories within the current budget. You decide whether to make any changes. The app never buys, sells or adjusts a SIP.
+
+#### Ask the advisor about mutual funds
+
+- “Which mutual funds have the lowest expense ratios?” and “Compare HDFC Liquid Fund and Axis Liquid Fund over 3 years” use the current catalogue without a risk profile. **Compare funds** opens the interactive chart.
+- “How should I split ₹5,000 across mutual funds?” uses your saved SIP, current risk profile and statement checks. The preview can reduce your saved amount and leaves your plan unchanged.
+- “Can I reach my goal with my current SIP?” projects the saved goal using the starting balance, return and annual SIP increase in **My plan**. This is an illustration, distinct from the historical simulation in “Backtest my SIP mix”.
+- “Review my mutual fund holdings” checks the latest tracked units and opens **My holdings** for details.
+
 ### 6. The chatbot
 Built as a **tool-calling loop**, not a document-search (RAG) system — because the data it needs to answer questions (your monthly income, your loan affordability, your risk profile) is structured numbers already sitting in our database, not unstructured text to search through. When you ask it something, it decides which existing deterministic function answers that, calls it for real, and then explains the result in plain language. It never computes a number itself.
 

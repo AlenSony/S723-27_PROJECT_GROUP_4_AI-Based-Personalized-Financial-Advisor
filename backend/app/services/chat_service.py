@@ -25,6 +25,7 @@ from app.ml.chat_response_schema import (
 from app.ml.intent_router import (
     classify_intent,
     classify_investment_intent,
+    is_fund_question,
     extract_slots,
     Intent,
     IntentResult,
@@ -37,6 +38,7 @@ from app.ml.intent_router import (
 from app.services.llm_gateway import call_llm_with_fallback, LLMGatewayError
 from app.services.chat_followups import get_followup_explanation, topic_followups
 from app.services.investment_chat import build_investment_chat_response
+from app.services.fund_chat import fund_reply
 from app.services.loan_chat import build_loan_chat_response, build_loan_options_attachment, parse_loan_request
 from app.services.market_research_chat import build_market_research_response
 from app.services.spending_chat import (
@@ -198,16 +200,6 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
     investment_intent = (
         None if monthly_spending_request or explanation or loan_request else classify_investment_intent(message)
     )
-    if (
-        not monthly_spending_request
-        and not explanation
-        and not loan_request
-        and investment_intent != Intent.MARKET_RESEARCH
-        and not os.environ.get("GROQ_API_KEY")
-    ):
-        # Graceful fallback if no API key
-        return _fallback_reply("LLM is currently unavailable (no API key).", conversation_id)
-
     preferred_model = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
     rate_limiter = get_chat_rate_limiter()
 
@@ -235,6 +227,24 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
         # Cap conversation history to prevent context explosion (system prompt + last 6 messages)
         if len(conv_messages) > 7:
             conv_messages = [conv_messages[0]] + conv_messages[-6:]
+
+    prior_assistant = next((m for m in reversed(conv_messages) if m.get("role") == "assistant"), {})
+    previous_funds = (prior_assistant.get("structured_response") or {}).get("fund_action")
+    fund_followup = (
+        previous_funds
+        and not re.search(r"\b(?:stocks?|shares?|etfs?)\b", request, re.I)
+        and re.search(r"\b(?:(?:compare|backtest|why|which of) (?:these|those|it|them)|"
+                      r"(?:split|distribute|allocate) .+ (?:among|across|between) (?:them|these))\b",
+                      request, re.I)
+    )
+    fund_request = not (monthly_spending_request or explanation or loan_request) and (
+        is_fund_question(request) or fund_followup
+    )
+    if fund_request and investment_intent is None:
+        investment_intent = Intent.MARKET_RESEARCH
+    if (not fund_request and not monthly_spending_request and not explanation and not loan_request
+            and investment_intent != Intent.MARKET_RESEARCH and not os.environ.get("GROQ_API_KEY")):
+        return _fallback_reply("LLM is currently unavailable (no API key).", conversation_id)
 
     # Save original length of history to know what to persist
     original_history_len = len(conv_messages)
@@ -360,7 +370,9 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
                 )
 
     market_reply = None
-    if investment_intent == Intent.MARKET_RESEARCH:
+    if fund_request:
+        market_reply = await fund_reply(request, user_id, investment_intent, previous_funds)
+    elif investment_intent == Intent.MARKET_RESEARCH:
         market_reply = await build_market_research_response(message)
     elif investment_intent == Intent.INVESTMENT_EDUCATION:
         clean_ephemeral = [
@@ -607,7 +619,11 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
         structured_response["loan_options"] = loan_options.model_dump()
     
     # The model's prompts are never promoted to clickable follow-up questions.
-    if monthly_reply is not None:
+    if fund_request:
+        chips = market_reply.get("follow_up_questions", [])
+        if market_reply.get("fund_action"):
+            structured_response["fund_action"] = market_reply["fund_action"]
+    elif monthly_reply is not None:
         chips = monthly_reply["follow_up_questions"]
     elif explanation:
         chips = []

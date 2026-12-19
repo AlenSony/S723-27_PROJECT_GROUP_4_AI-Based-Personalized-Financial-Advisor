@@ -181,7 +181,21 @@ The opening baseline is the last common published NAV before the first month. Ea
 
 The return chart tracks cumulative percentage change from the opening NAV. SIP gains subtract total contributions from final value. The [XIRR calculation](https://support.microsoft.com/en-us/excel/functions/xirr-function) uses dated contributions and one closing value on a 365-day basis. A combined portfolio uses combined cash flows. The route never sums independent alternatives into one portfolio.
 
-Run `python -m pytest tests/test_mutual_funds.py tests/test_fund_history.py` from the backend directory for offline checks.
+#### Holdings and allocation review
+
+All holdings routes use the authenticated account. MongoDB stores one entry per scheme in `fund_holdings`, keyed by account ID. The app does not import transactions, place orders or synchronize with a broker.
+
+- `POST /mutual-funds/holdings` accepts an absolute position such as `{"code":119110,"units":12.75,"cost":15000}`. Repeating the request replaces that scheme’s position. The optional cost covers the units still held.
+- `DELETE /mutual-funds/holdings/{code}` removes a tracked position.
+- `GET /mutual-funds/holdings` returns NAV dates, values, gains where cost is known, risk flags and category allocations. `GET /mutual-funds/recommendations` includes the summary field `holdings_status` using the same snapshot and plan.
+
+An empty tracker returns `empty`. Missing or stale market data returns `unpriced` and suppresses totals. A missing or incomplete plan, an unsuitable profile or insufficient cash flow pauses allocation suggestions. A complete mix returns `balanced` or `review`. Review starts at an absolute difference of five percentage points in any category or a scheme above the goal’s risk limit. This is an app setting. Each target shortfall is the positive difference between its share of the post-contribution portfolio and its current value. New money is divided proportionally across shortfalls and rounded to whole rupees by largest remainder. Below-minimum contributions stay unallocated. The review covers only manually tracked funds and runs on request.
+
+#### Advisor chat
+
+`fund_chat.py` answers catalogue, comparison and historical SIP queries directly from cached data. Personalized previews and monitoring share `fund_monitor.py` with the HTTP routes. A preview can shorten the horizon or lower the monthly amount. Goal projections use the saved starting amount, month-end contributions, annual return assumption and yearly contribution increase. The server attaches a typed `fund_action` to navigate to a comparison, SIP replay, plan or holdings screen. Follow-ups can reuse selected scheme codes from the last assistant reply in the same conversation. No LLM key is required for these flows.
+
+Run `python -m pytest tests/test_mutual_funds.py tests/test_fund_history.py tests/test_fund_monitor_chat.py` from the backend directory for offline checks.
 
 ## Setup & Execution
 

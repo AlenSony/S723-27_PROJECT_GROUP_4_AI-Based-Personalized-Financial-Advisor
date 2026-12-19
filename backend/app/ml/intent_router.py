@@ -185,6 +185,23 @@ MARKET_COMPARISON_LANGUAGE = re.compile(
 )
 _TICKER_QUESTION = re.compile(r"\b(?:buy|sell|hold|dividend|valuation|quote|price)\b")
 
+_FUND_TOPIC = re.compile(
+    r"\b(?:mutual funds?|mfs?|sips?|systematic investment plans?|expense ratios?|ters?|navs?|net asset value|"
+    r"(?:reach|meet|achieve) my retirement goal|"
+    r"fund (?:holdings?|portfolio|comparisons?|recommendations?|allocation|performance)|"
+    r"(?:liquid|overnight|money market|arbitrage|hybrid|flexi[ -]?cap|index|debt|equity) funds?|"
+    r"(?:compare|recommend|suggest|which|what|best|cheapest|top) (?:\d+ )?funds?|"
+    r"(?:axis|hdfc|uti|icici(?: prudential)?) (?:overnight|liquid|money market|arbitrage|"
+    r"conservative hybrid|nifty 50|flexi[ -]?cap)|amfi\s+\d{6}|"
+    r"rebalanc\w* (?:my |the )?(?:investment )?portfolio)\b"
+)
+
+
+def is_fund_question(text: str) -> bool:
+    lower = text.casefold()
+    return bool(_FUND_TOPIC.search(lower) and not re.search(
+        r"\b(?:emergency fund|provident fund|pf withdrawal|stocks?|shares?|etfs?)\b", lower))
+
 
 @lru_cache(maxsize=1)
 def _listed_company_pattern() -> re.Pattern:
@@ -201,7 +218,7 @@ def classify_investment_intent(text: str) -> Optional[Intent]:
     """Resolve market facts, education and advice before personal spending rules."""
     lower = text.casefold()
     has_subject = bool(
-        _INVESTMENT_SUBJECT.search(lower)
+        is_fund_question(lower) or _INVESTMENT_SUBJECT.search(lower)
         or (
             (_TICKER_QUESTION.search(lower) or MARKET_COMPARISON_LANGUAGE.search(lower))
             and _listed_company_pattern().search(lower)

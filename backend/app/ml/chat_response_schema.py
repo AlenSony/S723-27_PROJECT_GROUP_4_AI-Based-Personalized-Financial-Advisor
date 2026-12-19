@@ -41,10 +41,19 @@ class LoanOptionsAttachment(BaseModel):
     disclaimer: str = ""
 
 
+class FundAction(BaseModel):
+    kind: Literal["compare", "sip", "monitor", "plan"]
+    codes: list[int] = Field(default_factory=list, max_length=4)
+    months: Literal[12, 36, 60] = 36
+    monthly_sip: int = Field(default=5000, ge=1, le=100_000_000)
+    split: list[int] | None = Field(default=None, max_length=4)
+
+
 class ChatStructuredResponseModel(StructuredResponseModel):
     """API response, including attachments supplied by server-side workflows."""
 
     stock_comparison: Optional[StockComparisonAttachment] = None
+    fund_action: Optional[FundAction] = None
     loan_scenario: Optional[LoanScenarioAttachment] = None
     loan_options: Optional[LoanOptionsAttachment] = None
 

@@ -1,17 +1,14 @@
-"""Read-only, account-scoped SIP shortlist using the cached public snapshot."""
-import asyncio
-
+"""Account-scoped SIP shortlist, historical comparisons and manual holdings."""
 from fastapi import APIRouter, Depends, HTTPException, Response
 
-from app.api.routes.investment_plan import get_plan
 from app.core.security import get_current_user
 from app.db.mongo import get_database
-from app.db.monthly_summaries_repository import get_monthly_summaries
-from app.db.risk_profile_repository import get_current_risk_profile
 from app.models.user import UserOut
-from app.services.fund_data import SNAPSHOT, today_ist
+from app.services.fund_data import SCHEMES, SNAPSHOT, today_ist
 from app.services.fund_history import HistoryRequest, backtest, catalogue
-from app.services.fund_recommendations import recommend_funds
+from app.services.fund_monitor import (
+    Holding, account_monitor, recommendations_with_status, remove_holding, save_holding,
+)
 
 router = APIRouter(prefix="/mutual-funds", tags=["mutual-funds"])
 
@@ -19,13 +16,27 @@ router = APIRouter(prefix="/mutual-funds", tags=["mutual-funds"])
 @router.get("/recommendations")
 async def recommendations(response: Response, current_user: UserOut = Depends(get_current_user)):
     response.headers["Cache-Control"] = "private, no-store"
-    profile, summaries, saved, snapshot = await asyncio.gather(
-        get_current_risk_profile(current_user.id),
-        get_monthly_summaries(current_user.id),
-        get_plan(current_user),
-        get_database().fund_snapshots.find_one({"_id": SNAPSHOT}, {"series": 0}),
-    )
-    return recommend_funds(profile, summaries, saved.plan, snapshot, today_ist())
+    return await recommendations_with_status(current_user.id)
+
+
+@router.get("/holdings")
+async def holdings(response: Response, current_user: UserOut = Depends(get_current_user)):
+    response.headers["Cache-Control"] = "private, no-store"
+    return await account_monitor(current_user.id)
+
+
+@router.post("/holdings")
+async def update_holding(holding: Holding, current_user: UserOut = Depends(get_current_user)):
+    await save_holding(current_user.id, holding)
+    return {"saved": True}
+
+
+@router.delete("/holdings/{code}")
+async def delete_holding(code: int, current_user: UserOut = Depends(get_current_user)):
+    if code not in SCHEMES:
+        raise HTTPException(422, "Unknown fund code")
+    await remove_holding(current_user.id, code)
+    return {"removed": True}
 
 
 @router.get("/catalogue", dependencies=[Depends(get_current_user)])
