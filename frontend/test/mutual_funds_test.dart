@@ -22,6 +22,14 @@ FundPortfolio example({bool ready = true, String? holdingsStatus}) =>
       'remaining': 0,
       'profile': 'Conservative',
       'goal': 'Education',
+      if (ready)
+        'scenario': {
+          'goal_name': 'Education',
+          'months': 10,
+          'monthly_sip': 5000,
+          'annual_return_pct': 8,
+          'target_amount': 60000,
+        },
       'months': 10,
       'risk_limit': 'Low to Moderate',
       'coverage': 20,
@@ -85,6 +93,15 @@ Future<void> open(WidgetTester tester, Future<FundPortfolio> Function() load,
 }
 
 void main() {
+  testWidgets('opens a projection for the allocated mix', (tester) async {
+    await open(tester, () async => example());
+    await tester.tap(find.text('Explore SIP scenarios'));
+    await tester.pumpAndSettle();
+    expect(find.text('10 months · Recommended mix'), findsOneWidget);
+    expect(find.text('₹5,000'), findsOneWidget);
+    expect(find.text('8'), findsOneWidget);
+  });
+
   testWidgets('portfolio review is visible beside My holdings', (tester) async {
     await open(tester, () async => example(holdingsStatus: 'review'));
     expect(find.text('My holdings'), findsOneWidget);
@@ -120,6 +137,7 @@ void main() {
     await tester.tap(find.text('Try again'));
     await tester.pumpAndSettle();
     expect(find.text('Save a monthly SIP.'), findsOneWidget);
+    expect(find.text('Explore SIP scenarios'), findsNothing);
     expect(find.text('View on Groww'), findsNothing);
     await tester.tap(find.text('Edit in My plan'));
     await tester.pumpAndSettle();

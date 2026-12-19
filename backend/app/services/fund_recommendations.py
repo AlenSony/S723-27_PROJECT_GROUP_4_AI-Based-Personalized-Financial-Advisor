@@ -161,4 +161,12 @@ def recommend_funds(profile, summaries, plan, snapshot, today):
         return pause("unmatched", "No funds meet all the current checks for this budget and goal.")
     allocated = sum(f["monthly_amount"] for f in picks)
     response.update(funds=picks, allocated=allocated, remaining=budget - allocated)
+    # Keep the planner on the same goal and budget as this particular shortlist.
+    # Neither unallocated cash nor manually tracked units are new contributions.
+    response["scenario"] = {
+        "goal_name": plan.goal_name, "months": months, "monthly_sip": allocated,
+        "initial_amount": plan.initial_amount, "target_amount": plan.target_amount,
+        "annual_return_pct": plan.annual_return_pct,
+        "annual_income_growth_pct": plan.annual_income_growth_pct,
+    }
     return response

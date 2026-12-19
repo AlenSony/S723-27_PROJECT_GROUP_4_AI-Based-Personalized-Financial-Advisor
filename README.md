@@ -175,6 +175,16 @@ In **Investments → Mutual Funds**, select **Compare funds** to explore the cat
 
 Backtests use the current catalogue and historical prices. They exclude taxes, exit loads, order processing and subscription restrictions. They cannot predict future performance.
 
+#### Compare SIP scenarios and plan for inflation
+
+Select **Explore SIP scenarios** under **Investments → Mutual Funds** to project the allocated monthly SIP. The preview uses your saved goal, starting balance and annual contribution increase. It leaves out unallocated cash and manually tracked holdings. To try a different amount or duration before saving, use the same button in **My plan → Goal & SIP simulator**.
+
+Edit the lower, baseline and higher annual returns. The baseline starts at your plan’s rate. The other two start three percentage points either side, within the simulator’s −20% to 30% range. Annual inflation starts at 5%. These are editable examples. The simulator applies one assumed return to the whole mix in each scenario, independently of historical NAVs.
+
+Drag the chart slider to inspect any month. **Today’s rupees** displays the projected balance in current purchasing power. This display choice leaves the goal unchanged. Saved goals already use future rupees. Turn on **Goal is in today’s rupees** only when the amount you entered is a present-day cost. For example, a ₹1,00,000 cost today becomes a ₹1,10,250 target in two years at 5% annual inflation.
+
+Each outcome shows the ending value, purchasing power, shortfall or surplus and the starting monthly SIP needed for the goal. This is an estimate, and affordability must be checked separately. **Reset** restores the initial assumptions. Changes stay in the preview and never change your saved plan, risk profile or orders.
+
 #### Monitor holdings and review the next SIP
 
 Open **Investments → Mutual Funds → My holdings → Add holding**. Select a scheme, enter the units you currently own and optionally enter the total cost of those remaining units. Update the units after buying or redeeming. The tracker is manual. Saving a SIP never adds units, and removing a holding only removes it from the tracker.

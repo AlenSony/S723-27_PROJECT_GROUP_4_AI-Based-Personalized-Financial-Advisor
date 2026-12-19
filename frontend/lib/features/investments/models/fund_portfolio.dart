@@ -1,7 +1,12 @@
+import 'investment_plan.dart';
+
 class FundPortfolio {
   FundPortfolio.fromJson(Map<String, dynamic> json)
       : status = json['status'] as String,
         holdingsStatus = json['holdings_status'] as String?,
+        scenario = json['scenario'] == null
+            ? null
+            : InvestmentPlan.fromJson(json['scenario'] as Map<String, dynamic>),
         warnings = List<String>.from(json['warnings']),
         updated = json['updated'] as String?,
         profile = json['profile'] as String?,
@@ -17,6 +22,7 @@ class FundPortfolio {
             .map((f) => FundPick.fromJson(f as Map<String, dynamic>))
             .toList();
   final String status;
+  final InvestmentPlan? scenario;
   final String? updated, profile, goal, riskLimit, holdingsStatus;
   final int? months;
   final int budget, allocated, remaining, coverage, catalogue;

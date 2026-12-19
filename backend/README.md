@@ -166,6 +166,12 @@ The engine rounds down the available SIP to whole rupees and uses largest remain
 
 Scores use category percentile ranks with equal credit for ties. The general weights are 25% for monthly mean return relative to volatility, 20% for consistency over rolling one-year periods, 15% for three-year drawdown, 15% for cost, 10% for excess return versus the peer median portfolio, 5% for history and 10% for fund house diversification. Debt categories emphasize drawdown and fees. Index funds also score tracking consistency against the peer portfolio. The comparison uses 36 completed months. The disclosed scheme benchmark is shown for reference. The feed does not supply benchmark return series or holdings overlap in this workflow, so peer performance and fund house diversity are proxies. Scores and historical returns cannot predict future performance.
 
+#### Goal scenario inputs
+
+A ready recommendation includes a `scenario` object with the goal name, horizon in months, starting amount, target, assumed annual return, annual contribution increase and allocated monthly SIP. The server uses the same plan and affordability checks as the fund shortlist. It leaves unallocated portions out of the projection and omits the object when recommendations are paused.
+
+Flutter uses the existing month-end SIP calculation for each return scenario. It discounts the balance at month `m` by dividing by `(1 + inflation)^(m / 12)`, with inflation as a decimal. A target entered as a present-day cost is multiplied by the same factor at the end of the horizon. A saved future target is used unchanged. Adjustments are local and require no additional API calls.
+
 #### Historical comparison and SIP replay
 
 Both research routes require authentication and work independently of the account’s risk profile and saved plan. They read only the shared snapshot. The daily download includes 45 extra days to cover the opening month-end of a five-year comparison.

@@ -8,6 +8,7 @@ import '../models/fund_portfolio.dart';
 import '../providers/fund_provider.dart';
 import '../screens/fund_history_screen.dart';
 import '../screens/fund_holdings_screen.dart';
+import '../screens/sip_scenarios_screen.dart';
 import '../utils/groww_fund_links.dart';
 import '../utils/groww_stock_links.dart';
 import 'investment_ui.dart';
@@ -132,6 +133,17 @@ class MutualFundsView extends ConsumerWidget {
                     ],
                     const SizedBox(height: 12),
                     Wrap(spacing: 8, runSpacing: 8, children: [
+                      if (plan.status == 'ready' &&
+                          plan.scenario != null &&
+                          plan.allocated > 0)
+                        FilledButton.tonalIcon(
+                            onPressed: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                    builder: (_) => SipScenariosScreen(
+                                        plan: plan.scenario!,
+                                        fromFunds: true))),
+                            icon: const Icon(Icons.insights),
+                            label: const Text('Explore SIP scenarios')),
                       if (plan.status == 'profile')
                         FilledButton.tonal(
                             onPressed: () =>

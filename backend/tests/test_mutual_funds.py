@@ -139,6 +139,7 @@ def test_horizon_withdrawal_and_affordability_caps():
     plan = PlanPreferences(months=48, monthly_sip=5000, monthly_budget=4200)
     result = recommend_funds(profile, MONTHS, plan, snapshot(), TODAY)
     assert result["profile"] == "Moderate" and result["allocated"] == 3100
+    assert result["scenario"]["monthly_sip"] == 3100
     profile.update(goals=[dict(horizon_years=10, may_need_early_withdrawal=True)])
     result = recommend_funds(profile, MONTHS, PLAN, snapshot(), TODAY)
     assert result["profile"] == "Conservative"
@@ -152,6 +153,7 @@ def test_never_reassign_unavailable_or_over_risk_portion():
             fund["risk"] = "Very High"
     result = recommend_funds(dict(final_category="Conservative"), MONTHS, PLAN, data, TODAY)
     assert result["allocated"] == 2000 and result["remaining"] == 3000
+    assert result["scenario"]["monthly_sip"] == 2000
     assert all(f["category"] == "Liquid" for f in result["funds"])
     assert result["warnings"]
 
@@ -184,6 +186,7 @@ def test_blocked_profiles(profile, months, plan, status):
         profile["final_category"] = "Moderate"
     result = recommend_funds(profile, months, plan, snapshot(), TODAY)
     assert result["status"] == status and result["funds"] == [] and result["budget"] == 0
+    assert "scenario" not in result
 
 
 def test_no_stale_recommendations():
@@ -212,4 +215,9 @@ def test_private_route_uses_authenticated_plan(client, auth_headers, monkeypatch
     response = client.get(path, headers=auth_headers)
     assert response.headers["cache-control"] == "private, no-store"
     assert response.json()["allocated"] == 5000
+    assert response.json()["scenario"] == {
+        "goal_name": "Education", "monthly_sip": 5000, "months": 120,
+        "annual_return_pct": 0, "annual_income_growth_pct": 0,
+        "target_amount": None, "initial_amount": 0,
+    }
     assert "series" not in response.json()
