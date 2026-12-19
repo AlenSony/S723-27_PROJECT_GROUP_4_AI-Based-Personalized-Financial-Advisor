@@ -4,10 +4,11 @@ import math
 import re
 
 from app.ml.chat_response_schema import FundAction, get_minimal_safe_structure
-from app.ml.intent_router import Intent, MARKET_COMPARISON_LANGUAGE
+from app.ml.intent_router import Intent, MARKET_COMPARISON_LANGUAGE, is_sip_scenario
 from app.services.fund_data import SCHEMES, SNAPSHOT, today_ist
 from app.services.fund_history import HistoryRequest, backtest, catalogue
 from app.services.fund_monitor import account_mix, account_monitor, latest_snapshot
+from app.services.sip_scenario_chat import SCENARIOS, scenario_reply
 from app.db.mongo import get_database
 
 log = logging.getLogger(__name__)
@@ -134,7 +135,7 @@ async def _personal(text, user_id, amount, years):
                    "These are scenario assumptions. Future increases require an affordability check.")
         if "retire" in text and "retire" not in plan.goal_name.casefold():
             message = "There is no saved retirement goal. This estimate uses your current plan. " + message
-        return _reply(message, FundAction(kind="plan"), [PLAN, BACKTEST])
+        return _reply(message, FundAction(kind="plan"), [SCENARIOS, PLAN, BACKTEST])
     lines = [f"{mix['profile']} mix · {_cash(mix['allocated'])} per month · {mix['months']} months"]
     if amount and amount > mix["budget"]:
         lines.append(f"The requested {_cash(amount)} exceeds your saved SIP or available budget. This preview uses the lower limit.")
@@ -148,7 +149,7 @@ async def _personal(text, user_id, amount, years):
     lines.append(f"Snapshot {mix['updated']}. Your saved plan is unchanged.")
     return _reply("\n".join(lines), FundAction(kind="sip", codes=[f["code"] for f in mix["funds"]],
                   monthly_sip=mix["allocated"], split=[f["monthly_amount"] for f in mix["funds"]]),
-                  [COMPARE, TRACK, FEES] if len(mix["funds"]) > 1 else [TRACK, FEES])
+                  [COMPARE, SCENARIOS, TRACK] if len(mix["funds"]) > 1 else [SCENARIOS, TRACK, FEES])
 
 
 async def _research(text, previous, amount, years):
@@ -231,6 +232,9 @@ async def _backtest(codes, sip, years, split=None):
 async def fund_reply(message, user_id, intent, previous=None):
     text = message.casefold().strip()
     try:
+        scenario_context = previous and (previous.get("kind") == "scenario" or previous.get("split"))
+        if is_sip_scenario(text, followup=bool(scenario_context)):
+            return _reply(*await scenario_reply(text, user_id, previous))
         if re.search(r"\b(?:rebalance|rebalancing|holdings?|drift|(?<!for )my (?:mutual fund |fund )?portfolio|"
                      r"my mutual funds? performing|value of my mutual funds?)\b", text):
             return await _monitor_reply(user_id)

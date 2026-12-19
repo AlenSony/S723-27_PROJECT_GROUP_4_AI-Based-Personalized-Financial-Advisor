@@ -10,6 +10,8 @@ import 'package:frontend/features/investments/providers/fund_holdings_provider.d
 import 'package:frontend/features/investments/providers/investment_plan_provider.dart';
 import 'package:frontend/features/investments/screens/fund_history_screen.dart';
 import 'package:frontend/features/investments/screens/fund_holdings_screen.dart';
+import 'package:frontend/features/investments/screens/sip_scenarios_screen.dart';
+import 'package:frontend/features/investments/widgets/sip_scenarios_chart.dart';
 import 'package:frontend/features/risk_profile/providers/risk_profile_provider.dart';
 import 'support/investment_plan_fixtures.dart';
 import 'fund_history_test.dart' show sample, history;
@@ -104,6 +106,86 @@ Future<void> _page(WidgetTester tester, _Api api, Widget home,
 }
 
 void main() {
+  testWidgets(
+      'chat chart and editor reuse the exact scenario from conversation history',
+      (tester) async {
+    final message = ChatMessage.fromJson({
+      'role': 'assistant',
+      'content': 'Illustrative SIP outcomes',
+      'structured_response': {
+        'fund_action': {
+          'kind': 'scenario',
+          'months': 18,
+          'monthly_sip': 5000,
+          'from_funds': false,
+          'goal_name': 'Goal',
+          'initial_amount': 10000,
+          'annual_income_growth_pct': 10,
+          'inflation_pct': 6,
+          'rates': [-4, 0, 8],
+          'target_amount': 120000,
+          'target_is_today': true,
+        }
+      }
+    });
+    await _page(
+        tester,
+        _Api(),
+        Scaffold(
+            body: SingleChildScrollView(child: ChatBubble(message: message))),
+        width: 370);
+    final chart = find.byType(SipScenariosChart);
+    final original = tester.widget<SipScenariosChart>(chart).scenarios;
+    expect(original.paths[1].futureValue, 103000);
+    expect(original.futureTarget, greaterThan(120000));
+    await tester.tap(find.text('Today’s rupees'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('6.0% annual inflation'), findsOneWidget);
+    await tester.tap(find.byType(Slider));
+    await tester.pumpAndSettle();
+    expect(find.text('Month 9 of 18'), findsOneWidget);
+    await tester.ensureVisible(find.text('Adjust assumptions'));
+    await tester.tap(find.text('Adjust assumptions'));
+    await tester.pumpAndSettle();
+    final screen =
+        tester.widget<SipScenariosScreen>(find.byType(SipScenariosScreen));
+    expect(screen.plan.monthlySip, 5000);
+    expect(screen.plan.months, 18);
+    expect(screen.initialScenarios!.rates, [-4, 0, 8]);
+    await tester.enterText(find.widgetWithText(TextField, 'Inflation'), '9');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reset'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(chart, 200,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pumpAndSettle();
+    final restored = tester.widget<SipScenariosChart>(chart).scenarios;
+    expect(restored.futureTarget, original.futureTarget);
+    expect(restored.rates, original.rates);
+    expect(restored.inflation, 6);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Month 9 of 18'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('invalid stored scenario leaves the reply readable',
+      (tester) async {
+    final msg = ChatMessage.fromJson({
+      'role': 'assistant',
+      'content': 'Saved reply',
+      'structured_response': {
+        'fund_action': {
+          'kind': 'scenario',
+          'rates': [1, 2]
+        }
+      }
+    });
+    await _page(tester, _Api(), Scaffold(body: ChatBubble(message: msg)));
+    expect(find.byType(SipScenariosChart), findsNothing);
+    expect(find.text('Saved reply', findRichText: true), findsOneWidget);
+  });
+
   testWidgets('add, edit and confirm removal of fractional units',
       (tester) async {
     final api = _Api();

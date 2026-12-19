@@ -7,6 +7,7 @@ import pytest
 
 from app.ml.intent_router import is_fund_question
 from app.services import chat_service, fund_chat, fund_monitor
+from app.services.sip_scenario_chat import _parse
 from app.services.fund_monitor import monitor
 from app.services.fund_recommendations import recommend_funds
 from test_mutual_funds import TODAY, MONTHS, PLAN, snapshot, history
@@ -189,6 +190,91 @@ def test_unexpected_validation_errors_are_private(monkeypatch):
     monkeypatch.setattr(fund_chat, "latest_snapshot", AsyncMock(side_effect=ValueError("private data")))
     result = asyncio.run(fund_chat.fund_reply("Compare mutual funds", "id", None))
     assert "private data" not in str(result)
+
+
+def test_chat_projection_with_followups_is_independent_of_profile(client, auth_headers, environment):
+    first = send(client, auth_headers, "Project a ₹5,000 monthly SIP for 18 months at -4%, 0%, 8% returns "
+                 "with 5% inflation, 10% annual step-up and a starting balance of ₹10,000.")
+    conversation = first["conversation_id"]
+    action = first["structured_response"]["fund_action"]
+    assert action["kind"] == "scenario" and action["from_funds"] is False
+    assert action["rates"] == [-4, 0, 8] and action["monthly_sip"] == 5000
+    assert action["annual_income_growth_pct"] == 10 and action["initial_amount"] == 10000
+    assert "₹103,000 future value" in first["reply"]
+    assert f"₹{103000 / 1.05**1.5:,.2f}" in first["reply"]
+    goal = send(client, auth_headers, "Set a goal of ₹1.2 lakh in today's rupees", conversation)
+    assert goal["structured_response"]["fund_action"]["target_amount"] == 120000
+    assert "starting SIP needed" in goal["reply"] and "shortfall" in goal["reply"]
+    changed = send(client, auth_headers, "What if inflation is 6%?", conversation)
+    assert changed["structured_response"]["fund_action"] == {
+        **action, "target_amount": 120000, "target_is_today": True, "inflation_pct": 6}
+    assert f"{120000 * 1.06**1.5:,.2f}" in changed["reply"]
+    restored = client.get("/chat/conversations/" + conversation, headers=auth_headers).json()["messages"][-1]
+    assert restored["structured_response"]["fund_action"] == changed["structured_response"]["fund_action"]
+    for question in changed["structured_response"]["follow_up_questions"]:
+        result = send(client, auth_headers, question, conversation)
+        assert result["structured_response"]["fund_action"]["kind"] == "scenario"
+    updated = result["structured_response"]["fund_action"]
+    assert updated["annual_income_growth_pct"] == 5 and updated["inflation_pct"] == 4
+    assert updated["rates"] == action["rates"] and not updated["target_is_today"]
+    environment.assert_not_awaited()
+    chat_service.call_llm_with_fallback.assert_not_called()
+
+
+def test_scenario_uses_current_allocated_sip_and_rechecks_profile(client, auth_headers, environment):
+    payload = dict(PLAN.model_dump(), target_amount=800000, annual_return_pct=8, monthly_budget=4000)
+    assert client.post("/investment-plan", headers=auth_headers, json=payload).is_success
+    result = send(client, auth_headers, "Show inflation-adjusted scenarios for my current SIP at 6% inflation")
+    a = result["structured_response"]["fund_action"]
+    assert a["from_funds"] and a["months"] == 120 and a["monthly_sip"] == 4000
+    assert a["target_amount"] == 800000 and not a["target_is_today"]
+    assert a["rates"] == [5, 8, 11] and a["inflation_pct"] == 6
+    assert "₹800,000 in future rupees" in result["reply"]
+    display = send(client, auth_headers, "Show the value in today's rupees", result["conversation_id"])
+    assert display["structured_response"]["fund_action"] == a
+    adjusted = send(client, auth_headers, "Treat the goal as today’s cost", result["conversation_id"])
+    assert f"{800000 * 1.06**10:,.2f}" in adjusted["reply"]
+    assert client.get("/investment-plan", headers=auth_headers).json()["plan"]["monthly_sip"] == 5000
+    environment.return_value = dict(final_category="Aggressive", confidence="low")
+    paused = send(client, auth_headers, "What if inflation rises to 7%?", result["conversation_id"])
+    assert paused["structured_response"]["fund_action"]["kind"] == "plan"
+    assert "paused" in paused["reply"] and "800,000" not in paused["reply"]
+
+
+def test_standalone_goal_and_invalid_assumptions(client, auth_headers, environment):
+    reply = send(client, auth_headers, "What SIP would meet a ₹1 crore goal in today's money "
+                 "in 20 years at 10% returns and 6% inflation?")
+    action = reply["structured_response"]["fund_action"]
+    assert action["target_amount"] == 10000000 and action["target_is_today"]
+    assert action["rates"] == [7, 10, 13] and action["months"] == 240
+    assert "baseline return" in reply["reply"]
+    for text in ("Project a ₹5000 monthly SIP for 51 years", "Project a ₹5000 SIP at 40% inflation for 2 years",
+                 "Project a ₹5000 SIP for 2 years at 12%, 8% and 10%"):
+        assert send(client, auth_headers, text)["structured_response"]["fund_action"]["kind"] == "plan"
+    environment.assert_not_awaited()
+
+
+def test_followup_uses_previous_allocated_amount_not_saved_maximum(client, auth_headers, environment):
+    assert client.post("/investment-plan", headers=auth_headers, json=PLAN.model_dump()).is_success
+    mix = send(client, auth_headers, "Split ₹3000 across mutual funds")
+    preview = send(client, auth_headers, "What if inflation were 7%?", mix["conversation_id"])
+    action = preview["structured_response"]["fund_action"]
+    assert action["monthly_sip"] == 3000 and action["inflation_pct"] == 7
+    assert action["rates"] == [-3, 0, 3] and action["from_funds"]
+    replay = send(client, auth_headers, "Backtest my SIP mix for 1 year", mix["conversation_id"])
+    assert replay["structured_response"]["fund_action"]["kind"] == "sip"
+
+
+def test_documented_scenario_sequence_keeps_rates_and_inflation_separate():
+    inputs = {}
+    for turn in ("Project a ₹5,000 monthly SIP for 20 years at 8%, 10% and 12% annual returns with 6% inflation.",
+                 "Set a goal of ₹25 lakh in today’s rupees.",
+                 "What if I step up the SIP by 5% annually?",
+                 "What if inflation falls to 4%?"):
+        inputs.update(_parse(turn.casefold()))
+    assert inputs == {"monthly_sip": 5000, "months": 240, "rates": [8, 10, 12],
+                      "inflation_pct": 4, "annual_income_growth_pct": 5,
+                      "target_amount": 2500000, "target_is_today": True}
 
 
 @pytest.mark.parametrize(("text", "expected"), [

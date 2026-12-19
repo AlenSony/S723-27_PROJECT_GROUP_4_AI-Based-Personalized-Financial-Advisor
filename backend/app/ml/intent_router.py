@@ -197,9 +197,37 @@ _FUND_TOPIC = re.compile(
 )
 
 
+def is_sip_scenario(text: str, *, followup: bool = False) -> bool:
+    lower = text.casefold()
+    if re.search(r"\b(?:backtest\w*|historical|replay|last \d+ years?|previous \d+ years?|\d+ years? ago|"
+                 r"stocks?|shares?|etfs?|loans?|emi|expenses?|holdings?|rebalance|"
+                 r"recommend(?:ations?)?|suggest\w*|fixed deposit|provident fund|emergency fund)\b", lower):
+        return False
+    projection = re.search(
+        r"\b(?:scenarios?|project(?:ion|ions|ed)?|simulate|simulation|inflation|purchasing power|"
+        r"today[’']?s (?:rupees|money|prices|terms|value|cost)|optimistic|pessimistic|"
+        r"future value|step[ -]?up|how much (?:will|would)|corpus|worth in|grow to|"
+        r"(?:sip|monthly investment) (?:needed|required)|adjust\w* for inflation)\b", lower)
+    horizon = re.search(r"\d+\s*[- ]?(?:years?|yrs?|months?)\b", lower)
+    amount = re.search(r"(?:₹|rs\.?|inr)\s*\d|\d\s*(?:k |lakh |crore )?(?:monthly|per month|/month|sip)", lower)
+    topic = re.search(r"\b(?:sips?|systematic investment plan|mutual funds?|goals?|retirement|"
+                      r"invest(?:ing)?|monthly investment|corpus)\b", lower)
+    if topic and (projection or ("%" in lower and (horizon or "sip" in lower))):
+        return True
+    if re.search(r"\b(?:show|compare|explore) (?:my )?(?:return |investment )?scenarios\b", lower):
+        return True
+    if horizon and amount and (projection or re.search(r"\b(?:invest\w*|sip)\b", lower)):
+        return True
+    return bool(followup and (
+        projection or re.search(r"\b(?:target|baseline|annual return|yearly increase|future rupees|"
+                                r"today[’']?s money|monthly sip|flat sip|starting balance)\b", lower)
+        or (re.search(r"\b(?:what if|try|assume|change|use|make it|instead|how about|increase|set)\b", lower)
+            and (amount or horizon or "%" in lower))))
+
+
 def is_fund_question(text: str) -> bool:
     lower = text.casefold()
-    return bool(_FUND_TOPIC.search(lower) and not re.search(
+    return is_sip_scenario(lower) or bool(_FUND_TOPIC.search(lower) and not re.search(
         r"\b(?:emergency fund|provident fund|pf withdrawal|stocks?|shares?|etfs?)\b", lower))
 
 

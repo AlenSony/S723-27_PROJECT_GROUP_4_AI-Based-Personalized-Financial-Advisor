@@ -201,6 +201,10 @@ An empty tracker returns `empty`. Missing or stale market data returns `unpriced
 
 `fund_chat.py` answers catalogue, comparison and historical SIP queries directly from cached data. Personalized previews and monitoring share `fund_monitor.py` with the HTTP routes. A preview can shorten the horizon or lower the monthly amount. Goal projections use the saved starting amount, month-end contributions, annual return assumption and yearly contribution increase. The server attaches a typed `fund_action` to navigate to a comparison, SIP replay, plan or holdings screen. Follow-ups can reuse selected scheme codes from the last assistant reply in the same conversation. No LLM key is required for these flows.
 
+`sip_scenario_chat.py` handles projected SIP returns and inflation-adjusted goals. The `scenario` variant of `fund_action` stores the monthly amount, duration, starting balance, annual step-up, three return assumptions, inflation, target and target basis. Flutter rebuilds the chart from these inputs and restores them in the simulator. The server computes the text summary from the same month-end timing and annual step-up rules. Historical backtests continue to use the separate `sip` action and NAV data.
+
+Standalone examples require a duration and either a monthly SIP or a target. Personalized prompts recheck the caller’s allocation via `account_mix`. Follow-ups read the previous assistant action from the authenticated conversation and cannot raise the personalized amount above the current allocation. Changing the purchasing-power display leaves the target basis unchanged. These requests never persist investment plan edits.
+
 Run `python -m pytest tests/test_mutual_funds.py tests/test_fund_history.py tests/test_fund_monitor_chat.py` from the backend directory for offline checks.
 
 ## Setup & Execution

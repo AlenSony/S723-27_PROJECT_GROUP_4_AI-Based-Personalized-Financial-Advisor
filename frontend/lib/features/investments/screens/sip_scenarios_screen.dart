@@ -11,9 +11,13 @@ String _number(double n) => n.toString().replaceFirst(RegExp(r'\.0$'), '');
 /// A local illustration. Inputs never change the recommendation or saved plan.
 class SipScenariosScreen extends StatefulWidget {
   const SipScenariosScreen(
-      {super.key, required this.plan, this.fromFunds = false});
+      {super.key,
+      required this.plan,
+      this.fromFunds = false,
+      this.initialScenarios});
   final InvestmentPlan plan;
   final bool fromFunds;
+  final SipScenarios? initialScenarios;
 
   @override
   State<SipScenariosScreen> createState() => _SipScenariosState();
@@ -33,12 +37,13 @@ class _SipScenariosState extends State<SipScenariosScreen> {
   void _defaults() {
     final plan = widget.plan;
     _reset++;
-    _targetIsToday = false;
+    final initial = widget.initialScenarios;
+    _targetIsToday = initial?.targetIsToday ?? false;
     for (var i = 0; i < 3; i++) {
-      final rate = plan.annualReturnPct + (i - 1) * 3;
+      final rate = initial?.rates[i] ?? plan.annualReturnPct + (i - 1) * 3;
       _fields[i].text = _number(rate.clamp(-20.0, 30.0).toDouble());
     }
-    _fields[3].text = '5';
+    _fields[3].text = _number(initial?.inflation ?? 5);
     _fields[4].text =
         plan.targetAmount == null ? '' : _number(plan.targetAmount!);
   }
@@ -120,7 +125,7 @@ class _SipScenariosState extends State<SipScenariosScreen> {
                     children: [
                       InvestmentHeading(name,
                           subtitle:
-                              '${plan.months} months · ${widget.fromFunds ? "Recommended mix" : "My plan preview"}'),
+                              '${plan.months} months · ${widget.initialScenarios != null ? "Chat preview" : widget.fromFunds ? "Recommended mix" : "My plan preview"}'),
                       const SizedBox(height: 16),
                       Wrap(spacing: 24, runSpacing: 12, children: [
                         InvestmentMetric(
@@ -131,7 +136,7 @@ class _SipScenariosState extends State<SipScenariosScreen> {
                             '${_number(plan.annualIncomeGrowthPct)}%'),
                       ]),
                       const SizedBox(height: 12),
-                      if (widget.fromFunds)
+                      if (widget.fromFunds && widget.initialScenarios == null)
                         const Text(
                             'Only the allocated SIP and your plan’s starting balance are included. Tracked holdings and unallocated cash are excluded.'),
                       const Text(

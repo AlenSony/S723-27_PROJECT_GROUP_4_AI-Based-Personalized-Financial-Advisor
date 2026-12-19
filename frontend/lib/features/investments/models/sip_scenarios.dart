@@ -9,7 +9,7 @@ class SipScenarios {
     required this.rates,
     required this.inflation,
     required double? target,
-    required bool targetIsToday,
+    required this.targetIsToday,
   }) {
     if (rates.length != 3 ||
         rates[0] > rates[1] ||
@@ -44,6 +44,7 @@ class SipScenarios {
 
   final List<double> rates;
   final double inflation;
+  final bool targetIsToday;
   late final List<SipProjection> paths;
   late final List<List<double>> todayValues;
   double? get futureTarget => paths.first.futureTarget;

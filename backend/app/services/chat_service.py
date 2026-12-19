@@ -26,6 +26,7 @@ from app.ml.intent_router import (
     classify_intent,
     classify_investment_intent,
     is_fund_question,
+    is_sip_scenario,
     extract_slots,
     Intent,
     IntentResult,
@@ -238,7 +239,9 @@ async def _handle_chat_message(user_id, message, conversation_id, context) -> di
                       request, re.I)
     )
     fund_request = not (monthly_spending_request or explanation or loan_request) and (
-        is_fund_question(request) or fund_followup
+        is_fund_question(request) or fund_followup or (
+            previous_funds and (previous_funds.get("kind") == "scenario" or previous_funds.get("split"))
+            and is_sip_scenario(request, followup=True))
     )
     if fund_request and investment_intent is None:
         investment_intent = Intent.MARKET_RESEARCH

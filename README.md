@@ -200,6 +200,19 @@ With a complete SIP mix, **My holdings** compares each category’s share of tra
 - “Can I reach my goal with my current SIP?” projects the saved goal using the starting balance, return and annual SIP increase in **My plan**. This is an illustration, distinct from the historical simulation in “Backtest my SIP mix”.
 - “Review my mutual fund holdings” checks the latest tracked units and opens **My holdings** for details.
 
+#### Explore SIP projections in chat
+
+Ask “Show return scenarios for my SIP at 6% inflation” to use the currently allocated amount and saved goal. The advisor checks your profile, available budget and eligible fund mix again on each personalized turn. For a standalone illustration, supply a monthly amount and duration. You can try this sequence in one chat.
+
+1. “Project a ₹5,000 monthly SIP for 20 years at 8%, 10% and 12% annual returns with 6% inflation.”
+2. “Set a goal of ₹25 lakh in today’s rupees.”
+3. “What if I step up the SIP by 5% annually?”
+4. “What if inflation falls to 4%?”
+
+The reply includes three outcomes and an interactive monthly chart. Switch between **Future rupees** and **Today’s rupees** to inspect purchasing power. **Adjust assumptions** opens the simulator with the same inputs. Changes there stay local. Send a follow-up to get a new result in the conversation.
+
+Saved targets are already in future rupees. To adjust the target itself, explicitly describe it as a cost in today’s money. If you give a target and duration without a monthly amount in a standalone example, the chart uses the estimated SIP needed at the baseline return. Standalone examples start at an illustrative 8% baseline, 5% inflation and no annual SIP increase unless specified. One return rate sets the baseline, with lower and higher rates three percentage points away within the simulator limits. No example updates your saved plan or places orders.
+
 ### 6. The chatbot
 Built as a **tool-calling loop**, not a document-search (RAG) system — because the data it needs to answer questions (your monthly income, your loan affordability, your risk profile) is structured numbers already sitting in our database, not unstructured text to search through. When you ask it something, it decides which existing deterministic function answers that, calls it for real, and then explains the result in plain language. It never computes a number itself.
 
