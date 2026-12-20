@@ -59,6 +59,8 @@ from app.ml.payee_temporal_profile import (
 )
 from app.ml.transfer_resolution import resolve_unmatched_transactions
 from app.ml.parser import parse_statement
+from app.ml.parser.amount_normalizer import parse_balance, parse_date
+from app.ml.loan_tracking import paise
 from app.ml.parser.exceptions import DecryptionError
 from app.ml.payee_cache import PayeeLLMCache
 from app.ml.rules import RULES
@@ -178,6 +180,7 @@ class UploadResponse(BaseModel):
 class StatusResponse(BaseModel):
     status: Literal["processing", "done", "failed"]
     error: Optional[str] = None
+    loan_matching: dict[str, int] | None = None
 
 
 class TransactionOut(BaseModel):
@@ -300,6 +303,12 @@ def _process_statement(
                 {
                     "date": str(row["transaction_date"]),
                     "description": str(row["description"]),
+                    "raw_narration": row["raw_narration"],
+                    "bank_transaction_id": row["bank_transaction_id"],
+                    "bank_reference": row["bank_reference"],
+                    "transfer_reference": row["transfer_reference"],
+                    "loan_reference": row["loan_reference"],
+                    "reversal_of": row["reversal_of"],
                     "amount": amount,
                     "category": str(row["category"]),
                     "is_expense": is_expense,
@@ -317,6 +326,9 @@ def _process_statement(
 
         # ── Step D: Upsert Transactions to MongoDB ────────────────────────────
         upsert_res = _run_async(upsert_transactions(user_id, job_id, transactions))
+
+        from app.services.loan_match_service import match_statement
+        matching = _run_async(match_statement(user_id, account_id, job_id))
 
         # ── Step E: Trigger Recomputations ────────────────────────────────────
         has_transfers = any(t.get("category") == "Transfer" for t in transactions)
@@ -341,7 +353,9 @@ def _process_statement(
             "status": "done",
             "date_range": {"start": min_date, "end": max_date} if min_date else None,
             "statement_period_end": max_date,
-            "closing_balance": df.attrs.get("closing_balance"),
+            "loan_matching": matching,
+            "account_id": account_id,
+            **_balance_evidence(df),
             "transaction_count": len(transactions),
             "new_transaction_count": upsert_res["new_count"],
             "duplicate_count": upsert_res["duplicate_count"]
@@ -362,6 +376,43 @@ def _process_statement(
             pass  # File may already be gone; safe to ignore.
 
 
+def _balance_evidence(df: pd.DataFrame) -> dict:
+    """Retain dated bank observations separately from calculated cash flows."""
+    evidence = {
+        "opening_balance": df.attrs.get("opening_balance"),
+        "closing_balance": df.attrs.get("closing_balance"),
+        "incomplete": bool(df.attrs.get("incomplete")),
+    }
+    dates = df["transaction_date"]
+    if not dates.map(parse_date).all():
+        return {"incomplete": True, "opening_balance": None, "closing_balance": None}
+    if dates.is_monotonic_decreasing and not dates.is_monotonic_increasing:
+        df = df.iloc[::-1]
+    if df.empty or not df["transaction_date"].is_monotonic_increasing:
+        return evidence
+    for key, index in (("opening_balance", 0), ("closing_balance", -1)):
+        if key in df:
+            evidence[key] = parse_balance(df[key].iloc[index])
+    if "balance" in df:
+        # A post-transaction balance is a daily close only at the last posting.
+        # Reject ambiguous ordering within a day instead of treating a blank as 0.
+        daily = {}
+        for when, group in df.groupby("transaction_date", sort=False):
+            previous = None
+            for row in group.itertuples():
+                balance = parse_balance(row.balance)
+                if balance is None or (previous is not None and
+                        paise(balance) != previous + paise(row.credit_amount) - paise(row.debit_amount)):
+                    break
+                previous = paise(balance)
+            else:
+                daily[when] = previous / 100
+        evidence["daily_closing_balances"] = daily
+        if evidence["closing_balance"] is None:
+            evidence["closing_balance"] = daily.get(df["transaction_date"].iloc[-1])
+    return evidence
+
+
 def _parse_file(
     job_id: str,
     tmp_path: str,
@@ -372,6 +423,10 @@ def _parse_file(
     if file_extension == ".pdf":
         try:
             df = parse_statement(tmp_path, password=password or None)
+            references = df.attrs.pop("bank_references", None)
+            if references:
+                for key in ("bank_transaction_id", "reference"):
+                    df[key] = [item[key] for item in references]
         except DecryptionError:
             logger.warning("job_id=%s DecryptionError (bad password or corrupt PDF)", job_id)
             _fail_job(
@@ -397,7 +452,8 @@ def _parse_file(
 
     else:  # .csv
         try:
-            df = pd.read_csv(tmp_path)
+            # Numeric parsing would drop leading zeroes on bank identifiers.
+            df = pd.read_csv(tmp_path, dtype=str, keep_default_na=False)
         except Exception as exc:
             logger.warning("job_id=%s CSV read failed: %s", job_id, exc)
             _fail_job(job_id, "We couldn't parse this CSV file. Please check the file format and try again.")
@@ -419,6 +475,23 @@ def _parse_file(
     df["credit_amount"] = pd.to_numeric(df["credit_amount"], errors="coerce").fillna(0.0)
     df["description"] = df["description"].fillna("").astype(str)
     df["transaction_date"] = df["transaction_date"].fillna("").astype(str)
+    if file_extension == ".csv":
+        df["transaction_date"] = df["transaction_date"].map(lambda value: parse_date(value) or value)
+
+    # Capture bank evidence before categorisation can remove reference numbers.
+    for field, aliases in {
+        "raw_narration": ("raw_narration", "narration", "description"),
+        "bank_transaction_id": ("bank_transaction_id", "txn_id", "transaction_id", "utr"),
+        "bank_reference": ("bank_reference", "reference", "ref_no"),
+        "transfer_reference": ("transfer_reference", "utr"),
+        "loan_reference": ("loan_reference", "loan_account_number"),
+        "reversal_of": ("reversal_of", "original_transaction_id", "refund_of"),
+    }.items():
+        values = pd.Series("", index=df.index, dtype="str")
+        for key in aliases:
+            if key in df:
+                values = values.where(values != "", df[key].fillna("").astype(str).str.strip())
+        df[field] = values
 
     if "payee_id" not in df.columns:
         df["payee_id"] = ""
@@ -853,7 +926,7 @@ async def get_status(
     if job is None:
         raise HTTPException(status_code=404, detail=f"Job '{job_id}' not found.")
 
-    return StatusResponse(status=job["status"], error=job["error"])
+    return StatusResponse(status=job["status"], error=job["error"], loan_matching=job.get("loan_matching"))
 
 
 @router.get(

@@ -60,6 +60,9 @@ RULES = [
     (r"^(?:c(?:a)?sh\s*dep(?:osit)?\b|cdm(?:\d+|\b)|atm\s+cash\s+dep(?:osit)?\b)", CASH_DEPOSIT_CATEGORY, "Cash Deposit", "non_discretionary"),
     (r"\b(atm[\s\-]?wdl|atm[\s\-]?cash|cash\s*withdrawal)\b", "ATM & Cash Withdrawal", "Unclassified Cash", "discretionary"),
 
+    (r"\b(?:advance tax|self assessment tax|income tax (?:payment|challan)|tax challan)\b", "Income Tax", "Essential", "non_discretionary"),
+    # A SIP collected via NACH is still an investment, not an EMI.
+    (r"\b(?:sip|mutual fund)\b", "Investments", "Savings", "non_discretionary"),
     # --- Income (checked early so "salary" narration text doesn't get
     # swallowed by an unrelated merchant-name coincidence) ---
     (r"\b(salary|payroll|stipend)\b", "Salary/Income", "Income", "non_discretionary"),
@@ -223,4 +226,4 @@ def get_trust_tier(source: str, confidence: float) -> str:
         return TRUST_TIER_TOTALS_ONLY
 
 # Identifies the version of rules logic for future schema recategorizations
-RULES_VERSION = "1.8.0"
+RULES_VERSION = "1.9.0"

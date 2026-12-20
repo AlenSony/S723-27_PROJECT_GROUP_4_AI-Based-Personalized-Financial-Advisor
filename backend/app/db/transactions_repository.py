@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from pymongo import UpdateOne
+from pymongo.errors import BulkWriteError
 from bson import ObjectId
 
 from app.db.mongo import get_database
@@ -48,6 +49,11 @@ async def upsert_transactions(
             "user_id": user_id,
             "date": txn.get("date", ""),
             "description": txn.get("description", ""),
+            "raw_narration": txn.get("raw_narration") or txn.get("description", ""),
+            "bank_transaction_id": txn.get("bank_transaction_id", ""),
+            "bank_reference": txn.get("bank_reference", ""),
+            "loan_reference": txn.get("loan_reference", ""),
+            "reversal_of": txn.get("reversal_of", ""),
             "transfer_reference": txn.get("transfer_reference"),
             "amount": float(txn.get("amount", 0.0)),
             "is_expense": bool(txn.get("is_expense", True)),
@@ -83,7 +89,8 @@ async def upsert_transactions(
                     "first_seen_at": {"$ifNull": ["$first_seen_at", now]},
                     # Narrations/account aliases beginning with '$' are data,
                     # not aggregation field references.
-                    **{key: {"$literal": value} for key, value in base_data.items()},
+                    **{key: {"$ifNull": ["$" + key, {"$literal": value}]}
+                       for key, value in base_data.items()},
                 }
             },
             {
@@ -157,7 +164,19 @@ async def upsert_transactions(
         )
         
     try:
-        result = await db.transactions.bulk_write(operations, ordered=False)
+        try:
+            result = await db.transactions.bulk_write(operations, ordered=False)
+            new_count = result.upserted_count
+        except BulkWriteError as exc:
+            # Concurrent overlapping imports can race on the first upsert.
+            errors = exc.details.get("writeErrors", [])
+            if (not errors or exc.details.get("writeConcernErrors")
+                    or any(error["code"] != 11000 for error in errors)):
+                raise
+            retry = await db.transactions.bulk_write(
+                [operations[error["index"]] for error in errors], ordered=False
+            )
+            new_count = exc.details["nUpserted"] + retry.upserted_count
         from app.services.transaction_review_service import reconcile_transfers
         await reconcile_transfers(user_id)
     finally:
@@ -165,7 +184,6 @@ async def upsert_transactions(
         await invalidate_spending_analysis(user_id)
     
     # upserted_count: completely new docs inserted
-    new_count = result.upserted_count
     # duplicate count is the total transactions we tried to upsert minus the ones that were actually inserted
     duplicate_count = len(enriched_transactions) - new_count
 

@@ -41,6 +41,16 @@ _PAREN_AMOUNT = re.compile(r"^\s*\(\s*([\d,. ]+)\s*\)\s*$")
 _SIGN_PREFIX = re.compile(r"^\s*([+-])")
 
 
+def parse_balance(raw: str) -> float | None:
+    """Preserve negative and zero bank balances without inventing missing ones."""
+    text = str(raw).strip()
+    numeric = _DR_CR_PATTERN.sub("", _CURRENCY_PATTERN.sub("", text)).strip()
+    if not re.fullmatch(r"(?:[+-]?[\d,]+(?:\.\d+)?|\([\d,]+(?:\.\d+)?\))", numeric):
+        return None
+    debit, credit = split_debit_credit(text)
+    return credit - debit
+
+
 def normalize_amount(raw: str) -> float:
     """Parse an Indian-format amount string into a clean float.
 

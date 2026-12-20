@@ -12,6 +12,8 @@ import '../features/dashboard/screens/dashboard_screen.dart';
 import '../features/dashboard/screens/cashflow_detail_screen.dart';
 import '../features/financial_summary/screens/financial_summary_screen.dart';
 import '../features/loan_based_recommendation_agent/screens/loans_screen.dart';
+import '../features/loan_based_recommendation_agent/screens/repayment_screens.dart';
+import '../features/loan_based_recommendation_agent/screens/payment_review_screen.dart';
 import '../features/investments/screens/analysis_screen.dart';
 import '../features/investments/screens/investment_recommendations_screen.dart';
 import '../features/investments/screens/ticker_comparison_screen.dart';
@@ -122,7 +124,24 @@ final routerProvider = Provider<GoRouter>((ref) {
             GoRoute(
                 path: '/loans',
                 name: 'loans',
-                builder: (context, state) => const LoansScreen()),
+                builder: (context, state) => const LoansScreen(),
+                routes: [
+                  GoRoute(
+                    path: 'mine',
+                    builder: (context, state) => const MyLoansScreen(),
+                    routes: [
+                      GoRoute(
+                        path: ':loanId',
+                        builder: (context, state) => RepaymentScheduleScreen(
+                            loanId: state.pathParameters['loanId']!),
+                      ),
+                    ],
+                  ),
+                  GoRoute(
+                    path: 'review',
+                    builder: (context, state) => const PaymentReviewScreen(),
+                  ),
+                ]),
           ]),
           StatefulShellBranch(routes: [
             GoRoute(

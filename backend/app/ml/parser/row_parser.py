@@ -13,7 +13,7 @@ import re
 import logging
 
 from .column_mapper import ColumnMap
-from .amount_normalizer import normalize_amount, split_debit_credit, parse_date
+from .amount_normalizer import normalize_amount, split_debit_credit, parse_balance, parse_date
 from .payee_extractor import extract_payee_id
 
 logger = logging.getLogger(__name__)
@@ -115,17 +115,12 @@ def parse_rows(
             balance_type = balance_match.group(1).lower()
             # Try to find the balance amount in the row
             bal_col = column_map.get("balance")
-            bal_amount = 0.0
-            if bal_col >= 0:
-                bal_amount = normalize_amount(_get_cell(row, bal_col))
-
-            # If no balance column, try to find any number in the row
-            if bal_amount == 0.0:
-                for cell in row:
-                    amt = normalize_amount(str(cell) if cell else "")
-                    if amt > 0:
-                        bal_amount = amt
-                        break
+            bal_amount = parse_balance(_get_cell(row, bal_col))
+            if bal_amount is None and bal_col < 0:
+                values = [v for cell in row if (v := parse_balance(cell)) is not None]
+                bal_amount = values[0] if len(values) == 1 else None
+            if bal_amount is None:
+                continue
 
             if "opening" in balance_type or "brought" in balance_type:
                 balance_info["opening_balance"] = bal_amount
@@ -194,9 +189,11 @@ def parse_rows(
             "transaction_date": transaction_date,
             "value_date": parse_date(value_date_str),
             "description": re.sub(r"\s+", " ", description_str).strip(),
+            "reference": _get_cell(row, column_map.get("reference")),
+            "bank_transaction_id": _get_cell(row, column_map.get("bank_transaction_id")),
             "debit_amount": debit_amount,
             "credit_amount": credit_amount,
-            "balance": normalize_amount(balance_str),
+            "balance": parse_balance(balance_str),
             "payee_id": extract_payee_id(description_str),
             "source_bank": bank_name,
             "source_page": page_num,

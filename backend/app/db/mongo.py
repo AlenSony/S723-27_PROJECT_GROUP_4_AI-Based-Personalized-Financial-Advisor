@@ -127,6 +127,17 @@ async def connect_to_mongo() -> None:
     await _database.loan_schemes.create_index([("min_credit_score", 1)])
     await _database.loan_schemes.create_index([("min_income_monthly", 1)])
 
+    await _database.user_loans.create_index([("user_id", 1), ("loan_id", 1)])
+    await _database.loan_matches.create_index([("user_id", 1), ("status", 1)])
+    await _database.loan_payments.create_index(
+        [("user_id", 1), ("loan_id", 1), ("month_number", 1)]
+    )
+    # A debit can fund only one instalment, even across concurrent requests.
+    await _database.loan_payments.create_index(
+        [("user_id", 1), ("active_transaction_ids", 1)], unique=True,
+        partialFilterExpression={"active_transaction_ids": {"$exists": True}},
+    )
+
     logger.info("MongoDB connected; indexes ensured on collections.")
 
 

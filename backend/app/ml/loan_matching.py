@@ -79,9 +79,6 @@ def match_banks(
         
     return matched_banks[:top_n]
 
-from app.rag.embed_store import LocalEmbedStore
-from app.rag.loan_retriever import LoanRetriever
-
 # Global singleton for retrieval to avoid reloading the model on every call
 _embed_store = None
 _loan_retriever = None
@@ -89,6 +86,9 @@ _loan_retriever = None
 def get_retriever():
     global _embed_store, _loan_retriever
     if _embed_store is None:
+        from app.rag.embed_store import LocalEmbedStore
+        from app.rag.loan_retriever import LoanRetriever
+
         _embed_store = LocalEmbedStore()
         _loan_retriever = LoanRetriever(_embed_store)
     return _loan_retriever

@@ -353,24 +353,14 @@ class ProfileScreen extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 24),
+          const StatementAccountField(),
+          const SizedBox(height: 16),
           const DropZone(),
-          Consumer(
-              builder: (context, ref, _) => TextFormField(
-                    initialValue:
-                        ref.read(statementUploadProvider.notifier).accountLabel,
-                    decoration: const InputDecoration(
-                        labelText: 'Account label',
-                        helperText:
-                            'Use the same label for every statement of this account. Use different labels for different accounts you own.'),
-                    onChanged: (value) => ref
-                        .read(statementUploadProvider.notifier)
-                        .accountLabel = value,
-                  )),
           const SizedBox(height: 24),
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(
+              const Icon(
                 Icons.shield_outlined,
                 size: 16,
                 color: AppColors.textMuted,

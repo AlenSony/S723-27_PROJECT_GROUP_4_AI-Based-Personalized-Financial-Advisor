@@ -98,17 +98,16 @@ def compute_emi(
     if principal <= 0 or tenure_months <= 0:
         return 0.0
 
+    return round(unrounded_emi(principal, annual_interest_rate, tenure_months), 2)
+
+
+def unrounded_emi(principal, annual_interest_rate, tenure_months):
+    """Shared formula for float estimates and Decimal repayment schedules."""
     if annual_interest_rate == 0:
-        return round(principal / tenure_months, 2)
-
-    r = annual_interest_rate / 12.0 / 100.0  # monthly rate
-    n = tenure_months
-
-    numerator = principal * r * ((1 + r) ** n)
-    denominator = ((1 + r) ** n) - 1
-
-    emi = numerator / denominator
-    return round(emi, 2)
+        return principal / tenure_months
+    r = annual_interest_rate / 12 / 100
+    factor = (1 + r) ** tenure_months
+    return principal * r * factor / (factor - 1)
 
 
 def estimate_emis(principal: float, tenure_months: int, annual_rate: float,

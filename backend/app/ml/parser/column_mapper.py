@@ -87,6 +87,10 @@ _COLUMN_SYNONYMS: dict[str, str] = {
     "reference": "reference",
     "reference no": "reference",
     "instrument id": "reference",
+    "transaction id": "bank_transaction_id",
+    "txn id": "bank_transaction_id",
+    "utr": "bank_transaction_id",
+    "utr no": "bank_transaction_id",
     # Dr/Cr indicator column (for single-amount statements)
     "dr/cr": "dr_cr",
     "dr / cr": "dr_cr",

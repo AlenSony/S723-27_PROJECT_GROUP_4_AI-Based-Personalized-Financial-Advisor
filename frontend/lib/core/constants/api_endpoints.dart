@@ -22,6 +22,10 @@ class ApiEndpoints {
   // ── Loan Recommendation ─────────────────────────────────────────────────
   static const String loanAssess = '/loan-recommendation/assess';
   static const String loanCapacity = '/loan-recommendation/capacity';
+  static const loans = '/loans';
+  static const loanMatches = '$loans/matches';
+  static String loanMatch(String id) => '$loanMatches/${Uri.encodeComponent(id)}';
+  static String loanSchedule(String id) => '$loans/${Uri.encodeComponent(id)}/schedule';
 
   // ── Chat ────────────────────────────────────────────────────────────────
   static const String chatMessages = '/chat/messages';

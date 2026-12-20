@@ -38,6 +38,15 @@ class ApiClient {
     }
   }
 
+  Future<List<Map<String, dynamic>>> getList(String path) async {
+    try {
+      final response = await _dio.get<List<dynamic>>(path);
+      return (response.data ?? const []).cast<Map<String, dynamic>>();
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
   /// POST request with JSON body. Returns the decoded response body.
   Future<Map<String, dynamic>> post(String path,
       {Map<String, dynamic>? data, Duration? receiveTimeout}) async {

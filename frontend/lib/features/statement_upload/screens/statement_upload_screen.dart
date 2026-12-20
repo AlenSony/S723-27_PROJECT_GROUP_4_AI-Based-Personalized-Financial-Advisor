@@ -119,7 +119,9 @@ class _IdleBody extends StatelessWidget {
 
               const SizedBox(height: 32),
 
-              const DropZone(), // Assuming this widget already looks okay or will be updated similarly
+              const StatementAccountField(),
+              const SizedBox(height: 16),
+              const DropZone(),
 
               const SizedBox(height: 32),
 
@@ -127,20 +129,22 @@ class _IdleBody extends StatelessWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(
+                  const Icon(
                     Icons.shield_outlined,
                     size: 16,
                     color: AppColors.textMuted,
                   ),
                   const SizedBox(width: 8),
-                  Text(
+                  Flexible(
+                      child: Text(
                     'Bank-grade encrypted • In-memory processing • Never shared',
+                    textAlign: TextAlign.center,
                     style: textTheme.bodySmall?.copyWith(
                       color: AppColors.textMuted,
                       fontWeight: FontWeight.w500,
                       fontSize: 12,
                     ),
-                  ),
+                  )),
                 ],
               ),
             ],

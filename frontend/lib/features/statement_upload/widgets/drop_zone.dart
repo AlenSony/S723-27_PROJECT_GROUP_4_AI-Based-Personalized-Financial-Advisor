@@ -8,7 +8,37 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/widgets/dashed_border_painter.dart';
+import '../../auth/providers/auth_provider.dart';
 import '../providers/statement_upload_provider.dart';
+
+// Profile can stay mounted behind the upload route in the navigation shell.
+// Keep both fields in sync with the alias sent by the shared upload notifier.
+final _accountController = Provider.autoDispose<TextEditingController>((ref) {
+  ref.watch(authSessionTokenProvider);
+  final upload = ref.watch(statementUploadProvider.notifier);
+  final controller = TextEditingController(text: upload.accountLabel);
+  ref.onDispose(controller.dispose);
+  return controller;
+});
+
+class StatementAccountField extends ConsumerWidget {
+  const StatementAccountField({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => TextField(
+        controller: ref.watch(_accountController),
+        maxLength: 128,
+        decoration: const InputDecoration(
+          labelText: 'Account label',
+          helperText: 'Reuse this account’s label for every statement and its '
+              'loans. Leave blank for the default account.',
+          helperMaxLines: 3,
+          counterText: '',
+        ),
+        onChanged: (value) =>
+            ref.read(statementUploadProvider.notifier).accountLabel = value,
+      );
+}
 
 class DropZone extends ConsumerStatefulWidget {
   const DropZone({super.key});

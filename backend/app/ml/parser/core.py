@@ -184,12 +184,16 @@ class StatementParser:
             if col not in df.columns:
                 df[col] = "" if col in ("value_date", "payee_id") else 0.0
 
+        # Preserve optional bank evidence without changing the public column order.
+        df.attrs["bank_references"] = df.reindex(
+            columns=["reference", "bank_transaction_id"], fill_value=""
+        ).to_dict("records")
         df = df[OUTPUT_COLUMNS]
 
         # Ensure proper types
         df["debit_amount"] = pd.to_numeric(df["debit_amount"], errors="coerce").fillna(0.0)
         df["credit_amount"] = pd.to_numeric(df["credit_amount"], errors="coerce").fillna(0.0)
-        df["balance"] = pd.to_numeric(df["balance"], errors="coerce").fillna(0.0)
+        df["balance"] = pd.to_numeric(df["balance"], errors="coerce")
         df["source_page"] = pd.to_numeric(df["source_page"], errors="coerce").fillna(0).astype(int)
         df["extraction_confidence"] = pd.to_numeric(
             df["extraction_confidence"], errors="coerce"
@@ -200,7 +204,9 @@ class StatementParser:
             df[col] = df[col].fillna("")
 
         # Attach metadata to the DataFrame so callers can use it
+        df.attrs["opening_balance"] = getattr(self, "_first_opening_balance", None)
         df.attrs["closing_balance"] = getattr(self, "_final_closing_balance", None)
+        df.attrs["incomplete"] = bool(self._pages_skipped or self._pages_failed_reconciliation)
         df.attrs["statement_period_end"] = getattr(self, "_final_period_end", None)
 
         logger.info(
@@ -338,8 +344,10 @@ class StatementParser:
             if not passed:
                 self._pages_failed_reconciliation.append(page.page_index + 1)
         
-        # Continuously update the final closing balance. The last table block's closing balance will be the final one.
-        if closing is not None:
+        # Never promote an intermediate page balance to a statement boundary.
+        if not self._pages_processed and not hasattr(self, "_first_opening_balance"):
+            self._first_opening_balance = opening
+        if transactions or closing is not None:
             self._final_closing_balance = closing
             
         # Update statement_period_end based on transaction dates in this block

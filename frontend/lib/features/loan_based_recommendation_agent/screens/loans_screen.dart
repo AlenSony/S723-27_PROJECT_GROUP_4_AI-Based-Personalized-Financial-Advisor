@@ -32,7 +32,19 @@ class _LoansScreenState extends ConsumerState<LoansScreen> {
     return SectionFrame(
       title: 'Loans',
       eyebrow: 'Borrow with clarity',
-      description: 'Compare products. Understand what fits your finances.',
+      description: 'Compare products and track your repayments.',
+      actions: [
+        FilledButton.icon(
+          onPressed: () => context.push('/loans/mine'),
+          icon: const Icon(Icons.account_balance_wallet_outlined),
+          label: const Text('My Loans'),
+        ),
+        OutlinedButton.icon(
+          onPressed: () => context.push('/loans/review'),
+          icon: const Icon(Icons.fact_check_outlined),
+          label: const Text('Payments to Review'),
+        ),
+      ],
       child: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
         child: Column(

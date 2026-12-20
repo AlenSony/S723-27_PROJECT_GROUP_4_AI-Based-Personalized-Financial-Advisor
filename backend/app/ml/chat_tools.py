@@ -19,6 +19,54 @@ from app.agents.loan_based_recommendation_agent.loan_recommendation import _extr
 
 logger = logging.getLogger(__name__)
 
+
+async def register_loan(user_id: str, conversation_id: str | None = None, **terms) -> dict:
+    """Internal confirmation flow. Keep writes out of the LLM tool registry."""
+    from bson import ObjectId
+    from pydantic import ValidationError
+    from app.db.mongo import get_database
+    from app.services.loan_repayments import LoanCreate, create_tracked_loan
+
+    try:
+        data = LoanCreate.model_validate(terms)
+    except ValidationError as exc:
+        missing = [e["loc"][0] for e in exc.errors() if e["type"] == "missing"]
+        if missing:
+            return {"status": "missing_fields", "missing": missing}
+        return {"status": "invalid_parameters"}
+    if not conversation_id:
+        return {"status": "conversation_required"}
+
+    conversations = get_database().chat_conversations
+    owner = {"_id": conversation_id, "user_id": ObjectId(user_id)}
+    action = {"tool": "register_loan", "params": data.model_dump(mode="json")}
+    # Only a repeat of the same terms in this owner's conversation can
+    # consume the pending action. Concurrent confirmations cannot reuse it.
+    result = await conversations.update_one(
+        {**owner, "pending_action": action}, {"$unset": {"pending_action": ""}}
+    )
+    if not result.matched_count:
+        pending = await conversations.update_one(owner, {"$set": {"pending_action": action}})
+        return {"status": "pending_confirmation" if pending.matched_count else "conversation_not_found"}
+    created = await create_tracked_loan(user_id, data)
+    return {"status": "success", "loan_id": created["loan"]["loan_id"]}
+
+
+async def get_loan_status(user_id: str, loan_identifier: str) -> dict:
+    from app.db.mongo import get_database
+    from app.ml.loan_tracking import get_loan_progress_summary
+
+    loans = await get_database().user_loans.find(
+        {"user_id": user_id, "$or": [{"loan_id": loan_identifier}, {"bank_name": loan_identifier}]},
+        {"_id": 0},
+    ).to_list(length=None)
+    if not loans:
+        return {"insufficient_data": True}
+    if len(loans) > 1:
+        return {"status": "disambiguation_required", "matches": loans}
+    return {"loan": loans[0], "progress": await get_loan_progress_summary(loans[0]["loan_id"], user_id)}
+
+
 def strip_user_id_from_schema(schema: dict) -> dict:
     """
     Structurally enforce that `user_id` is never exposed to the LLM

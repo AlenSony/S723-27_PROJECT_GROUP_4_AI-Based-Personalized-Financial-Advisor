@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from collections import defaultdict
 
 
@@ -39,11 +40,31 @@ def assign_transaction_ids(
     occurrences: dict[str, int] = defaultdict(int)
     for txn in transactions:
         account = account_id if account_id is not None else (txn.get("account_id") or "")
+        bank_id = str(txn.get("bank_transaction_id") or "").strip()
+        if bank_id:
+            # A bank identifier is scoped by account and direction (a return
+            # can quote the same ID as the debit). Never accept a MongoDB key.
+            identity = [str(user_id), account, bool(txn.get("is_expense", True)), bank_id]
+            digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+            txn.update(account_id=account, identity_version=2, occurrence_index=0,
+                       transaction_id="v2:bank:" + digest)
+            continue
+        text = str(txn.get("normalized_text") or txn.get("description") or "")
+        # References often disappear during cleaning. Distinguish these rows
+        # even if overlapping exports order them differently.
+        raw = txn.get("raw_narration") or txn.get("description") or ""
+        if re.search(r"\b(?:emi|loan|nach|ecs|lan)\b", raw, re.I) or (
+            txn.get("raw_narration") and raw != txn.get("description")
+        ):
+            text = raw
+        if txn.get("bank_reference") or txn.get("loan_reference") or txn.get("reversal_of"):
+            text = json.dumps([text, txn.get("bank_reference"), txn.get("loan_reference"),
+                               txn.get("reversal_of")])
         fields = dict(
             date=str(txn.get("date", txn.get("transaction_date", ""))),
             amount=float(txn.get("amount", 0.0)),
             payee_id=txn.get("payee_id") or None,
-            normalized_text=str(txn.get("normalized_text") or txn.get("description") or ""),
+            normalized_text=text,
             user_id=str(user_id),
             is_expense=bool(txn.get("is_expense", True)),
             account_id=account,
