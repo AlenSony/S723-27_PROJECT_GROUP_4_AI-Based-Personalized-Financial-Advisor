@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -53,6 +54,64 @@ Future<void> reveal(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
+  testWidgets('saves a retirement SIP and schedules its chosen reminder day',
+      (tester) async {
+    const channel = MethodChannel('financial_advisor/sip_reminder');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final reminderDays = <int?>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'update');
+      reminderDays.add(call.arguments['day'] as int?);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final repository = MemoryPlanRepository();
+    await openPlan(tester, repository);
+
+    final example = find.text('Try ₹5,000 on ₹50,000 income');
+    await reveal(tester, example);
+    await tester.tap(example);
+    await tester.pumpAndSettle();
+    final name = find.widgetWithText(TextFormField, 'Scenario name');
+    await reveal(tester, name);
+    await tester.enterText(name, 'Retirement savings');
+    await tester.pumpAndSettle();
+    expect(find.text('10%'), findsWidgets);
+    expect(find.textContaining('5,250'), findsWidgets);
+
+    final reminder =
+        find.widgetWithText(SwitchListTile, 'Monthly mutual fund reminder');
+    await reveal(tester, reminder);
+    await tester.tap(reminder);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.byKey(const ValueKey('goal-reminder-day')), '15');
+    await reveal(tester, find.text('Save my plan'));
+    await tester.tap(find.text('Save my plan'));
+    await tester.pumpAndSettle();
+    expect(repository.saved!.goalName, 'Retirement savings');
+    expect(repository.saved!.monthlyIncome, 50000);
+    expect(repository.saved!.monthlySip, 5000);
+    expect(repository.saved!.annualIncomeGrowthPct, 5);
+    expect(repository.saved!.reminderDay, 15);
+    expect(reminderDays, [15]);
+    expect(find.text('Monthly reminder scheduled on this device.'),
+        findsOneWidget);
+
+    await reveal(tester, reminder);
+    await tester.tap(reminder);
+    await tester.pumpAndSettle();
+    await reveal(tester, find.text('Save my plan'));
+    await tester.tap(find.text('Save my plan'));
+    await tester.pumpAndSettle();
+    expect(repository.saved!.reminderDay, isNull);
+    expect(reminderDays, [15, null]);
+  },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.iOS,
+      }));
+
   testWidgets('budget, goals, simulation and persistence work together',
       (tester) async {
     final repository = MemoryPlanRepository();

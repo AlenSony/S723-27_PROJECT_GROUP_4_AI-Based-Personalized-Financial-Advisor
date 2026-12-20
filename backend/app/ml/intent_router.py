@@ -13,6 +13,7 @@ back to the LLM-based tool-calling loop.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 import logging
 from datetime import date
 from typing import Optional, List, Dict, Any
@@ -32,6 +33,8 @@ class Intent(str, Enum):
     AVERAGE_SPEND = "average_spend"
     LOAN_AFFORDABILITY = "loan_affordability"
     INVESTMENT_RECOMMENDATIONS = "investment_recommendations"
+    MARKET_RESEARCH = "market_research"
+    INVESTMENT_EDUCATION = "investment_education"
     UNKNOWN = "unknown"
 
 
@@ -148,13 +151,120 @@ _LOAN_PATTERNS = [
     ]
 ]
 
-_INVESTMENT_PATTERNS = [re.compile(p, re.IGNORECASE) for p in [
-    r"\b(?:recommend|suggest|show|find|which|what|compare)\b.*\b(?:stocks?|shares?|equities|etfs?|investments?|portfolio)\b",
-    r"\b(?:stocks?|shares?|etfs?|investments?|portfolio)\b.*\b(?:recommendations?|picks?|suited|suitable|invest|allocate|allocation)\b",
-    r"\b(?:how|where|should|can)\b.*\binvest\b",
-    r"\b(?:invest|allocate)\b.*\b(?:surplus|savings|money|portfolio)\b",
-    r"\b(?:is|should|recommend|analyse|analyze)\b.*\b[A-Z][A-Z0-9&-]*\.(?:NS|BO)\b",
-]]
+_INVESTMENT_SUBJECT = re.compile(
+    r"\b(?:stocks?|shares?|equities|etfs?|mutual funds?|invest(?:ments?|ing)?|"
+    r"portfolios?|sips?|asset allocation|nifty(?:\s*50)?|sensex|nse|bse)\b"
+    r"|\b[a-z][a-z0-9&-]*\.(?:ns|bo)\b"
+)
+_INVESTMENT_ADVICE = re.compile(
+    r"\b(?:recommend(?:ations?|ed)?|stock picks?|suitable|suited|"
+    r"for my (?:portfolio|goals?)|(?:good|best|right) for me|"
+    r"my risk (?:profile|tolerance)|"
+    r"based on my (?:income|savings|budget|finances)|"
+    r"(?:should|could|can) (?:i|we) (?:buy|sell|hold|invest|allocate|pick)|"
+    r"(?:where|what) (?:can|do|should) (?:i|we) invest|"
+    r"(?:stocks?|shares?|etfs?|funds?) to (?:buy|sell|invest in)|"
+    r"is .* (?:a good buy|a good investment|worth buying|worth investing in))\b"
+)
+_ALLOCATION_ADVICE = re.compile(
+    r"\b(?:how (?:should|can) i allocate|allocate my)\b.*"
+    r"\b(?:surplus|savings|money|portfolio)\b"
+)
+_INVESTMENT_EDUCATION = re.compile(
+    r"^\s*(?:what (?:is|are)|what does|how (?:do|does|to|can)|"
+    r"define|explain|teach me|what'?s the difference)\b"
+)
+_MARKET_DATA_LANGUAGE = re.compile(
+    r"\b(?:price|quotes?|gainers?|losers?|highest|lowest|top|best|worst|"
+    r"performed|perform(?:ance|ing)|profitable|profitability|market cap|"
+    r"net profit|profit margins?|earnings|dividend yield|returns?|opportunity score|"
+    r"trading|volume|today|right now)\b"
+)
+MARKET_COMPARISON_LANGUAGE = re.compile(
+    r"\b(?:compar(?:e|ing|ison)|vs|versus|side[- ]by[- ]side|stack up against)\b"
+)
+_TICKER_QUESTION = re.compile(r"\b(?:buy|sell|hold|dividend|valuation|quote|price)\b")
+
+_FUND_TOPIC = re.compile(
+    r"\b(?:mutual funds?|mfs?|sips?|systematic investment plans?|expense ratios?|ters?|navs?|net asset value|"
+    r"(?:reach|meet|achieve) my retirement goal|"
+    r"fund (?:holdings?|portfolio|comparisons?|recommendations?|allocation|performance)|"
+    r"(?:liquid|overnight|money market|arbitrage|hybrid|flexi[ -]?cap|index|debt|equity) funds?|"
+    r"(?:compare|recommend|suggest|which|what|best|cheapest|top) (?:\d+ )?funds?|"
+    r"(?:axis|hdfc|uti|icici(?: prudential)?) (?:overnight|liquid|money market|arbitrage|"
+    r"conservative hybrid|nifty 50|flexi[ -]?cap)|amfi\s+\d{6}|"
+    r"rebalanc\w* (?:my |the )?(?:investment )?portfolio)\b"
+)
+
+
+def is_sip_scenario(text: str, *, followup: bool = False) -> bool:
+    lower = text.casefold()
+    if re.search(r"\b(?:backtest\w*|historical|replay|last \d+ years?|previous \d+ years?|\d+ years? ago|"
+                 r"stocks?|shares?|etfs?|loans?|emi|expenses?|holdings?|rebalance|"
+                 r"recommend(?:ations?)?|suggest\w*|fixed deposit|provident fund|emergency fund)\b", lower):
+        return False
+    projection = re.search(
+        r"\b(?:scenarios?|project(?:ion|ions|ed)?|simulate|simulation|inflation|purchasing power|"
+        r"today[’']?s (?:rupees|money|prices|terms|value|cost)|optimistic|pessimistic|"
+        r"future value|step[ -]?up|how much (?:will|would)|corpus|worth in|grow to|"
+        r"(?:sip|monthly investment) (?:needed|required)|adjust\w* for inflation)\b", lower)
+    horizon = re.search(r"\d+\s*[- ]?(?:years?|yrs?|months?)\b", lower)
+    amount = re.search(r"(?:₹|rs\.?|inr)\s*\d|\d\s*(?:k |lakh |crore )?(?:monthly|per month|/month|sip)", lower)
+    topic = re.search(r"\b(?:sips?|systematic investment plan|mutual funds?|goals?|retirement|"
+                      r"invest(?:ing)?|monthly investment|corpus)\b", lower)
+    if topic and (projection or ("%" in lower and (horizon or "sip" in lower))):
+        return True
+    if re.search(r"\b(?:show|compare|explore) (?:my )?(?:return |investment )?scenarios\b", lower):
+        return True
+    if horizon and amount and (projection or re.search(r"\b(?:invest\w*|sip)\b", lower)):
+        return True
+    return bool(followup and (
+        projection or re.search(r"\b(?:target|baseline|annual return|yearly increase|future rupees|"
+                                r"today[’']?s money|monthly sip|flat sip|starting balance)\b", lower)
+        or (re.search(r"\b(?:what if|try|assume|change|use|make it|instead|how about|increase|set)\b", lower)
+            and (amount or horizon or "%" in lower))))
+
+
+def is_fund_question(text: str) -> bool:
+    lower = text.casefold()
+    return is_sip_scenario(lower) or bool(_FUND_TOPIC.search(lower) and not re.search(
+        r"\b(?:emergency fund|provident fund|pf withdrawal|stocks?|shares?|etfs?)\b", lower))
+
+
+@lru_cache(maxsize=1)
+def _listed_company_pattern() -> re.Pattern:
+    from app.services.investment_analysis_service import get_universe_metadata
+
+    names = set()
+    for symbol, metadata in get_universe_metadata().items():
+        names.add(symbol.split(".")[0].casefold())
+        names.add(re.sub(r"\s+(?:ltd\.?|limited)$", "", metadata["name"].casefold()))
+    return re.compile(r"(?<![\w&.-])(?:" + "|".join(map(re.escape, sorted(names))) + r")(?![\w&.-])")
+
+
+def classify_investment_intent(text: str) -> Optional[Intent]:
+    """Resolve market facts, education and advice before personal spending rules."""
+    lower = text.casefold()
+    has_subject = bool(
+        is_fund_question(lower) or _INVESTMENT_SUBJECT.search(lower)
+        or (
+            (_TICKER_QUESTION.search(lower) or MARKET_COMPARISON_LANGUAGE.search(lower))
+            and _listed_company_pattern().search(lower)
+        )
+    )
+    if _ALLOCATION_ADVICE.search(lower) or (
+        _INVESTMENT_ADVICE.search(lower)
+        and (has_subject or re.search(r"\bwhich (?:one|of (?:these|those))\b", lower))
+    ):
+        return Intent.INVESTMENT_RECOMMENDATIONS
+    if not has_subject and not re.search(r"\b(?:top|biggest) (?:gainers|losers)\b", lower):
+        return None
+    if _INVESTMENT_EDUCATION.search(lower) and (
+        not _MARKET_DATA_LANGUAGE.search(lower)
+        or re.search(r"\b(?:differ from|the difference between|what does .+ mean|way to invest)\b", lower)
+    ):
+        return Intent.INVESTMENT_EDUCATION
+    return Intent.MARKET_RESEARCH
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
@@ -365,12 +475,10 @@ def classify_intent(text: str, slots: ExtractedSlots) -> IntentResult:
     """
     lower = text.lower()
 
-    if re.fullmatch(r"\s*what (?:is|are) (?:an? |the )?(?:stocks?|shares?|etfs?|equities|a portfolio|portfolio)\s*\??\s*", lower):
-        return IntentResult(intent=Intent.UNKNOWN, confidence=0.0, slots=slots)
-
     # Stock comparisons must not be mistaken for comparisons of spending months.
-    if any(pattern.search(text) for pattern in _INVESTMENT_PATTERNS):
-        return IntentResult(intent=Intent.INVESTMENT_RECOMMENDATIONS, confidence=0.92, slots=slots)
+    investment_intent = classify_investment_intent(text)
+    if investment_intent is not None:
+        return IntentResult(intent=investment_intent, confidence=0.92, slots=slots)
 
     # ── 1. Compare months ──
     has_compare_kw = any(p.search(lower) for p in _COMPARE_PATTERNS)
@@ -407,88 +515,18 @@ def classify_intent(text: str, slots: ExtractedSlots) -> IntentResult:
     return IntentResult(intent=Intent.UNKNOWN, confidence=0.0, slots=slots)
 
 
-# ── Suggestion chip generator ────────────────────────────────────────────────
-
-def format_month_name(yyyy_mm: str) -> str:
-    """Return friendly month name like 'June' for '2026-06'."""
-    _names = {
-        "01": "January", "02": "February", "03": "March", "04": "April",
-        "05": "May", "06": "June", "07": "July", "08": "August",
-        "09": "September", "10": "October", "11": "November", "12": "December",
-    }
-    parts = yyyy_mm.split("-")
-    if len(parts) == 2 and parts[1] in _names:
-        return _names[parts[1]]
-    return yyyy_mm
-
-
 def generate_suggestion_chips(
     intent: Intent,
     slots: ExtractedSlots,
     available_months: Optional[List[str]] = None,
-    top_category: Optional[str] = None,
 ) -> List[str]:
-    """Generate capability-aligned, data-grounded suggestion chips.
+    """Suggest spending queries with explicit months from the user's records."""
+    if intent not in {
+        Intent.SPENDING_ANALYSIS, Intent.OVERSPENDING_CHECK, Intent.COMPARE_MONTHS,
+        Intent.AVERAGE_SPEND, Intent.CATEGORY_TRANSACTIONS,
+    } or not available_months:
+        return []
 
-    Every generated chip maps to an implemented intent and uses real months
-    present in the user's data.
-    """
-    avail = list(available_months or [])
-    latest_m = avail[-1] if avail else (slots.months[-1] if slots.months else None)
-    prev_m = avail[-2] if len(avail) >= 2 else (_prev_month(latest_m) if latest_m else None)
-
-    target_m = slots.months[-1] if slots.months else latest_m
-    target_name = format_month_name(target_m) if target_m else "recent"
-    prev_name = format_month_name(prev_m) if prev_m else None
-    latest_name = format_month_name(latest_m) if latest_m else "current"
-
-    chips: List[str] = []
-
-    if intent in (Intent.OVERSPENDING_CHECK, Intent.SPENDING_ANALYSIS):
-        chips.append(f"Show me the transactions behind my top spending category in {target_name}")
-        if prev_name and target_name != prev_name:
-            chips.append(f"How does {target_name} compare to {prev_name}?")
-        chips.append("What's my average monthly spend across recent months?")
-
-    elif intent == Intent.COMPARE_MONTHS:
-        chips.append("What's my average monthly spend across recent months?")
-        chips.append(f"Show me the transactions behind my top spending category in {target_name}")
-        chips.append("Am I overspending in any category right now?")
-
-    elif intent == Intent.AVERAGE_SPEND:
-        chips.append("Am I overspending in any category right now?")
-        if prev_name:
-            chips.append(f"How does {latest_name} compare to {prev_name}?")
-        chips.append(f"Show me the transactions behind my top spending category in {latest_name}")
-
-    elif intent == Intent.CATEGORY_TRANSACTIONS:
-        if prev_name and target_name != prev_name:
-            chips.append(f"How does {target_name} compare to {prev_name}?")
-        chips.append("Am I overspending in any category right now?")
-        chips.append("What's my average monthly spend across recent months?")
-
-    elif intent == Intent.LOAN_AFFORDABILITY:
-        chips.append("Which banks offer personal loans?")
-        chips.append("What's my maximum safe loan amount?")
-        chips.append("Am I overspending in any category right now?")
-
-    elif intent == Intent.INVESTMENT_RECOMMENDATIONS:
-        chips.append("Show technology stocks suited to my risk profile")
-        chips.append("How should I allocate my investable surplus?")
-        chips.append("Show large-cap investment recommendations")
-
-    else:
-        chips.append("Am I overspending in any category right now?")
-        chips.append(f"Show me the transactions behind my top spending category in {target_name}")
-        chips.append(f"Analyze my spending pattern in {target_name}")
-
-    # Return at most 3 distinct chips
-    seen = set()
-    result = []
-    for c in chips:
-        if c not in seen:
-            seen.add(c)
-            result.append(c)
-        if len(result) >= 3:
-            break
-    return result
+    months = sorted(set(available_months))
+    target = next((month for month in reversed(slots.months) if month in months), months[-1])
+    return [f"Show my spending pattern in {target}"]

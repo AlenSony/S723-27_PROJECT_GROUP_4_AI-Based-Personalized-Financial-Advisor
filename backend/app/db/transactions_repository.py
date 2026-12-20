@@ -6,6 +6,7 @@ from bson import ObjectId
 from app.db.mongo import get_database
 from app.ml.rules import get_spend_type
 from app.ml.transaction_id import assign_transaction_ids
+from app.ml.parser.payee_extractor import PAYEE_FIELDS
 from app.db.spending_analysis_repository import invalidate_spending_analysis
 from app.db.transaction_read_scope import shared_transaction_read
 
@@ -58,6 +59,7 @@ async def upsert_transactions(
             "amount": float(txn.get("amount", 0.0)),
             "is_expense": bool(txn.get("is_expense", True)),
             "payee_id": txn.get("payee_id"),
+            **{field: txn[field] for field in PAYEE_FIELDS if field in txn},
             "normalized_text": txn.get("normalized_text", ""),
             "account_id": txn["account_id"],
             "identity_version": 2,

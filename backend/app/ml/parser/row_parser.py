@@ -14,7 +14,7 @@ import logging
 
 from .column_mapper import ColumnMap
 from .amount_normalizer import normalize_amount, split_debit_credit, parse_balance, parse_date
-from .payee_extractor import extract_payee_id
+from .payee_extractor import extract_payee_details, identity_v2_payee
 
 logger = logging.getLogger(__name__)
 
@@ -173,10 +173,7 @@ def parse_rows(
                     prev["description"],
                     description_str,
                 ])
-                logger.debug(
-                    "Merged continuation row into previous: %s",
-                    description_str[:50],
-                )
+                logger.debug("Merged a continuation row into the previous transaction")
             continue
 
         # Statement totals can contain amounts in both columns. A transaction
@@ -194,7 +191,9 @@ def parse_rows(
             "debit_amount": debit_amount,
             "credit_amount": credit_amount,
             "balance": parse_balance(balance_str),
-            "payee_id": extract_payee_id(description_str),
+            "_identity_payee": identity_v2_payee(description_str),
+            "payee_name": _get_cell(row, column_map.get("payee_name")) or
+                          _get_cell(row, column_map.get("beneficiary" if debit_amount else "remitter")),
             "source_bank": bank_name,
             "source_page": page_num,
             "extraction_method": extraction_method,
@@ -202,6 +201,13 @@ def parse_rows(
         }
 
         transactions.append(transaction)
+
+    # The address may have been split across multiple physical table rows.
+    for txn in transactions:
+        details = extract_payee_details(txn["description"], debit=txn["debit_amount"] > 0)
+        if txn["payee_name"].strip(" -"):
+            details["payee_name"] = _join_text([txn["payee_name"]])
+        txn.update(details)
 
     logger.debug(
         "Page %d: parsed %d transactions from %d rows",

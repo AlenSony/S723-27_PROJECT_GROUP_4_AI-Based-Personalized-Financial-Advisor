@@ -22,6 +22,8 @@ class SignedInAuth extends AuthNotifier {
 }
 
 class CountingRepository extends MarketAnalysisRepository {
+  CountingRepository(this.savedCategory);
+  final String savedCategory;
   int recommendationRequests = 0;
   int tickerRequests = 0;
   bool saved = false;
@@ -30,7 +32,7 @@ class CountingRepository extends MarketAnalysisRepository {
   Future<PersonalizedRecommendationResponse> fetchRecommendations() async {
     recommendationRequests++;
     return PersonalizedRecommendationResponse.fromJson({
-      'risk_category_used': saved ? 'Conservative' : 'Aggressive',
+      'risk_category_used': saved ? savedCategory : 'Aggressive',
     });
   }
 
@@ -65,12 +67,17 @@ void main() {
         'Conservative');
   });
 
-  for (final succeeds in [true, false]) {
+  for (final (succeeds, category) in [
+    (true, 'Conservative'),
+    (true, 'Moderate'),
+    (true, 'Aggressive'),
+    (false, 'Conservative'),
+  ]) {
     test(
-        'assessment ${succeeds ? 'refreshes investment caches' : 'failure preserves investment caches'}',
+        '$category assessment ${succeeds ? 'refreshes investment caches' : 'failure preserves investment caches'}',
         () async {
       FlutterSecureStorage.setMockInitialValues({});
-      final repository = CountingRepository();
+      final repository = CountingRepository(category);
       final container = ProviderContainer(overrides: [
         authProvider.overrideWith((ref) => SignedInAuth()),
         marketAnalysisRepositoryProvider.overrideWithValue(repository),
@@ -86,8 +93,7 @@ void main() {
           }
           repository.saved = true;
           return http.Response(
-              jsonEncode(
-                  {'user_id': 'test-user', 'final_category': 'Conservative'}),
+              jsonEncode({'user_id': 'test-user', 'final_category': category}),
               200);
         })),
       ]);
@@ -109,11 +115,11 @@ void main() {
       await container.read(tickerDetailProvider('RELIANCE.NS').future);
       expect(repository.recommendationRequests, succeeds ? 2 : 1);
       expect(repository.tickerRequests, succeeds ? 2 : 1);
-      expect(after.riskCategoryUsed, succeeds ? 'Conservative' : 'Aggressive');
+      expect(after.riskCategoryUsed, succeeds ? category : 'Aggressive');
       if (succeeds) {
         expect(
             container.read(riskProfileProvider).value?.profile?.finalCategory,
-            'Conservative');
+            category);
       }
     });
   }

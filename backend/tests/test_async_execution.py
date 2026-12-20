@@ -87,7 +87,7 @@ async def test_scheme_narration_does_not_block_event_loop(monkeypatch):
     schemes = [{"institution": "Test Bank", "product_name": "Personal", "loan_type": "personal",
                 "interest_rate": 0, "emi": 100, "total_cost": 1200}]
     monkeypatch.setattr(route, "_get_affordable_scheme_result", AsyncMock(return_value=(
-        {"schemes": schemes, "message": "Eligible", "verdict": "recommended"},
+        {"schemes": schemes, "available_schemes": schemes, "message": "Eligible", "verdict": "recommended"},
         {"monthly_reliable_income": 10000, "existing_fixed_obligations": 0})))
     await assert_responsive(
         lambda: route.get_loan_schemes(route.SchemeRecommendationRequest(loan_type="personal", loan_amount=1000, tenure_months=12), SimpleNamespace(id=str(ObjectId()))),

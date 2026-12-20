@@ -103,8 +103,7 @@ void main() {
       await tap(find.text('Assess this loan'));
       expect(find.text(product), findsOneWidget);
       expect(find.text(lender), findsOneWidget);
-      final fields =
-          tester.widgetList<TextFormField>(find.byType(TextFormField));
+      final fields = tester.widgetList<TextField>(find.byType(TextField));
       expect(fields.map((f) => num.parse(f.controller!.text)),
           [200000, ranged ? 12 : 10, 36]);
       await tap(find.text('Assess Affordability'));
@@ -114,7 +113,7 @@ void main() {
         'annual_interest_rate': ranged ? 12 : 10,
         if (ranged) 'annual_interest_rate_min': 10,
       });
-      expect(find.textContaining(emiText), findsOneWidget);
+      expect(find.text('Estimated EMI: $emiText.'), findsOneWidget);
       await tap(find.byTooltip('Back'));
       expect(find.text(product), findsOneWidget);
       expect(find.text('Browse all schemes'),
@@ -137,7 +136,7 @@ void main() {
       await tap(find.text('Assess a Specific Loan'));
       expect(find.text('Check Affordability'), findsOneWidget);
       for (final field
-          in tester.widgetList<TextFormField>(find.byType(TextFormField))) {
+          in tester.widgetList<TextField>(find.byType(TextField))) {
         expect(field.controller!.text, isEmpty);
       }
     });
@@ -171,10 +170,10 @@ void main() {
                 },
         )),
       ));
-      final fields = find.byType(TextFormField);
-      final rate = tester.widget<TextFormField>(fields.at(1));
+      final fields = find.byType(TextField);
+      final rate = tester.widget<TextField>(fields.at(1));
       if (kind == 'manual') {
-        for (final field in tester.widgetList<TextFormField>(fields)) {
+        for (final field in tester.widgetList<TextField>(fields)) {
           expect(field.controller!.text, isEmpty);
         }
         await tester.enterText(fields.first, '200000');
@@ -192,6 +191,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(requests, isEmpty);
         await tester.enterText(fields.at(1), '10');
+        await tester.pumpAndSettle();
       }
       await tester.ensureVisible(submit);
       await tester.tap(submit);
@@ -210,8 +210,7 @@ void main() {
     });
   }
 
-  testWidgets(
-      'browse database products first and check affordability with chosen terms',
+  testWidgets('keeps matching products visible above an affordability warning',
       (tester) async {
     final queries = <String>[];
     final catalogueTypes = <String>[];
@@ -234,11 +233,22 @@ void main() {
         }),
         allSchemesProvider.overrideWith((ref, query) async {
           queries.add(query);
-          return SchemeRecommendationResponse(
-              schemes: [],
-              synthesis: 'Three complete statement months are required.',
-              disclaimer: 'Not an offer',
-              verdict: 'insufficient_data');
+          return SchemeRecommendationResponse.fromJson({
+            'schemes': [],
+            'available_schemes': [
+              {
+                'institution': 'Catalogue Bank',
+                'product_name': 'Published Loan',
+                'interest_rate': 12,
+                'emi': 4442,
+                'repayment_before_fees': 53304,
+                'processing_fee_missing': true,
+              },
+            ],
+            'synthesis': 'Your monthly repayments could strain your budget.',
+            'disclaimer': 'Not an offer',
+            'verdict': 'not_recommended',
+          });
         }),
       ],
       child: const MaterialApp(home: LoansScreen()),
@@ -264,9 +274,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(queries.last, contains('loan_amount=50000.0'));
     expect(queries.last, contains('tenure_months=12'));
-    expect(find.text('Three complete statement months are required.'),
+    expect(find.text('Published Loan'), findsOneWidget);
+    expect(find.text('Estimated EMI'), findsOneWidget);
+    expect(find.text('Your monthly repayments could strain your budget.'),
         findsOneWidget);
-    expect(find.text('More financial history needed'), findsOneWidget);
+    expect(find.text('Long-tenure interest warning'), findsNothing);
+    expect(tester.getTopLeft(find.text('Published Loan')).dy,
+        lessThan(tester.getTopLeft(find.text('Loan not recommended')).dy));
     await tester.tap(find.text('Browse all schemes'));
     await tester.pumpAndSettle();
     expect(find.text('Catalogue Bank'), findsOneWidget);
@@ -340,8 +354,9 @@ void main() {
                 {'verdict': 'catalogue', 'schemes': []})),
         allSchemesProvider.overrideWith((ref, query) async {
           queries.add(query);
-          if (queries.length <= failures.length)
+          if (queries.length <= failures.length) {
             throw failures[queries.length - 1];
+          }
           return SchemeRecommendationResponse.fromJson({
             'schemes': [],
             'verdict': 'no_matching_schemes',
@@ -386,9 +401,16 @@ void main() {
     expect(find.text('Sign in again'), findsNothing);
   });
 
-  testWidgets(
-      'affordable offers keep the fee-aware order and flag partial costs',
+  testWidgets('compares all products and names the recommendation below them',
       (tester) async {
+    const recommended = {
+      'institution': 'Comparison Bank',
+      'product_name': 'Known fee offer',
+      'interest_rate': 10,
+      'emi': 482.51,
+      'processing_fee_amount': 500,
+      'total_cost': 116302.40,
+    };
     await tester.pumpWidget(ProviderScope(
       overrides: [
         loanCapacityProvider.overrideWith((ref) async => null),
@@ -398,19 +420,14 @@ void main() {
         allSchemesProvider.overrideWith(
             (ref, query) async => SchemeRecommendationResponse.fromJson({
                   'verdict': 'recommended',
-                  'schemes': [
-                    {
-                      'product_name': 'Known fee offer',
-                      'interest_rate': 10,
-                      'emi': 4400,
-                      'processing_fee_amount': 500,
-                      'total_cost': 53300,
-                    },
+                  'schemes': [recommended],
+                  'available_schemes': [
+                    recommended,
                     {
                       'product_name': 'Unknown fee offer',
                       'interest_rate': 8,
-                      'emi': 4300,
-                      'repayment_before_fees': 51600,
+                      'emi': 418.22,
+                      'repayment_before_fees': 100372.80,
                       'processing_fee_missing': true,
                     },
                   ],
@@ -425,7 +442,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byType(DropdownButton<int>));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('12 months').last);
+    await tester.tap(find.text('240 months').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Check affordability'));
     await tester.pumpAndSettle();
@@ -435,5 +452,14 @@ void main() {
         findsOneWidget);
     expect(find.text('Repayment before fees'), findsOneWidget);
     expect(find.text('Repayment incl. processing fee'), findsOneWidget);
+    expect(find.text('Comparison Bank · Known fee offer'), findsNWidgets(2));
+    expect(find.text('The other listed products are for comparison only.'),
+        findsOneWidget);
+    expect(
+        tester.getTopLeft(find.text('Unknown fee offer')).dy,
+        lessThan(
+            tester.getTopLeft(find.text('Long-tenure interest warning')).dy));
+    expect(tester.getTopLeft(find.text('Long-tenure interest warning')).dy,
+        lessThan(tester.getTopLeft(find.text('Recommended options')).dy));
   });
 }

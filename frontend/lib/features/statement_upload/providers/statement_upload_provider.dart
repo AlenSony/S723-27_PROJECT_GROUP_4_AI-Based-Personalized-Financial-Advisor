@@ -26,6 +26,8 @@ class StatementTransaction {
   const StatementTransaction({
     required this.date,
     required this.description,
+    this.payee = '',
+    this.merchantType = '',
     required this.amount,
     required this.category,
     required this.isExpense,
@@ -33,12 +35,26 @@ class StatementTransaction {
 
   final String date;
   final String description;
+  final String payee;
+  final String merchantType;
+  String get title => payee.isNotEmpty
+      ? payee
+      : (merchantType.isNotEmpty ? merchantType : description);
   final double amount;
   final String category;
   final bool isExpense;
 
   factory StatementTransaction.fromJson(Map<String, dynamic> json) {
+    final address = json['payee_address'] as String? ?? '';
+    final name =
+        json['merchant_name'] as String? ?? json['payee_name'] as String? ?? '';
     return StatementTransaction(
+      payee: name.isNotEmpty
+          ? name
+          : (address.isNotEmpty && json['payee_address_partial'] == true
+              ? '$address…'
+              : address),
+      merchantType: json['merchant_type'] as String? ?? '',
       date: json['date'] as String? ?? '',
       description: json['description'] as String? ?? '',
       amount: (json['amount'] as num? ?? 0).toDouble(),
@@ -112,7 +128,8 @@ class MonthlySummary {
       totalUnclassifiedCash:
           (json['total_unclassified_cash'] as num? ?? 0).toDouble(),
       totalUnclassified: (json['total_unclassified'] as num? ?? 0).toDouble(),
-      netExpense: ((json['net_expense'] ?? json['net']) as num? ?? 0).toDouble(),
+      netExpense:
+          ((json['net_expense'] ?? json['net']) as num? ?? 0).toDouble(),
       savingsRate: (json['savings_rate'] as num?)?.toDouble(),
     );
   }
@@ -473,6 +490,7 @@ class StatementUploadNotifier extends Notifier<StatementUploadState> {
     final token = ref.read(authSessionTokenProvider);
     return operationId == _operationId && token == _operationToken;
   }
+
   void _cancelPolling() {
     _pollTimer?.cancel();
     _pollTimer = null;

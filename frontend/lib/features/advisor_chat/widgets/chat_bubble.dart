@@ -2,8 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../loan_based_recommendation_agent/widgets/loan_recommendation_footer.dart';
+import '../../loan_based_recommendation_agent/widgets/loan_scenario_card.dart';
+import '../../loan_based_recommendation_agent/widgets/loan_tenure_warning.dart';
 import '../models/chat_message.dart';
 import 'loan_scheme_card.dart';
+import 'stock_comparison_card.dart';
+import 'fund_chat_action.dart';
 
 class ChatBubble extends StatelessWidget {
   const ChatBubble({
@@ -122,7 +127,13 @@ class ChatBubble extends StatelessWidget {
 
   Widget _buildAssistantMessage(BuildContext context, String time) {
     final insight = _detectInsightEmbed(message.content);
-    final schemes = message.structuredResponse?['schemes'];
+    final rawSchemes = message.structuredResponse?['schemes'];
+    final schemes = rawSchemes is List
+        ? rawSchemes.whereType<Map<String, dynamic>>()
+        : const <Map<String, dynamic>>[];
+    final loan = message.loanScenario;
+    final loanOptions = message.loanOptions;
+    final comparison = message.stockComparison;
     final send = onSuggestionTap;
     final compact = MediaQuery.sizeOf(context).width < 440;
 
@@ -156,22 +167,59 @@ class ChatBubble extends StatelessWidget {
                   child: _RichAssistantText(text: message.content),
                 ),
               ),
+              if (message.structuredResponse?['fund_action']
+                  case final Map action)
+                FundChatAction(action: action),
+              if (comparison != null) ...[
+                const SizedBox(height: 16),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 620),
+                  child: StockComparisonCard(comparison: comparison),
+                ),
+              ],
               if (insight != null) ...[
                 const SizedBox(height: 14),
                 _FinancialInsightCard(
                   title: insight.title,
                   body: insight.body,
-                  actionLabel: send == null ? null : insight.actionLabel,
-                  onAction: send != null &&
-                          suggestionsEnabled &&
-                          insight.followUpPrompt != null
-                      ? () => send(insight.followUpPrompt!)
-                      : null,
                 ),
               ],
-              if (schemes is List)
-                for (final scheme
-                    in schemes.whereType<Map<String, dynamic>>().take(5))
+              if (loan != null) ...[
+                const SizedBox(height: 16),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 620),
+                  child: LoanScenarioCard(
+                    initialTerms: loan.terms,
+                    estimationNote: 'Edits apply to the simulator only.',
+                  ),
+                ),
+                if (loanOptions == null && loan.catalogue.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  Text('Published loan products',
+                      style: Theme.of(context).textTheme.titleSmall),
+                  for (final product in loan.catalogue)
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 620),
+                      child: LoanSchemeCard(scheme: product, isCatalogue: true),
+                    ),
+                ],
+              ],
+              if (loanOptions != null &&
+                  loanOptions.availableSchemes.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Text('Published loan products',
+                    style: Theme.of(context).textTheme.titleSmall),
+                for (final product in loanOptions.availableSchemes)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 620),
+                    child: LoanSchemeCard(
+                      scheme: product,
+                      isCatalogue: product['emi'] == null,
+                    ),
+                  ),
+              ],
+              if (loanOptions == null)
+                for (final scheme in schemes.take(5))
                   LoanSchemeCard(scheme: scheme),
               if (message.followUpQuestions.isNotEmpty && send != null) ...[
                 const SizedBox(height: 18),
@@ -196,6 +244,39 @@ class ChatBubble extends StatelessWidget {
                             suggestionsEnabled ? () => send(question) : null,
                       ),
                   ],
+                ),
+              ],
+              if (loanOptions != null) ...[
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 620),
+                  child: LoanTenureWarning.forOffers(
+                    amount: loanOptions.amount ?? loan?.terms.amount,
+                    months: loanOptions.months ?? loan?.terms.months,
+                    offers: [
+                      for (final product in loanOptions.availableSchemes)
+                        if (product['interest_rate'] case final num rate
+                            when product['emi'] is num)
+                          (
+                            label:
+                                '${product['institution']} · ${product['product_name']}',
+                            rate: rate.toDouble(),
+                          ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 620),
+                  child: LoanRecommendationFooter(
+                    verdict: loanOptions.verdict,
+                    message: loanOptions.message,
+                    disclaimer: loanOptions.disclaimer,
+                    availableCount: loanOptions.availableSchemes.length,
+                    recommendedProducts: [
+                      for (final scheme in schemes)
+                        '${scheme['institution']} · ${scheme['product_name']}',
+                    ],
+                  ),
                 ),
               ],
             ],
@@ -252,8 +333,6 @@ class ChatBubble extends StatelessWidget {
           return _InsightData(
             title: title.toUpperCase(),
             body: body,
-            actionLabel: 'Explore step',
-            followUpPrompt: 'How do I implement this $title?',
           );
         }
       }
@@ -271,9 +350,6 @@ class ChatBubble extends StatelessWidget {
           return _InsightData(
             title: 'POTENTIAL SAVINGS',
             body: line.trim().replaceAll(RegExp(r'^[-*•]\s*'), ''),
-            actionLabel: 'Ask follow-up',
-            followUpPrompt:
-                'Can you break down how this savings is calculated?',
           );
         }
       }
@@ -333,14 +409,10 @@ class _FinancialInsightCard extends StatelessWidget {
   const _FinancialInsightCard({
     required this.title,
     required this.body,
-    this.actionLabel,
-    this.onAction,
   });
 
   final String title;
   final String body;
-  final String? actionLabel;
-  final VoidCallback? onAction;
 
   @override
   Widget build(BuildContext context) {
@@ -392,16 +464,6 @@ class _FinancialInsightCard extends StatelessWidget {
               height: 1.45,
             ),
           ),
-          if (actionLabel case final label?)
-            TextButton(
-              onPressed: onAction,
-              style: TextButton.styleFrom(
-                foregroundColor: AppColors.primary,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                textStyle: Theme.of(context).textTheme.labelLarge,
-              ),
-              child: Text(label),
-            ),
         ],
       ),
     );
@@ -414,14 +476,10 @@ class _InsightData {
   const _InsightData({
     required this.title,
     required this.body,
-    this.actionLabel,
-    this.followUpPrompt,
   });
 
   final String title;
   final String body;
-  final String? actionLabel;
-  final String? followUpPrompt;
 }
 
 class ChatAdvisorMark extends StatelessWidget {

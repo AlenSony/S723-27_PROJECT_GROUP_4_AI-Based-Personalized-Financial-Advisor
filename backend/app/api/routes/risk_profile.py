@@ -212,7 +212,9 @@ def _extract_financial_inputs(summaries: List[Dict[str, Any]]) -> Dict[str, Any]
         }
 
     n = len(complete_months)
-    monthly_incomes = [float(s.get("total_income", 0.0)) for s in complete_months]
+    # Variable business receipts are visible in reports but cannot establish stable income.
+    monthly_incomes = [float(s.get("total_income", 0.0)) - float(s.get("variable_income") or 0)
+                       for s in complete_months]
     avg_income = sum(monthly_incomes) / n
 
     if avg_income > 0:

@@ -305,8 +305,11 @@ def _rank_candidates(
             allocation_affinity,
         )
 
-        # In Bear/Volatile regimes, lean ranking toward lower volatility
-        if defensive_regime:
+        # Unprofiled discovery uses market opportunity alone.
+        if not risk_category:
+            personalized_score = opportunity_score if opportunity_score is not None else 0.0
+        # In Bear/Volatile regimes, lean personalized ranking toward lower volatility.
+        elif defensive_regime:
             vol_adjust = {"low": +4.0, "moderate": +1.0, "high": -4.0, "very_high": -8.0}.get(str(risk_level), 0.0)
             personalized_score = round(max(0.0, min(100.0, personalized_score + vol_adjust)), 2)
 
@@ -331,7 +334,18 @@ def _rank_candidates(
         })
 
     ranked.sort(key=lambda r: r["personalized_score"], reverse=True)
-    ranked = _apply_sector_cap(ranked, max_per_sector=MAX_PER_SECTOR_TOP_N, top_n=TOP_N_SECTOR_CAP_WINDOW)
+    if risk_category:
+        # Diversify within each suitability tier so a sector cap cannot promote
+        # a caution candidate above a candidate that fits the user's risk.
+        ranked = [
+            rec
+            for status in ("suitable", "caution", "unavailable", "unsuitable")
+            for rec in _apply_sector_cap(
+                [r for r in ranked if r["suitability_status"] == status],
+                max_per_sector=MAX_PER_SECTOR_TOP_N,
+                top_n=TOP_N_SECTOR_CAP_WINDOW,
+            )
+        ]
 
     for i, rec in enumerate(ranked, 1):
         rec["rank"] = i
@@ -674,6 +688,37 @@ def generate_recommendations(
             f"{unscored_count} candidate(s) excluded from ranking due to "
             "insufficient market data."
         )
+
+    if risk_category and not blocking_reason:
+        eligible_recs = [
+            rec for rec in scored_recs
+            if rec["suitability_status"] in ("suitable", "caution")
+            and rec["allocation_for_bucket_pct"] > 0
+        ]
+        excluded_count = len(scored_recs) - len(eligible_recs)
+        if excluded_count:
+            warnings.append(
+                f"{excluded_count} candidate(s) excluded from your shortlist because "
+                f"they exceed your {risk_category} risk limits, lack a risk assessment, "
+                "or belong to an asset class with no target allocation."
+            )
+        scored_recs = eligible_recs
+        if scored_recs:
+            warnings.append(
+                f"Your shortlist uses your {risk_category} risk profile. Suitable "
+                "investments appear first, followed by candidates requiring caution. "
+                "Within each group, market signals, target allocation and sector "
+                "diversification determine the order."
+            )
+        else:
+            warnings.append(
+                f"No scored investments currently match your {risk_category} risk "
+                "limits and target allocation. Refresh market data to check again."
+            )
+
+    # Filtering must leave contiguous ranks in the API and advisor chat.
+    for rank, rec in enumerate(scored_recs, 1):
+        rec["rank"] = rank
 
     # ── 6. Build non-equity guidance ─────────────────────────────────────
     non_equity_guidance = _build_non_equity_guidance(allocation)

@@ -49,6 +49,9 @@ def market_result(monkeypatch):
     "Which stocks should I invest in?", "Compare stocks for my portfolio",
     "How should I allocate my investable surplus?", "Should I invest in TCS.NS?",
     "Show large-cap investment recommendations",
+    "Recommend a mutual fund for my retirement goal",
+    "Which of those should I buy?",
+    "Show me stocks based on my income",
 ])
 def test_investment_requests_route_to_investment_tool(text):
     slots = extract_slots(text, "2026-10")
@@ -58,6 +61,155 @@ def test_investment_requests_route_to_investment_tool(text):
 @pytest.mark.parametrize("text", ["What is an ETF?", "What is a stock?", "Compare spending in June and July"])
 def test_literacy_and_spending_are_not_forced_to_investment_tool(text):
     assert classify_intent(text, extract_slots(text, "2026-10")).intent != Intent.INVESTMENT_RECOMMENDATIONS
+
+
+@pytest.mark.parametrize("text,intent", [
+    ("What are the highest profitable stocks right now?", Intent.MARKET_RESEARCH),
+    ("Highest profitable stocks right now", Intent.MARKET_RESEARCH),
+    ("Show the top 3 Nifty stocks today", Intent.MARKET_RESEARCH),
+    ("Compare TCS.NS and INFY.NS for me", Intent.MARKET_RESEARCH),
+    ("Compare TCS and Infosys", Intent.MARKET_RESEARCH),
+    ("What is the price of TCS?", Intent.MARKET_RESEARCH),
+    ("Should I buy TCS?", Intent.INVESTMENT_RECOMMENDATIONS),
+    ("What is an ETF?", Intent.INVESTMENT_EDUCATION),
+    ("How do I invest in mutual funds?", Intent.INVESTMENT_EDUCATION),
+    ("How do stock price gains differ from company profits?", Intent.INVESTMENT_EDUCATION),
+])
+def test_general_investment_question_routes(text, intent):
+    assert classify_intent(text, extract_slots(text, "2026-10")).intent == intent
+
+
+@pytest.mark.anyio
+async def test_public_ranking_skips_profile_and_uses_one_market_session(mock_chat_deps, monkeypatch):
+    from app.services import chat_service, market_research_chat
+
+    def row(symbol, move, date="2026-12-11", sector="Technology"):
+        return {"symbol": symbol, "name": symbol, "price_change_pct": move,
+                "price_change_period": "1D", "data_timestamp": f"{date}T10:00:00Z",
+                "sector": sector}
+
+    scan = AsyncMock(return_value={
+        "candidates": [
+            row("INFY.NS", 2.5), row("TCS.NS", 4.5), row("NEGATIVE.NS", -2),
+            row("OLD.NS", 10.0, date="2026-12-10"), row("ETF.NS", 25.0, sector="Midcap ETF"),
+        ],
+        "completed_at": "2026-12-12T06:20:01+00:00",
+        "is_demo_mode": True,
+        "is_stale": True,
+    })
+    monkeypatch.setattr(market_research_chat, "get_latest_scan_snapshot", scan)
+    transactions = AsyncMock(side_effect=AssertionError("Private transaction read"))
+    agent = AsyncMock(side_effect=AssertionError("Personal recommendations tool"))
+    monkeypatch.setattr(chat_service, "get_user_transactions", transactions)
+    monkeypatch.setattr("app.agents.investment_agent.run_investment_agent", agent)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+
+    response = await chat_service.handle_chat_message(
+        "owner", "What are the highest profitable stocks right now?", None, None,
+    )
+
+    reply = response["reply"]
+    assert reply.index("TCS.NS") < reply.index("INFY.NS")
+    assert "+4.50% price change" in reply
+    assert "11 Dec 2026 IST" in reply and "12 Dec 2026 at 11:50 IST" in reply
+    assert "Demo data" in reply and "cached market data" in reply
+    assert all(symbol not in reply for symbol in ("OLD.NS", "ETF.NS", "NEGATIVE.NS"))
+    assert "Investment planning paused" not in reply
+    scan.assert_awaited_once_with(force=False)
+    transactions.assert_not_awaited()
+    agent.assert_not_awaited()
+    mock_chat_deps["llm_call"].assert_not_called()
+    persisted = mock_chat_deps["create_conv"].call_args.args[1]
+    assert persisted[-1]["content"] == reply
+
+
+@pytest.mark.anyio
+async def test_investment_education_uses_no_financial_tools(mock_chat_deps, monkeypatch):
+    from app.services import chat_service
+
+    transactions = AsyncMock(side_effect=AssertionError("Private transaction read"))
+    monkeypatch.setattr(chat_service, "get_user_transactions", transactions)
+    answer = {"summary": "An ETF is a fund that trades on an exchange."}
+    message = SimpleNamespace(tool_calls=None, content=json.dumps(answer))
+    llm = mock_chat_deps["llm_call"]
+    llm.return_value = (SimpleNamespace(choices=[SimpleNamespace(message=message)]), "test-model")
+
+    result = await chat_service.handle_chat_message("owner", "What is an ETF?", None, None)
+
+    assert result["reply"] == answer["summary"]
+    assert result["tool_calls_used"] is None
+    llm.assert_called_once()
+    assert llm.call_args.kwargs["tools"] is None
+    transactions.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_market_research_respects_ticker_sector_and_metric(mock_chat_deps, monkeypatch):
+    from app.services import chat_service, market_research_chat
+
+    rows = [
+        {"symbol": "TCS.NS", "name": "Tata Consultancy Services Ltd", "sector": "Information Technology",
+         "latest_price": 3200, "price_change_pct": 3, "price_change_period": "1D", "opportunity_score": 70},
+        {"symbol": "INFY.NS", "name": "Infosys Ltd", "sector": "Technology",
+         "latest_price": 1500, "price_change_pct": 2, "price_change_period": "1D", "opportunity_score": 90},
+        {"symbol": "SBIN.NS", "name": "State Bank of India", "sector": "Financial Services",
+         "latest_price": 800, "price_change_pct": 6, "price_change_period": "1D", "opportunity_score": 95},
+    ]
+    monkeypatch.setattr(
+        market_research_chat, "get_latest_scan_snapshot", AsyncMock(return_value={"candidates": rows}),
+    )
+    monkeypatch.setattr(
+        market_research_chat, "get_cached_scan_snapshot", AsyncMock(return_value={"candidates": rows}),
+    )
+    comparison = await chat_service.handle_chat_message("owner", "Compare TCS and Infosys", None, None)
+    assert "TCS.NS" in comparison["reply"] and "INFY.NS" in comparison["reply"]
+    assert "SBIN.NS" not in comparison["reply"]
+    assert comparison["structured_response"]["stock_comparison"] == {
+        "symbols": ["TCS.NS", "INFY.NS"], "period": "3mo",
+    }
+    sector_ranking = await chat_service.handle_chat_message(
+        "owner", "Top 1 technology stock by opportunity score today", None, None,
+    )
+    assert "INFY.NS" in sector_ranking["reply"] and "90.0/100" in sector_ranking["reply"]
+    assert "TCS.NS" not in sector_ranking["reply"] and "SBIN.NS" not in sector_ranking["reply"]
+    mock_chat_deps["llm_call"].assert_not_called()
+
+
+def test_chat_api_persists_comparison_attachment_and_checks_tickers(client, auth_headers, monkeypatch):
+    from app.services import market_research_chat
+
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.setattr(
+        market_research_chat, "get_cached_scan_snapshot", AsyncMock(return_value={"candidates": []}),
+    )
+    response = client.post(
+        "/chat/messages", headers=auth_headers,
+        json={"message": "TCS vs Infosys over the past year"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    attachment = {"symbols": ["TCS.NS", "INFY.NS"], "period": "1y"}
+    assert body["structured_response"]["stock_comparison"] == attachment
+    history = client.get(f"/chat/conversations/{body['conversation_id']}", headers=auth_headers)
+    assert history.status_code == 200
+    assert history.json()["messages"][-1]["structured_response"]["stock_comparison"] == attachment
+    questions = body["structured_response"]["follow_up_questions"]
+    assert questions == ["What does the stock comparison chart measure?"]
+    explanation = client.post(
+        "/chat/messages", headers=auth_headers,
+        json={"message": questions[0], "conversation_id": body["conversation_id"]},
+    )
+    assert explanation.status_code == 200
+    assert "first trading date" in explanation.json()["reply"]
+    assert explanation.json()["structured_response"]["follow_up_questions"] == []
+
+    unknown = client.post(
+        "/chat/messages", headers=auth_headers,
+        json={"message": "Compare TCS.NS, INFY.NS, and UNKNOWN.NS."},
+    )
+    assert unknown.status_code == 200
+    assert unknown.json()["structured_response"]["stock_comparison"] is None
+    assert "check the symbol" in unknown.json()["reply"].lower()
 
 
 @pytest.mark.parametrize("filters,expected", [

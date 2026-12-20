@@ -51,11 +51,50 @@ Bank statement PDFs are messy — multi-line cells, tables that break across pag
 
 Dated rows with a nonzero debit or credit survive boilerplate filters, including interest credits and cash deposits whose narrations mention a branch. Date-and-balance rows with no money movement are skipped. A local validation matched all 690 visible transactions in a sample PDF against an independently categorized ledger by date, direction, and amount. Missing pages cannot be reconstructed from summary totals.
 
-### 2. Expense categorization — the most mature part of the system
-A three-tier pipeline, ordered cheapest-and-most-reliable first:
-- **Rules** (`rules.py`): regex patterns matching known merchants and bank codes to categories. Cheap, instant, 100% explainable.
-- **ML classifier**: a small TF-IDF + Logistic Regression model for transactions rules don't recognize.
-- **LLM fallback**: only for the genuine leftovers — and even then, we check for a repeating pattern (a recurring payee, a generic bank transfer code) *before* spending an LLM call, because most "unrecognized" transactions turn out to be something we can figure out for free.
+The parser joins wrapped rows before reading payee details. It keeps the original narration alongside any name, UPI address, bank code and payment reference it can extract. Transaction review marks possibly truncated UPI addresses and shows merchant type hints where available. [Payee extraction](backend/README.md#payee-extraction) explains how these fields affect grouping and learning.
+
+### 2. Expense categorization
+
+```mermaid
+flowchart TD
+    A[PDF or CSV upload] --> B[Parse narration and identify payee]
+    B --> C[Directional financial events and merchant rules]
+    C -->|No match| D[TF-IDF and logistic regression]
+    D -->|Low confidence| E[Transfer checks and eligible fallback]
+    C -->|Match| F[Owner-scoped ledger upsert]
+    D -->|Confident| F
+    E --> F
+    F --> G[Keep manual corrections and reconcile own-account transfers]
+    G --> K[Check payment history, cadence and amount consistency]
+    K --> H[Apply separate debit and credit rules across the ledger]
+    H -->|Resolved| I[Effective ledger and financial summaries]
+    H -->|Eligible unresolved rows| L[Offline merchant directory]
+    L -->|Merchant match| I
+    L -->|No match| M[Personal behavioral classifier]
+    M -->|Strong score and matching debit purpose| I
+    M -->|Suggestion or insufficient evidence| J[Review largest payee groups first]
+    J -->|User corrections or rule changes| G
+```
+
+1. **Identify the payee.** The parser repairs line breaks inside compact UPI addresses such as `UPIOUT` and `UPI_IN`. Merchant extraction ignores references and payment processors. A partial address can identify a merchant but cannot serve as an automatic payee rule.
+2. **Classify the description.** Merchant and bank rules run first. The classifier handles rule misses with a confidence threshold of 0.55. See the [training and evaluation guide](backend/README.md#transaction-categorizer) for grouped validation and the separate synthetic checks.
+3. **Resolve ambiguity.** Transfer codes, recurring patterns and eligible LLM fallback handle uncertain results. Ambiguous UPI payments follow the stricter memo checks below.
+4. **Personalize after storage.** The ledger deduplicates rows by owner and transaction identity, preserves manual decisions and matches own-account transfers. Context and personal rules can fill remaining debit and credit categories across uploads. The standalone description endpoint has no ledger history.
+5. **Check merchant and payment history.** The offline [merchant directory](backend/app/ml/data/merchant_directory.csv) matches whole brand aliases in structured debit fields. Personal QR names and categories stay in the owner's account. A separate random forest learns from confirmed corrections. An uncertain guess stays in review and cannot change financial totals.
+
+#### Context and financial events
+
+The statement pipeline separates debits and credits before comparing payment patterns. It checks dates, frequency and amounts against the owner's history. A recurring debit can be inferred from three consistent payments with the same explicit UPI purpose. A generic QR payment stays in review. When an automatically learned category encounters an unusual amount or payment date, the review screen explains the exception. An explicit **Always apply** preference takes precedence over those pattern checks.
+
+| Evidence | Treatment |
+| --- | --- |
+| Explicit dividend credit | Investment Income, excluded from salary and reliable loan income |
+| Clearing debit with a fund marker or a consistent monthly clearing mandate | Investment Settlement in the savings bucket. A single unmarked clearing debit needs review. |
+| Explicit card bill repayment | Separate cash outflow, excluded from purchase totals and EMIs. A generic payment app address alone is insufficient. |
+| Identifiable advertising payment | Advertising under discretionary spending |
+| Unique matched transfers or paired branch migrations | Own Account Transfer, excluded from income and spending |
+
+See the [backend matching criteria](backend/README.md#context-and-financial-event-rules) for thresholds and limitations. The rules are evaluated on import. Reuploading the same statement with the same account label refreshes the rules and keeps saved manual corrections.
 
 Rules recognize cash deposits, UPI reversals, ATM maintenance fees, and specific education and dining payees, including abbreviated bank narrations. Payment handles alone do not establish a subscription or the source of a credit. Cash deposits and UPI reversals remain visible as credits and are excluded from income.
 
@@ -78,15 +117,15 @@ Loan assessments, capacity estimates, and scheme recommendations use a separate 
 
 `POST /loan-recommendation/schemes`, `GET /loan-recommendation/all-schemes`, and the chat `get_loan_schemes_tool` share the same deterministic gate. Recommendations require three usable complete months within the last six completed calendar months, plus an explicit loan amount and tenure. The same evidence window applies to affordability and borrowing capacity estimates. The Flutter loan screen provides both amount and tenure selectors.
 
-For each matching scheme, the gate checks its known income/amount/tenure constraints, uses the highest available published rate when a range exists, computes EMI, and calls the existing affordability function. Only `recommended` verdicts—FOIR at or below 40% with nonnegative disposable income after essentials and the new loan—are returned. `consider_with_caution`, `not_recommended`, and `insufficient_data` cannot become product recommendations, even for an Aggressive risk profile. A published zero-percent rate is preserved; missing or unusable rates are skipped instead of replaced with an invented 10%.
+The API returns `available_schemes` for products matching published amount and tenure limits. Pricing uses the highest usable published rate, with null estimates when pricing is unavailable. The separate `schemes` list includes only products that meet known income limits and pass affordability: FOIR at or below 40% with nonnegative disposable income after essentials and the new loan. Unfavorable or unconfirmed affordability leaves the published products visible.
 
 Results include deterministic affordability evidence for each recommendation. The default order is **Repayment cost**, calculated as EMI × tenure plus any calculable processing fee. The app supports flat fees, percentage fees with published minimums or caps, and explicit waivers. Offers with unknown fees appear after offers with calculable costs and show repayment before fees alongside a missing-fee flag. The comparison does not estimate unlisted taxes or other charges. The POST and chat tool return up to five passing schemes, and `/all-schemes` returns all passing schemes within its existing 100-record query limit. LLM synthesis runs only when the POST has passing results and explains the recommendations. Empty responses include a verdict and an explanation for missing parameters, insufficient data, no matching schemes, or blocked affordability.
 
 `GET /loan-recommendation/catalogue?loan_type=all` is a separate authenticated database-browsing endpoint. It reads stored `loan_schemes` without requiring a statement history, loan amount, or tenure, supports the same loan-type filters, and returns `verdict: catalogue`. Published products are explicitly unassessed, with no fabricated EMI, repayment total, or affordability evidence. Displayed rates use the highest usable published value; unknown rates remain null and genuine zero rates remain zero. An empty database/type selection returns a catalogue-specific empty message. Browsing neither imports seed data nor calls an LLM.
 
-The Flutter Loan Schemes section loads this catalogue on entry. Selecting amount and tenure enables **Check affordability**, which requests gated personalized recommendations; **Browse all schemes** returns to the catalogue even when statement history is insufficient. Catalogue cards show lender details and hide uncomputed EMI/cost fields. Regression tests: `python -m pytest tests/test_scheme_catalogue.py tests/test_scheme_affordability.py -q` in `backend`, and `flutter test --no-pub test/loan_scheme_gate_test.dart` in `frontend`.
+The Flutter Loan Schemes section loads the catalogue on entry. Selecting an amount and tenure enables **Check affordability**, which shows matching products and puts the affordability result below them. **Browse all schemes** returns to the catalogue. Catalogue cards hide uncomputed EMI and costs. Regression tests: `python -m pytest tests/test_scheme_catalogue.py tests/test_scheme_affordability.py -q` in `backend`, and `flutter test --no-pub test/loan_scheme_gate_test.dart` in `frontend`.
 
-Chat scheme cards are sourced only from this turn's affordability-checked tool output. Model-generated cards and old conversation cards cannot populate the result. If the tool blocks recommendations, a deterministic server explanation replaces the model's summary/actions so narration cannot reverse the blocked verdict.
+Chat displays current catalogue products and places the server-supplied affordability result at the end of the reply. Only options that pass affordability are named as personal recommendations.
 
 Credit score, employment criteria, final underwriting, fees, and current rates still need verification with the lender. Unknown criteria are not proof of eligibility, and no current product data is fetched automatically.
 
@@ -119,6 +158,60 @@ The questionnaire/scoring contract is now `grable_lytton_adapted_v3`. Existing v
 Regression checks: from `backend`, run `python -m pytest tests/test_risk_profile_api.py tests/test_risk_profiler.py tests/test_liquidity.py tests/test_dashboard_service.py tests/test_dashboard_api.py -q`. From `frontend`, run `flutter test --no-pub test/risk_questionnaire_test.dart test/test_risk_profile_widget.dart`. These cover real tolerance scoring, persistence/recomputation, the seven-question submit flow, zero/unknown liquidity, investment-contribution exclusion, EMI coverage, statement ownership, and reserve-source precedence.
 
 This score doesn't decide anything on its own yet — it's a dial other agents read to adjust *tone*, not substance. For example, the loan recommender uses it to soften or sharpen how a "consider with caution" verdict gets framed, while a hard "not recommended" or "recommended" verdict never changes tone based on risk appetite — the math already spoke.
+
+### Mutual fund recommendations
+
+Open **Investments → My plan**, enter the goal duration, monthly budget and SIP, then select **Save my plan**. Open **Mutual Funds** to see the proposed monthly split. The tab uses saved inputs. It shares the monthly investment budget with the other planning views. It never starts a SIP or places an order.
+
+The app checks the risk assessment, goal restrictions, statement surplus and emergency reserves. It limits the proposal to the smaller of the saved SIP, available budget and verified surplus. Each card explains the category, scheme Riskometer, minimum for the chosen duration, costs, historical returns and score. **Why this fund?** opens the score breakdown. **View on Groww** opens the corresponding direct growth scheme.
+
+The initial catalogue covers 20 direct growth plans in seven categories. The backend refreshes public disclosures and NAV history in the background. The first load can take a minute. If data is missing, check again after the refresh. Unavailable or unsuitable portions stay unallocated. Scores only compare the selected peers in a category. Review current scheme documents before investing. See the [backend methodology](backend/README.md#mutual-funds) for the assumptions and data limits.
+
+#### Compare funds and backtest a SIP
+
+In **Investments → Mutual Funds**, select **Compare funds** to explore the catalogue even without a saved plan. Choose up to four funds by name, category or AMFI code. Use **Returns** for growth from a common baseline or **NAV** for unit prices. Change the period to one, three or five completed years. Tap the chart or move the slider to inspect a month. The comparison table lists current fees and risk alongside historical performance.
+
+**Backtest SIP** on a fund card starts with that fund’s proposed amount. In **Compare funds → SIP backtest**, each fund receives the same hypothetical contribution independently. **Backtest my mix** instead divides one monthly contribution across the proposed funds and excludes any unallocated balance. Edit the SIP day and annual step-up, then select **Run backtest**. The chart shows contributions and month-end values. The purchase detail shows the simulated purchase date, NAV and units held. The results never change the saved plan.
+
+Backtests use the current catalogue and historical prices. They exclude taxes, exit loads, order processing and subscription restrictions. They cannot predict future performance.
+
+#### Compare SIP scenarios and plan for inflation
+
+Select **Explore SIP scenarios** under **Investments → Mutual Funds** to project the allocated monthly SIP. The preview uses your saved goal, starting balance and annual contribution increase. It leaves out unallocated cash and manually tracked holdings. To try a different amount or duration before saving, use the same button in **My plan → Goal & SIP simulator**.
+
+Edit the lower, baseline and higher annual returns. The baseline starts at your plan’s rate. The other two start three percentage points either side, within the simulator’s −20% to 30% range. Annual inflation starts at 5%. These are editable examples. The simulator applies one assumed return to the whole mix in each scenario, independently of historical NAVs.
+
+Drag the chart slider to inspect any month. **Today’s rupees** displays the projected balance in current purchasing power. This display choice leaves the goal unchanged. Saved goals already use future rupees. Turn on **Goal is in today’s rupees** only when the amount you entered is a present-day cost. For example, a ₹1,00,000 cost today becomes a ₹1,10,250 target in two years at 5% annual inflation.
+
+Each outcome shows the ending value, purchasing power, shortfall or surplus and the starting monthly SIP needed for the goal. This is an estimate, and affordability must be checked separately. **Reset** restores the initial assumptions. Changes stay in the preview and never change your saved plan, risk profile or orders.
+
+#### Monitor holdings and review the next SIP
+
+Open **Investments → Mutual Funds → My holdings → Add holding**. Select a scheme, enter the units you currently own and optionally enter the total cost of those remaining units. Update the units after buying or redeeming. The tracker is manual. Saving a SIP never adds units, and removing a holding only removes it from the tracker.
+
+The app values holdings at the latest available NAV and shows the price date for each fund. It shows overall gain or loss when every holding has a cost. If a price is missing or stale, it pauses the total and the allocation review.
+
+With a complete SIP mix, **My holdings** compares each category’s share of tracked value with its target. The Mutual Funds tab flags a review when a category differs by at least five percentage points or a fund exceeds the goal’s risk limit. The proposed next SIP directs new money toward underweight categories within the current budget. You decide whether to make any changes. The app never buys, sells or adjusts a SIP.
+
+#### Ask the advisor about mutual funds
+
+- “Which mutual funds have the lowest expense ratios?” and “Compare HDFC Liquid Fund and Axis Liquid Fund over 3 years” use the current catalogue without a risk profile. **Compare funds** opens the interactive chart.
+- “How should I split ₹5,000 across mutual funds?” uses your saved SIP, current risk profile and statement checks. The preview can reduce your saved amount and leaves your plan unchanged.
+- “Can I reach my goal with my current SIP?” projects the saved goal using the starting balance, return and annual SIP increase in **My plan**. This is an illustration, distinct from the historical simulation in “Backtest my SIP mix”.
+- “Review my mutual fund holdings” checks the latest tracked units and opens **My holdings** for details.
+
+#### Explore SIP projections in chat
+
+Ask “Show return scenarios for my SIP at 6% inflation” to use the currently allocated amount and saved goal. The advisor checks your profile, available budget and eligible fund mix again on each personalized turn. For a standalone illustration, supply a monthly amount and duration. You can try this sequence in one chat.
+
+1. “Project a ₹5,000 monthly SIP for 20 years at 8%, 10% and 12% annual returns with 6% inflation.”
+2. “Set a goal of ₹25 lakh in today’s rupees.”
+3. “What if I step up the SIP by 5% annually?”
+4. “What if inflation falls to 4%?”
+
+The reply includes three outcomes and an interactive monthly chart. Switch between **Future rupees** and **Today’s rupees** to inspect purchasing power. **Adjust assumptions** opens the simulator with the same inputs. Changes there stay local. Send a follow-up to get a new result in the conversation.
+
+Saved targets are already in future rupees. To adjust the target itself, explicitly describe it as a cost in today’s money. If you give a target and duration without a monthly amount in a standalone example, the chart uses the estimated SIP needed at the baseline return. Standalone examples start at an illustrative 8% baseline, 5% inflation and no annual SIP increase unless specified. One return rate sets the baseline, with lower and higher rates three percentage points away within the simulator limits. No example updates your saved plan or places orders.
 
 ### 6. The chatbot
 Built as a **tool-calling loop**, not a document-search (RAG) system — because the data it needs to answer questions (your monthly income, your loan affordability, your risk profile) is structured numbers already sitting in our database, not unstructured text to search through. When you ask it something, it decides which existing deterministic function answers that, calls it for real, and then explains the result in plain language. It never computes a number itself.
@@ -187,9 +280,31 @@ The Statement Categorizer distinguishes uploading from categorizing with an anim
 
 ### Transfer review and own-account movements
 
-The Profile screen provides **Review unclear transactions**. The review queue groups UPI payments by payee and separates debit and credit groups. Each group stays together across pages. Users can select all displayed rows in a group or select individual rows, choose **Set category**, then use **Save changes** to persist the staged choices. Transactions without a usable payee identifier remain individually selectable.
+Open **Profile → Review unclear transactions**. UPI and POS groups stay together across pages, with debits and credits separated. The queue sorts by pending count, then newest transaction. Search filters all matching rows before ranking and pagination. A summary shows how many transactions the first ten repeating groups cover. Expand a group to inspect the dated payments, median amount and average interval. Select individual rows or all matches, choose **Set category**, then **Save changes**.
 
-Authenticated `GET /transactions/review?group_upi=true` paginates whole payee-and-direction groups. `POST /transactions/categorize/correct-batch` validates transaction ownership and categories before saving, and refreshes dependent summaries once per batch. The single-transaction correction endpoint remains available. Only selected transactions receive the category. Corrections take precedence over the machine category, including after reuploads and rules updates. A successful save refreshes the Dashboard, Profile summary, and Monthly Trends automatically.
+#### How the categorizer learns
+
+To identify a local shop behind a QR code, open its debit group, choose **Always categorize this payee…**, pick a category and enter an optional merchant name before confirming. The name appears in **Automatic categories** and category transaction details. Check the exact address before confirming. Shared payment processors can cover many merchants. Undo removes the private mapping and reopens its automatic assignments.
+
+The behavioral model starts with at least 12 eligible corrections in one direction and multiple supported categories. It considers amount, calendar patterns, payment frequency and the history of payments in both directions. Suggestions based on similar payments require individual review. Only a strongly supported debit with a matching purpose can be applied automatically. Check or undo these assignments under **Automatic categories**.
+
+Only explicit corrections to distinct transactions in the signed-in user's ledger count. Incoming and outgoing UPI payments learn separately using the full address. POS debits can also use a normalized merchant name. A repeated amount, a truncated address or a display name alone cannot train a UPI rule.
+
+| Corrections for one payee and direction | Behaviour |
+| --- | --- |
+| One matching correction | Suggest the saved category. |
+| Two matching corrections | Continue suggesting and show progress. Group suggestions can be staged together whenever available. |
+| Three or more consistent corrections | Check unresolved rows from earlier and future uploads. Leave unusual amounts and dates for individual review. |
+| Multiple purposes | Learn separate amount ranges only when each category has at least three consistent examples and the ranges do not overlap. |
+| Conflicting or unsupported categories | Suppress matching and reopen affected automatic assignments. |
+
+Use **Always categorize this payee…** for debits or **Always categorize credits from this sender…** for credits to confirm a rule immediately. It covers eligible rows outside the current search and future uploads. **Automatic categories → Undo** pauses that direction and returns automatic assignments to review. Confirmed choices remain intact. Resume learned rules from the pending group.
+
+Incoming payments can be classified as **Family Support**, **Reimbursement**, **Shared Expense Settlement**, **Refund** or **Personal Transfer**. These appear as cash inflows and do not count as income. **Business Income** and **Freelance Income** appear as other income and are excluded from reliable salary, loan and investment contribution estimates. A structured credit memo can directly identify a non-income payment. An unknown sender alone establishes no purpose.
+
+Batch corrections count once per saved transaction. Reuploads and automatic assignments add no evidence. Matched internal transfers and existing specific categories are protected. Personalization never retrains the shared model or shares another user's corrections.
+
+Authenticated `GET /transactions/review?group_upi=true` paginates whole payee-and-direction groups. `POST /transactions/categorize/correct-batch` validates transaction ownership and categories before saving, and refreshes dependent summaries once per batch. The single-transaction correction endpoint remains available. Manual categories take precedence after reuploads and rules updates. A successful save refreshes the Dashboard, Profile summary, and Monthly Trends automatically.
 
 Automatic matching requires two Transfer rows with the same owner, distinct nonempty account labels, opposite directions, identical positive amounts, a shared reference, and dates within three days. References come from `transfer_reference` or explicit UTR/RRN/REF narration markers. More than two candidates sharing a reference/amount, missing evidence, and default accounts remain unresolved. Amount/date similarity or names alone are insufficient. Matching runs after uploads across stored history, including later-uploaded counterparts. Account ownership relies on the user's statement uploads.
 

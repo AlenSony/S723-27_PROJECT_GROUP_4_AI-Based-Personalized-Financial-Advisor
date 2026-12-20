@@ -13,7 +13,9 @@ import '../models/loan_assessment.dart';
 final loanAssessmentProvider = FutureProvider.autoDispose
     .family<LoanAssessResponse?, Map<String, dynamic>>((ref, params) async {
   if (ref.watch(financialDataVersionProvider).token == null) return null;
-  final data = await ref.watch(apiClientProvider).post(ApiEndpoints.loanAssess, data: params);
+  final data = await ref
+      .watch(apiClientProvider)
+      .post(ApiEndpoints.loanAssess, data: params);
   return LoanAssessResponse.fromJson(data);
 });
 
@@ -21,7 +23,8 @@ final loanAssessmentProvider = FutureProvider.autoDispose
 final loanCapacityProvider =
     FutureProvider.autoDispose<LoanCapacityResponse?>((ref) async {
   if (ref.watch(financialDataVersionProvider).token == null) return null;
-  final data = await ref.watch(apiClientProvider).get(ApiEndpoints.loanCapacity);
+  final data =
+      await ref.watch(apiClientProvider).get(ApiEndpoints.loanCapacity);
   return LoanCapacityResponse.fromJson(data);
 });
 
@@ -124,12 +127,14 @@ class RecommendedScheme {
 
 class SchemeRecommendationResponse {
   final List<RecommendedScheme> schemes;
+  final List<RecommendedScheme>? availableSchemes;
   final String synthesis;
   final String disclaimer;
   final String verdict;
 
   SchemeRecommendationResponse({
     required this.schemes,
+    this.availableSchemes,
     required this.synthesis,
     required this.disclaimer,
     this.verdict = 'recommended',
@@ -143,6 +148,9 @@ class SchemeRecommendationResponse {
     return SchemeRecommendationResponse(
       schemes: schemes
           .map((e) => RecommendedScheme.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      availableSchemes: (json['available_schemes'] as List<dynamic>?)
+          ?.map((e) => RecommendedScheme.fromJson(e as Map<String, dynamic>))
           .toList(),
       synthesis: json['synthesis'] as String? ?? '',
       disclaimer: json['disclaimer'] as String? ?? '',

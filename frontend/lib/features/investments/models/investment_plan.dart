@@ -11,12 +11,18 @@ class InvestmentPlan {
       this.monthlySip = 0,
       this.months = 60,
       this.annualReturnPct = 0,
+      this.monthlyIncome,
+      this.annualIncomeGrowthPct = 0,
+      this.reminderDay,
       this.updatedAt});
 
   final double? monthlyBudget, targetAmount;
   final String goalName;
   final double initialAmount, monthlySip, annualReturnPct;
   final int months;
+  final double? monthlyIncome;
+  final double annualIncomeGrowthPct;
+  final int? reminderDay;
   final DateTime? updatedAt;
 
   factory InvestmentPlan.fromJson(Map<String, dynamic> json) => InvestmentPlan(
@@ -27,6 +33,10 @@ class InvestmentPlan {
         monthlySip: (json['monthly_sip'] as num?)?.toDouble() ?? 0,
         months: (json['months'] as num?)?.toInt() ?? 60,
         annualReturnPct: (json['annual_return_pct'] as num?)?.toDouble() ?? 0,
+        monthlyIncome: (json['monthly_income'] as num?)?.toDouble(),
+        annualIncomeGrowthPct:
+            (json['annual_income_growth_pct'] as num?)?.toDouble() ?? 0,
+        reminderDay: (json['reminder_day'] as num?)?.toInt(),
         updatedAt: DateTime.tryParse(json['updated_at'] as String? ?? ''),
       );
 
@@ -38,6 +48,9 @@ class InvestmentPlan {
         'monthly_sip': monthlySip,
         'months': months,
         'annual_return_pct': annualReturnPct,
+        'monthly_income': monthlyIncome,
+        'annual_income_growth_pct': annualIncomeGrowthPct,
+        'reminder_day': reminderDay,
       };
 }
 
@@ -48,13 +61,17 @@ class ProjectionPoint {
 }
 
 /// Effective annual return converted to an equivalent monthly growth factor.
-/// Contributions are added at month end. No taxes, fees or inflation assumed.
+/// Contributions are added at month end. The target is in future rupees unless
+/// the caller explicitly supplies an inflation rate for a present-day cost.
 class SipProjection {
   SipProjection(
       {required double initial,
       required double monthly,
       required int months,
       required double annualReturnPct,
+      double annualIncomeGrowthPct = 0,
+      double targetInflationPct = 0,
+      bool monthlyPoints = false,
       double? target}) {
     if (!initial.isFinite ||
         initial < 0 ||
@@ -65,6 +82,12 @@ class SipProjection {
         !annualReturnPct.isFinite ||
         annualReturnPct < -20 ||
         annualReturnPct > 30 ||
+        !annualIncomeGrowthPct.isFinite ||
+        annualIncomeGrowthPct < 0 ||
+        annualIncomeGrowthPct > 30 ||
+        !targetInflationPct.isFinite ||
+        targetInflationPct < 0 ||
+        targetInflationPct > 30 ||
         months < 1 ||
         months > 600 ||
         (target != null &&
@@ -75,26 +98,36 @@ class SipProjection {
     var value = initial;
     var initialGrowth = initial;
     var annuityFactor = 0.0;
+    var contributionFactor = 1.0;
+    var totalContributed = initial;
     points = [ProjectionPoint(0, initial, initial)];
     for (var month = 1; month <= months; month++) {
-      value = value * factor + monthly;
+      if (month > 1 && (month - 1) % 12 == 0) {
+        contributionFactor *= 1 + annualIncomeGrowthPct / 100;
+      }
+      final contribution = monthly * contributionFactor;
+      value = value * factor + contribution;
+      totalContributed += contribution;
       initialGrowth *= factor;
-      annuityFactor = annuityFactor * factor + 1;
-      if (month % 12 == 0 || month == months) {
-        points.add(ProjectionPoint(month, initial + monthly * month, value));
+      annuityFactor = annuityFactor * factor + contributionFactor;
+      if (monthlyPoints || month % 12 == 0 || month == months) {
+        points.add(ProjectionPoint(month, totalContributed, value));
       }
     }
     futureValue = value;
-    contributed = initial + monthly * months;
-    requiredMonthly = target == null
+    contributed = totalContributed;
+    futureTarget = target == null
         ? null
-        : math.max(0.0, (target - initialGrowth) / annuityFactor);
-    gap = target == null ? null : math.max(0.0, target - value);
+        : target * math.pow(1 + targetInflationPct / 100, months / 12);
+    requiredMonthly = futureTarget == null
+        ? null
+        : math.max(0.0, (futureTarget! - initialGrowth) / annuityFactor);
+    gap = futureTarget == null ? null : math.max(0.0, futureTarget! - value);
   }
 
   late final List<ProjectionPoint> points;
   late final double futureValue, contributed;
-  late final double? requiredMonthly, gap;
+  late final double? requiredMonthly, gap, futureTarget;
   double get growth => futureValue - contributed;
 }
 

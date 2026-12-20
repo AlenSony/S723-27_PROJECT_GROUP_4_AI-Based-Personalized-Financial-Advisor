@@ -20,7 +20,7 @@ Design constraints:
 import logging
 from collections import defaultdict
 
-from .rules import get_financial_role
+from .rules import VARIABLE_INCOME, get_financial_role
 
 logger = logging.getLogger(__name__)
 
@@ -213,6 +213,8 @@ def compute_monthly_summary(
         total_social_transfer = 0.0
         total_unclassified_cash = 0.0
         total_unclassified = 0.0
+        card_repayments = 0.0
+        variable_income = 0.0
         loan_reliable_income = 0.0
         existing_emi = 0.0
         recorded_credits = recorded_debits = 0.0
@@ -236,6 +238,8 @@ def compute_monthly_summary(
                 # Only count credit-side for income.
                 if not is_expense:
                     total_income += amount
+                    if txn.get("category") in VARIABLE_INCOME:
+                        variable_income += amount
                     if is_loan_income(txn):
                         loan_reliable_income += amount
             elif bucket == "Recurring Income (Transfer)":
@@ -246,6 +250,9 @@ def compute_monthly_summary(
                     # Debit to a "recurring income" payee is unusual;
                     # treat as social transfer.
                     total_social_transfer += amount
+            elif bucket == "Card Repayment":
+                if is_expense:
+                    card_repayments += amount
             elif bucket == "Savings":
                 # Debits = new investments; credits = redemptions/returns.
                 if is_expense:
@@ -325,6 +332,7 @@ def compute_monthly_summary(
             "month": month_key,
             "is_partial_month": month_key in partial_months,
             "total_income": round(total_income, 2),
+            **({"variable_income": round(variable_income, 2)} if variable_income else {}),
             "loan_reliable_income": round(loan_reliable_income, 2),
             "loan_existing_emi": round(existing_emi, 2),
             "recorded_credits": round(recorded_credits, 2),
@@ -341,6 +349,7 @@ def compute_monthly_summary(
             "total_social_transfer": round(total_social_transfer, 2),
             "total_unclassified_cash": round(total_unclassified_cash, 2),
             "total_unclassified": round(total_unclassified, 2),
+            **({"card_repayments": round(card_repayments, 2)} if card_repayments else {}),
             "net_expense": round(net_expense, 2),
             "savings_rate": savings_rate,
         })

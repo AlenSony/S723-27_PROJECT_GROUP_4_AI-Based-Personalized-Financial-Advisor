@@ -1,6 +1,7 @@
 import logging
-from typing import TypedDict, List, Optional, Any, Dict
-from pydantic import BaseModel, Field
+from typing import TypedDict, List, Optional, Any, Dict, Literal
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from app.agents.loan_based_recommendation_agent.scheme_catalogue import CatalogueScheme, LoanSchemeComparison
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +18,67 @@ class StructuredResponseModel(BaseModel):
     disclaimer_required: bool = True
     insufficient_data_note: Optional[str] = None
     schemes: Optional[List[Dict[str, Any]]] = None
+
+
+class StockComparisonAttachment(BaseModel):
+    symbols: List[str] = Field(min_length=2, max_length=3)
+    period: Literal["1mo", "3mo", "6mo", "1y", "5y"] = "3mo"
+
+
+class LoanScenarioAttachment(BaseModel):
+    loan_amount: float = Field(ge=1, le=10_000_000_000)
+    annual_interest_rate: float = Field(ge=0, le=100)
+    tenure_months: int = Field(ge=1, le=480)
+    catalogue: List[CatalogueScheme] = Field(default_factory=list)
+
+
+class LoanOptionsAttachment(BaseModel):
+    available_schemes: List[LoanSchemeComparison] = Field(default_factory=list)
+    loan_amount: Optional[float] = None
+    tenure_months: Optional[int] = None
+    verdict: str
+    message: str
+    disclaimer: str = ""
+
+
+class FundAction(BaseModel):
+    kind: Literal["compare", "sip", "monitor", "plan"]
+    codes: list[int] = Field(default_factory=list, max_length=4)
+    months: Literal[12, 36, 60] = 36
+    monthly_sip: int = Field(default=5000, ge=1, le=100_000_000)
+    split: list[int] | None = Field(default=None, max_length=4)
+
+
+class SipScenarioAction(BaseModel):
+    """Only simulator inputs travel with a turn. The chart recomputes its points."""
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    kind: Literal["scenario"] = "scenario"
+    from_funds: bool
+    goal_name: str = Field(min_length=1, max_length=80)
+    monthly_sip: int = Field(ge=1, le=100_000_000, strict=True)
+    months: int = Field(ge=1, le=600, strict=True)
+    initial_amount: float = Field(ge=0, le=1_000_000_000)
+    annual_income_growth_pct: float = Field(ge=0, le=30)
+    rates: list[float] = Field(min_length=3, max_length=3)
+    inflation_pct: float = Field(ge=0, le=30)
+    target_amount: float | None = Field(default=None, gt=0, le=10_000_000_000)
+    target_is_today: bool = False
+
+    @field_validator("rates")
+    @classmethod
+    def ordered(cls, rates):
+        if not -20 <= rates[0] <= rates[1] <= rates[2] <= 30:
+            raise ValueError("Invalid annual return scenarios")
+        return rates
+
+
+class ChatStructuredResponseModel(StructuredResponseModel):
+    """API response, including attachments supplied by server-side workflows."""
+
+    stock_comparison: Optional[StockComparisonAttachment] = None
+    fund_action: FundAction | SipScenarioAction | None = None
+    loan_scenario: Optional[LoanScenarioAttachment] = None
+    loan_options: Optional[LoanOptionsAttachment] = None
 
 class KeyFigure(TypedDict):
     label: str

@@ -25,6 +25,9 @@ class PlanPreferences(BaseModel):
     monthly_sip: float = Field(0, ge=0, le=100_000_000)
     months: int = Field(60, ge=1, le=600, strict=True)
     annual_return_pct: float = Field(0, ge=-20, le=30)
+    monthly_income: float | None = Field(None, gt=0, le=100_000_000)
+    annual_income_growth_pct: float = Field(0, ge=0, le=30)
+    reminder_day: int | None = Field(None, ge=1, le=28, strict=True)
 
 
 class SavedPlan(PlanPreferences):

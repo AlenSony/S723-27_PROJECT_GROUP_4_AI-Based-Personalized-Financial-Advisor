@@ -32,6 +32,10 @@ def _make_txn(date_str, category, amount, is_expense=True):
 @pytest.fixture
 def mock_chat_deps(monkeypatch):
     """Mock all external dependencies for chat_service."""
+    from app.services import llm_gateway
+
+    # Earlier fallback tests can leave the mocked models in cooldown.
+    monkeypatch.setattr(llm_gateway, "_health_tracker", llm_gateway.ModelHealthTracker())
     mock_get = AsyncMock(return_value=None)
     mock_create = AsyncMock(return_value="test_conv_id")
     mock_append = AsyncMock()

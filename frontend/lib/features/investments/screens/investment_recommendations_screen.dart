@@ -7,9 +7,11 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/widgets/section_frame.dart';
 import '../../../data/models/recommendations.dart';
 import '../providers/market_analysis_provider.dart';
+import '../providers/fund_provider.dart';
 import '../widgets/analysis_widgets.dart';
 import '../widgets/investment_ui.dart';
 import '../widgets/my_plan_view.dart';
+import '../widgets/mutual_funds_view.dart';
 
 class InvestmentRecommendationsScreen extends ConsumerStatefulWidget {
   const InvestmentRecommendationsScreen({super.key, this.isSection = false});
@@ -22,7 +24,7 @@ class InvestmentRecommendationsScreen extends ConsumerStatefulWidget {
 
 class _InvestmentRecommendationsScreenState
     extends ConsumerState<InvestmentRecommendationsScreen> {
-  late bool _myPlan = widget.isSection;
+  int _tab = 0;
 
   @override
   Widget build(BuildContext context) {
@@ -51,37 +53,46 @@ class _InvestmentRecommendationsScreenState
             label: const Text('Explore stocks'),
             style: OutlinedButton.styleFrom(
                 minimumSize: const Size(48, 48), shape: const StadiumBorder())),
-        IconButton(
-            onPressed: isRefreshing ? null : refresh,
-            icon: MarketRefreshIcon(isRefreshing: isRefreshing),
-            tooltip: isRefreshing
-                ? 'Refreshing market data'
-                : 'Refresh recommendations'),
+        if (_tab == 2)
+          IconButton(
+              onPressed: () => ref.invalidate(fundPortfolioProvider),
+              icon: const Icon(Icons.refresh),
+              tooltip: 'Refresh fund recommendations')
+        else
+          IconButton(
+              onPressed: isRefreshing ? null : refresh,
+              icon: MarketRefreshIcon(isRefreshing: isRefreshing),
+              tooltip: isRefreshing
+                  ? 'Refreshing market data'
+                  : 'Refresh recommendations'),
       ],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (widget.isSection)
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-            child: Align(
-                alignment: Alignment.centerLeft,
-                child: SegmentedButton<bool>(
-                  showSelectedIcon: false,
-                  segments: const [
-                    ButtonSegment(value: true, label: Text('My plan')),
-                    ButtonSegment(value: false, label: Text('Recommendations')),
-                  ],
-                  selected: {_myPlan},
-                  onSelectionChanged: (value) =>
-                      setState(() => _myPlan = value.first),
-                )),
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+            child: Wrap(spacing: 8, runSpacing: 4, children: [
+              for (final (index, label) in const [
+                'My plan',
+                'Recommendations',
+                'Mutual Funds'
+              ].indexed)
+                ChoiceChip(
+                  label: Text(label),
+                  showCheckmark: false,
+                  selected: _tab == index,
+                  onSelected: (_) => setState(() => _tab = index),
+                ),
+            ]),
           ),
         Expanded(
             child: widget.isSection
-                ? IndexedStack(index: _myPlan ? 0 : 1, children: [
+                ? IndexedStack(index: _tab, children: [
                     TickerMode(
-                        enabled: _myPlan,
+                        enabled: _tab == 0,
                         child: MyPlanView(onRefresh: refresh)),
-                    TickerMode(enabled: !_myPlan, child: recommendations),
+                    TickerMode(enabled: _tab == 1, child: recommendations),
+                    if (_tab == 2)
+                      MutualFundsView(onPlan: () => setState(() => _tab = 0)),
                   ])
                 : recommendations),
       ]),

@@ -309,16 +309,18 @@ async def get_loan_schemes_tool(user_id: str, loan_type: str, loan_amount: float
     from app.agents.loan_based_recommendation_agent.loan_recommendation import _get_affordable_scheme_result
     from app.agents.loan_based_recommendation_agent.scheme_eligibility import scheme_disclaimer
     result, _ = await _get_affordable_scheme_result(user_id, loan_type, loan_amount, tenure_months)
-    schemes = result["schemes"][:5]
-    return {"recommended_schemes": schemes, "verdict": result["verdict"],
+    available = result["available_schemes"]
+    return {"recommended_schemes": result["schemes"][:5], "available_schemes": available,
+            "loan_amount": loan_amount if available else None, "tenure_months": tenure_months if available else None,
+            "verdict": result["verdict"],
             "reason": result["message"], "insufficient_data": result["verdict"] == "insufficient_data",
-            "disclaimer": scheme_disclaimer(schemes)}
+            "disclaimer": scheme_disclaimer(available)}
 
 GET_LOAN_SCHEMES_SCHEMA = {
     "type": "function",
     "function": {
         "name": "get_loan_schemes_tool",
-        "description": "Get indicative loan schemes for the requested amount and tenure. The tool checks affordability itself and ranks by repayment including calculable processing fees. Keep its order and flag processing_fee_missing; repayment_before_fees is an incomplete cost. Explain an empty result using its verdict and reason.",
+        "description": "Compare published loans for the requested amount and tenure. Only recommended_schemes passed the affordability check. Keep published offers visible and use the tool verdict and reason for the affordability outcome.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -933,6 +935,11 @@ async def get_top_category_transactions(
     # Find top spending category
     top_cat = max(cats.keys(), key=lambda c: cats[c]["total_spent"])
     top_spent = cats[top_cat]["total_spent"]
+    if top_spent <= 0:
+        return {
+            "insufficient_data": True,
+            "reason": f"No categories had positive net spending in {format_month_label(target_month)}.",
+        }
 
     # Fetch individual transactions for that category
     cat_lower = top_cat.lower()
@@ -945,11 +952,13 @@ async def get_top_category_transactions(
             and len(d) >= 7
             and d[:7] == target_month
             and cat.lower() == cat_lower
+            and not txn.get("is_internal_transfer")
+            and not (txn.get("needs_review") and txn.get("is_expense") is False)
         ):
             matched.append({
                 "date": d,
-                "description": txn.get("description", ""),
-                "amount": float(txn.get("amount", 0)),
+                "description": txn.get("description") or "",
+                "amount": abs(float(txn.get("amount", 0))),
                 "is_expense": txn.get("is_expense", True),
             })
 

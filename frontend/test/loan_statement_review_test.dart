@@ -129,6 +129,7 @@ void main() {
     await tester.enterText(fields.at(0), '200000');
     await tester.enterText(fields.at(1), '10');
     await tester.enterText(fields.at(2), '36');
+    await tester.pumpAndSettle();
     await tap(find.text('Assess Affordability'));
     for (final amount in ['₹10,953', '₹19,047', '₹34,047']) {
       expect(find.text(amount), findsOneWidget);

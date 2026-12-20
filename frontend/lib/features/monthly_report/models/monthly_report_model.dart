@@ -6,6 +6,7 @@ class MonthlyIncomeExpense {
     required this.salaryIncome,
     required this.otherIncome,
     required this.totalExpenditure,
+    this.cardRepayments = 0,
     required this.expenditureByCategory,
     required this.net,
   });
@@ -16,6 +17,7 @@ class MonthlyIncomeExpense {
   final double salaryIncome;
   final double otherIncome;
   final double totalExpenditure;
+  final double cardRepayments;
   final Map<String, double> expenditureByCategory;
   final double net;
 
@@ -27,6 +29,7 @@ class MonthlyIncomeExpense {
       salaryIncome: (json['salary_income'] as num? ?? 0).toDouble(),
       otherIncome: (json['other_income'] as num? ?? 0).toDouble(),
       totalExpenditure: (json['total_expenditure'] as num? ?? 0).toDouble(),
+      cardRepayments: (json['card_repayments'] as num? ?? 0).toDouble(),
       expenditureByCategory:
           (json['expenditure_by_category'] as Map<String, dynamic>? ?? {})
               .map((k, v) => MapEntry(k, (v as num).toDouble())),
